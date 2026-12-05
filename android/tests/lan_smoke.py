@@ -720,6 +720,8 @@ def run():
                 tap("Create page and button", scroll=True)
                 wait_for_text("Codex, Mac app")
                 assert wait_for_text("My Mac").get("selected") == "true"
+                tap("Codex, Mac app")
+                wait_for_text("First hop complete. Use + to add another button.")
                 other_devices.revoke()
                 wait_for_text("Pair Mac")
                 relaunch()
@@ -735,7 +737,6 @@ def run():
                 present_invite(port, other_fp, other_devices.issue())
                 wait_for_text("Codex, Mac app")
                 assert wait_for_text("My Mac").get("selected") == "true"
-                tap("Codex, Mac app")
                 tab_id = "tab_42_123.000_77"
                 route = "/apps/com.brave.Browser/" + tab_id
                 tabs_path = "/apps/com.brave.Browser/tabs"
@@ -751,6 +752,7 @@ def run():
                 tap("Save")
                 button = "Sprint board, Brave Browser tab"
                 tap(button)
+                wait_for_text("Connected to Mac")
                 deck.action.assert_any_call(route, None, None)
                 # Change foreground independently of the most recently tapped tile.
                 for focused in (route, "/apps/com.openai.codex", "/apps/org.example.Elsewhere"):
