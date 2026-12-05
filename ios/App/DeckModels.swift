@@ -126,10 +126,15 @@ struct DeckSnapshot: Decodable, Equatable {
     var dictationControl: Bool?
     var sessionKey: String?
 
+    var focusPolling: Bool?
     var focusRoutes: [String]?
     func focusedButton(on routes: [String]) -> String? {
-        let visible = Set(routes)
-        return focusRoutes?.first(where: visible.contains)
+        let visible = Dictionary(routes.map { (Self.focusKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+        return focusRoutes?.lazy.compactMap { visible[Self.focusKey($0)] }.first
+    }
+
+    static func focusKey(_ route: String) -> String {
+        route.hasPrefix("/chat/") ? route.lowercased() : route
     }
 
     var chooseSource: Bool {

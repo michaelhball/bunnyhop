@@ -73,6 +73,8 @@ final class DeckStore: ObservableObject {
     private var active = false
     private var poll: Task<Void, Never>?
     private var revision = 0
+    private var awaitingFocus: String?
+    private var focusDeadline: TimeInterval = 0
     private var nextDiscovery = Date.distantPast
     private var sending = false
     private var commandEpoch = 0
@@ -207,6 +209,7 @@ final class DeckStore: ObservableObject {
         changePage(page) { $0.pins.removeAll { $0.id == pin } }
     }
     private func changedPage() {
+        awaitingFocus = nil
         snapshot = DeckSnapshot(); actionNotice = ""; restartPoll()
     }
 
@@ -272,16 +275,26 @@ final class DeckStore: ObservableObject {
         poll?.cancel(); poll = nil
         guard active, !sending, !changingAddress, !pairing, mac != nil else { return }
         poll = Task { [weak self] in
+            var nextFullState: TimeInterval = 0
             while !Task.isCancelled {
                 guard let self, self.revision == version, let connection = self.mac else { return }
                 let source = self.page?.source ?? TmuxSource()
                 do {
-                    let state = try await self.readState(connection, source)
-                    guard !Task.isCancelled, self.revision == version else { return }
-                    self.apply(state)
+                    if self.connected && self.snapshot.focusPolling == true && ProcessInfo.processInfo.systemUptime < nextFullState {
+                        let response = try await connection.request("/focus", focusApps: self.focusApps)
+                        guard !Task.isCancelled, self.revision == version else { return }
+                        let routes = self.confirmedFocus(response["focusRoutes"] as? [String])
+                        if self.snapshot.focusRoutes != routes { self.snapshot.focusRoutes = routes }
+                    } else {
+                        let state = try await self.readState(connection, source)
+                        guard !Task.isCancelled, self.revision == version else { return }
+                        self.apply(state)
+                        nextFullState = ProcessInfo.processInfo.systemUptime + 1.5
+                    }
                 } catch {
                     guard !Task.isCancelled, self.revision == version else { return }
                     if (error as? MacHTTPError)?.status == 401 { self.revoked(); return }
+                    self.awaitingFocus = nil
                     self.abandonDictation(); self.connected = false
                     self.connectionNotice = self.connectionMessage(error)
                     if self.nextDiscovery <= Date(), !(error is MacHTTPError) {
@@ -297,7 +310,13 @@ final class DeckStore: ObservableObject {
                         }
                     }
                 }
-                do { try await Task.sleep(nanoseconds: self.connected ? 1_500_000_000 : 3_000_000_000) }
+                let delay: UInt64
+                if !self.connected { delay = 3_000_000_000 }
+                else if self.awaitingFocus != nil { delay = 90_000_000 }
+                else if self.snapshot.focusPolling == true && self.page.map({ $0.live || !$0.pins.isEmpty }) == true {
+                    delay = 350_000_000
+                } else { delay = 1_500_000_000 }
+                do { try await Task.sleep(nanoseconds: delay) }
                 catch { return }
             }
         }
@@ -312,17 +331,32 @@ final class DeckStore: ObservableObject {
         default: return error.localizedDescription
         }
     }
-    private func readState(_ connection: MacConnection, _ source: TmuxSource) async throws -> DeckSnapshot {
-        let chats = page?.pins.compactMap(\.codexChatID) ?? []
+    private var focusApps: [String] {
+        guard let page, page.live || !page.pins.isEmpty else { return [] }
         var details = Set<String>()
-        for pin in page?.pins ?? [] {
-            if pin.isTmux { details.insert("com.googlecode.iterm2") }
+        for pin in page.pins {
+            if pin.isTmux { details.formUnion(["com.googlecode.iterm2", "tmux"]) }
             else if pin.route.split(separator: "/").count >= 3 || pin.route.hasPrefix("/tab/"),
                     let app = pin.appID { details.insert(app) }
         }
-        if page?.live == true { details.insert("com.googlecode.iterm2") }
+        if page.live { details.formUnion(["com.googlecode.iterm2", "tmux"]) }
+        return ["app"] + details.sorted()
+    }
+
+    private func confirmedFocus(_ observed: [String]?) -> [String]? {
+        guard let awaitingFocus else { return observed }
+        if let observed, ProcessInfo.processInfo.systemUptime < focusDeadline,
+           !observed.contains(where: { DeckSnapshot.focusKey($0) == awaitingFocus }) {
+            return []
+        }
+        self.awaitingFocus = nil
+        return observed
+    }
+
+    private func readState(_ connection: MacConnection, _ source: TmuxSource) async throws -> DeckSnapshot {
+        let chats = page?.pins.compactMap(\.codexChatID) ?? []
         let response = try await connection.request("/state", source: source.tab, session: source.wireSession,
-                                                    codexIDs: chats, focusApps: ["app"] + details.sorted())
+                                                    codexIDs: chats, focusApps: focusApps)
         return try decodePayload(DeckSnapshot.self, response)
     }
     private func apply(_ state: DeckSnapshot) {
@@ -333,6 +367,7 @@ final class DeckStore: ObservableObject {
         let byRoute = Dictionary(names, uniquingKeysWith: { first, _ in first })
         var next = layout
         var display = state
+        display.focusRoutes = confirmedFocus(state.focusRoutes)
         if let i = next.pages.firstIndex(where: { $0.id == next.selected }), next.pages[i].live {
             let activeKey = state.sessionKey ?? TmuxSource.sessionKey(from: state.windows.first { $0.active }?.pinRoute)
             if next.pages[i].source.session == nil { next.pages[i].source.session = activeKey }
@@ -396,6 +431,11 @@ final class DeckStore: ObservableObject {
             guard !firstHopSending else { return }
             firstHopSending = true
         }
+        if route != "/mic" && !route.hasPrefix("/mic/") {
+            awaitingFocus = DeckSnapshot.focusKey(route)
+            focusDeadline = ProcessInfo.processInfo.systemUptime + 1.2
+            snapshot.focusRoutes = confirmedFocus(snapshot.focusRoutes)
+        }
         enqueue(route, source: source, name: nil) { [weak self] result in
             guard let self else { return }
             if guided { self.firstHopSending = false }
@@ -433,6 +473,7 @@ final class DeckStore: ObservableObject {
         }
     }
     private func clearQueue() {
+        awaitingFocus = nil
         let discarded = pending; pending.removeAll()
         discarded.forEach { $0.finish(.failure(DeckFailure("The request was interrupted. Try again."))) }
     }
@@ -452,6 +493,9 @@ final class DeckStore: ObservableObject {
                         observed = confirmed.windows.first { $0.id == route }?.name ?? confirmed.pinWindows?.first { $0.pinRoute == route }?.name
                     }
                     guard epoch == commandEpoch, observed == expected else { throw DeckFailure("Couldn’t confirm the window name. Try again.") }
+                }
+                if awaitingFocus == DeckSnapshot.focusKey(command.route) {
+                    focusDeadline = ProcessInfo.processInfo.systemUptime + 1.2
                 }
                 command.finish(.success(()))
             } catch {

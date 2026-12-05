@@ -24,6 +24,17 @@ class BridgeTest(unittest.TestCase):
             resp = conn.getresponse()
             return resp.status, json.loads(resp.read())
 
+    def test_focus_poll_requires_pairing_and_skips_unrelated_state(self):
+        deck = self.server.deck
+        with patch.object(deck, "foreground", return_value=(["/apps/demo"], None)) as observe, \
+             patch.object(deck, "state") as state, patch.object(deck, "clients") as clients:
+            self.assertEqual(self.send("GET", "/focus", token="wrong")[0], 401)
+            observe.assert_not_called()
+            self.assertEqual(self.send("GET", "/focus", headers={"X-Bunny-Hop-Focus": "app"}),
+                             (200, {"focusRoutes": ["/apps/demo"]}))
+            state.assert_not_called()
+            clients.assert_not_called()
+
     @patch.object(bridge, "run")
     def test_focus_uses_front_iterm_client_even_when_page_displays_another_session(self, run):
         deck = self.server.deck

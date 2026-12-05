@@ -213,6 +213,20 @@ class Deck:
             routes.insert(0, f"/chat/{chat[0]}/{chat[1].lower()}")
         return routes, focus.get("tty")
 
+    @staticmethod
+    def add_focused_tmux(routes, client):
+        if client and INSTANCE.fullmatch(client.instance) and TARGET.fullmatch(client.target):
+            routes.insert(0, f"/tmux/{client.instance}/{client.target}")
+
+    def focus_routes(self, details):
+        routes, tty = self.foreground(details)
+        if tty and "tmux" in details:
+            try:
+                self.add_focused_tmux(routes, self.clients().get(tty))
+            except ValueError:
+                pass  # iTerm may be in front without an attached tmux server.
+        return routes
+
     def state(self, source=None, session=None, focus=None):
         response = {"windows": [], "notice": "", "dictationControl": True}
         tty_in_focus = None
@@ -226,9 +240,8 @@ class Deck:
                        "list-windows", "-a", "-F", "\t".join(("window", WINDOW_FORMAT, TMUX_SERVER,
                                                                 ACTIVE_TERMINAL, "#{pane_title}"))).split("\n")
             clients = self.parse_clients(row[7:] for row in rows if row.startswith("client\t"))
-            front = clients.get(tty_in_focus)
-            if front and INSTANCE.fullmatch(front.instance) and TARGET.fullmatch(front.target):
-                response["focusRoutes"].insert(0, f"/tmux/{front.instance}/{front.target}")
+            if tty_in_focus:
+                self.add_focused_tmux(response["focusRoutes"], clients.get(tty_in_focus))
             if session is None:  # Older phones expect all windows when no source was set.
                 tty = self.source_tab(source, clients)["tty"] if source else self.choose_client(clients)
                 selected = clients[tty]
@@ -500,13 +513,16 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         self.server.deck.action(self.path, source, session)
                 self.reply(200, response)
-            elif self.path == "/state":
-                wanted = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Codex", []))
+            elif self.path in ("/state", "/focus"):
                 details = self.headers.get("X-Bunny-Hop-Focus", "")
+                if details and (len(details) > 4096 or not re.fullmatch(r"[a-zA-Z0-9._,-]+", details)):
+                    raise ValueError("Invalid focus request")
+                if self.path == "/focus":
+                    return self.reply(200, {"focusRoutes": self.server.deck.focus_routes(details.split(","))})
+                wanted = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Codex", []))
                 if details:
-                    if len(details) > 4096 or not re.fullmatch(r"[a-zA-Z0-9._,-]+", details):
-                        raise ValueError("Invalid focus request")
                     state = self.server.deck.state(source, session, focus=details.split(","))
+                    state["focusPolling"] = True
                 else:
                     state = self.server.deck.state(source, session)
                 if wanted is None or wanted:

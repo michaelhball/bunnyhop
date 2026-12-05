@@ -81,6 +81,15 @@ final class CompanionFlowTests: XCTestCase {
         try await waitUntil { reopened.snapshot.notice == "Fixture hop then dictate complete." }
         XCTAssertTrue(reopened.actionNotice.isEmpty)
         XCTAssertEqual(reopened.activity(for: chat)?.status, "idle")
+        // The companion acknowledges the chat hop, then reports its old focus
+        // twice before the new title arrives. The old ring must never reappear.
+        var seen: [[String]] = []
+        let watch = reopened.$snapshot.sink { seen.append($0.focusRoutes ?? []) }
+        defer { watch.cancel() }
+        reopened.tap(chat.route.lowercased())
+        XCTAssertEqual(reopened.snapshot.focusRoutes, [])
+        try await waitUntil { reopened.snapshot.focusedButton(on: [chat.route]) == chat.route }
+        XCTAssertFalse(seen.dropFirst().contains(where: { $0.contains(target) }))
         #else
         throw XCTSkip("This test uses an isolated simulator Keychain.")
         #endif

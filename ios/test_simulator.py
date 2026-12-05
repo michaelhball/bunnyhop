@@ -37,6 +37,7 @@ class FixtureDeck:
         self.selections = set()
         self.app_taps = 0
         self.chat_taps = 0
+        self.old_focus_samples = 0
         self.record_events = []
         self.dictation = Dictation(self.record_events.append, self.record_events.append)
         self.window_name = "Other window"
@@ -63,6 +64,14 @@ class FixtureDeck:
             for tab, session, _, label in (WORK, PERSONAL)
         ]}
 
+    def focus_routes(self, details):
+        with self.lock:
+            if self.chat_taps and self.old_focus_samples == 0:
+                return [CHAT_ROUTE]
+            if self.old_focus_samples:
+                self.old_focus_samples -= 1
+        return [TARGET] if details and "com.googlecode.iterm2" in details else []
+
     def state(self, source, session, focus=None):
         selected = next((item for item in (WORK, PERSONAL) if (source, session) == item[:2]), None)
         with self.lock:
@@ -74,7 +83,7 @@ class FixtureDeck:
             "windows": ([{"target": selected[2], "pinRoute": "/tmux/741-900/" + selected[2],
                           "name": selected[3] + " window", "detail": "Fixture window", "active": True}]
                         if selected else []),
-            "focusRoutes": [TARGET] if focus and "com.googlecode.iterm2" in focus else [],
+            "focusRoutes": self.focus_routes(focus),
             "dictationControl": True,
             "pinWindows": [{"pinRoute": TARGET, "name": self.window_name, "claudeStatus": "waiting"}],
             "sessionKey": selected[1] if selected else None,
@@ -95,6 +104,7 @@ class FixtureDeck:
             if path == CHAT_ROUTE:
                 assert (source, session) == (None, None)
                 self.chat_taps += 1
+                self.old_focus_samples = 2
                 return
             if match := MIC.fullmatch(path):
                 assert (source, session) == (None, None)
@@ -121,9 +131,9 @@ class LocalHandler(companion.LANHandler):
                 return self.reply(200, {"items": [{"id": CHAT, "name": "Design review", "pinned": True, "project": "QA"}]})
             with self.server.deck.lock:
                 return self.reply(200, {"recording": list(self.server.deck.record_events), "renames": self.server.deck.renames})
-        if self.path == "/state" and self.server.deck.offline:
+        if self.path in {"/state", "/focus"} and self.server.deck.offline:
             return self.reply(503, {"error": "Test connection unavailable."})
-        if self.path not in {"/state", "/tabs", "/apps"}:
+        if self.path not in {"/state", "/focus", "/tabs", "/apps"}:
             self.close_connection = True
             return self.reply(404, {"error": "Unsupported fixture route."})
         return super().do_GET()

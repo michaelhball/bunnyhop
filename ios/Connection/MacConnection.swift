@@ -130,7 +130,7 @@ final class MacConnection {
                 request.setValue(value, forHTTPHeaderField: field)
             }
         }
-        if path == "/state", !focusApps.isEmpty {
+        if (path == "/state" || path == "/focus"), !focusApps.isEmpty {
             let ids = focusApps.filter { $0.range(of: #"^[a-zA-Z0-9._-]{1,255}$"#, options: .regularExpression) != nil }
             let value = ids.joined(separator: ",")
             request.setValue(value.utf8.count <= 4096 ? value : "app", forHTTPHeaderField: "X-Bunny-Hop-Focus")
