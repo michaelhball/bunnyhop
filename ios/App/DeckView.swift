@@ -205,10 +205,6 @@ struct DeckView: View {
                     .background(HopColor.card.opacity(0.32))
                     Divider()
                     VStack(alignment: .leading, spacing: 14) {
-                        if let page = store.page {
-                            Text(page.name).font(HopFont.text(.largeTitle, .bold)).lineLimit(2)
-                                .accessibilityAddTraits(.isHeader)
-                        }
                         notice
                         continueSetup
                         pages(layout)

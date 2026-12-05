@@ -96,6 +96,9 @@ final class DeckUITests: XCTestCase {
             XCUIDevice.shared.orientation = orientation
             XCTAssertTrue(tiles[0].waitForExistence(timeout: 5))
             XCTAssertTrue(page.isSelected)
+            let boardLabels = app.staticTexts.matching(identifier: "Workspace").allElementsBoundByIndex
+            XCTAssertTrue(boardLabels.allSatisfy { page.frame.intersects($0.frame) },
+                          "The board name should appear only in its navigation button.")
             let width = app.windows.firstMatch.frame.width
             if width >= 940 {
                 XCTAssertLessThan(page.frame.maxX, tiles[0].frame.minX)
