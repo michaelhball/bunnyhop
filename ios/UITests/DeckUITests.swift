@@ -128,9 +128,16 @@ final class DeckUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Pair your Mac"].waitForExistence(timeout: 8))
         capture("Pair your Mac")
         app.buttons["Set up later"].tap()
+        let resume = app.buttons["Continue setup"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
         app.terminate(); app.launch()
-        app.buttons["Continue setup"].tap()
-        app.buttons["Paste pairing link"].tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: resume)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        resume.tap()
+        let paste = app.buttons["Paste pairing link"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 15), "Resuming setup should show the pairing screen.")
+        paste.tap()
         let link = app.secureTextFields["Paste pairing link"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap(); link.typeText(invite + "\n")
