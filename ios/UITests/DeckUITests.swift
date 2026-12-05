@@ -109,7 +109,7 @@ final class DeckUITests: XCTestCase {
                 XCTAssertLessThan(tiles[0].frame.maxX, tiles[1].frame.minX)
             }
             XCTAssertTrue(app.buttons["add-button"].exists)
-            capture(app, orientation == .portrait ? "iPad portrait deck" : "iPad landscape deck")
+            capture(orientation == .portrait ? "iPad portrait deck" : "iPad landscape deck")
         }
         let personal = app.buttons["Personal"], reading = app.buttons["Reading"]
         personal.press(forDuration: 0.7, thenDragTo: reading)
@@ -123,7 +123,7 @@ final class DeckUITests: XCTestCase {
 
     private func exerciseFirstHop(_ app: XCUIApplication, invite: String) throws -> String {
         XCTAssertTrue(app.staticTexts["Pair your Mac"].waitForExistence(timeout: 8))
-        capture(app, "Pair your Mac")
+        capture("Pair your Mac")
         app.buttons["Set up later"].tap()
         app.terminate(); app.launch()
         app.buttons["Continue setup"].tap()
@@ -142,7 +142,7 @@ final class DeckUITests: XCTestCase {
         name.tap(); name.typeText(" deck\n")
         let pageName = try XCTUnwrap(name.value as? String)
         XCTAssertNotEqual(pageName, "My Mac")
-        capture(app, "Make your first button")
+        capture("Make your first button")
         create.tap()
         XCTAssertTrue(app.staticTexts["Try your first hop"].waitForExistence(timeout: 5))
         app.terminate(); app.launch()
@@ -150,7 +150,7 @@ final class DeckUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Try your first hop"].exists)
         let online = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: app.buttons["dictate"])
         XCTAssertEqual(XCTWaiter.wait(for: [online], timeout: 15), .completed)
-        capture(app, "Try your first hop")
+        capture("Try your first hop")
         let pin = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pin-'")).firstMatch
         pin.tap()
         XCTAssertTrue(app.staticTexts["Open Notes on your Mac and try again."].waitForExistence(timeout: 10))
@@ -231,8 +231,8 @@ final class DeckUITests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(control.value as? String), "1")
     }
 
-    private func capture(_ app: XCUIApplication, _ name: String) {
-        let image = XCTAttachment(screenshot: app.screenshot())
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = name; image.lifetime = .keepAlways; add(image)
     }
 }
