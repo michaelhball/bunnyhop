@@ -133,12 +133,39 @@ private struct ReorderTarget<Actions: View>: ViewModifier {
 }
 
 
+/// Layout is based on the safe area of this window, including when iPad multitasking resizes it.
+struct DeckPresentation {
+    let usesSidebar: Bool
+    let inset: CGFloat
+    let gap: CGFloat
+    let columns: Int
+    let tileHeight: CGFloat
+    static let sidebarWidth: CGFloat = 216
+
+    init(size: CGSize, tablet: Bool, accessibleText: Bool, preferredTileWidth: CGFloat) {
+        let roomy = tablet && size.width >= 580
+        usesSidebar = roomy && size.width >= 940 && size.height >= 440 && !accessibleText
+        inset = roomy ? 24 : 16
+        gap = roomy ? 12 : 7
+        tileHeight = roomy ? 88 : 78
+        let available = size.width - 2 * inset - (usesSidebar ? Self.sidebarWidth + 1 : 0)
+        if accessibleText {
+            columns = 1
+        } else if roomy {
+            columns = max(1, min(6, Int((available + gap) / (preferredTileWidth + gap))))
+        } else {
+            columns = available >= 280 ? 2 : 1
+        }
+    }
+}
+
 struct DeckView: View {
     @ObservedObject var store: DeckStore
     @State private var sheet: DeckSheet?
     @State private var deletion: Deletion?
     @State private var scannedLink: String?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .headline) private var preferredTileWidth: CGFloat = 178
     // Scales the name with Dynamic Type from the large title's default 34 pt.
     @ScaledMetric(relativeTo: .largeTitle) private var nameSize: CGFloat = 34
     private func show(_ content: SheetContent) { sheet = DeckSheet(content: content) }
@@ -152,39 +179,53 @@ struct DeckView: View {
         return (primary?["CFBundleIconFiles"] as? [String])?.last.flatMap { UIImage(named: $0) }
     }()
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 9) {
-                if intro, let image = Self.appIcon {
-                    Image(uiImage: image).resizable().frame(width: 34, height: 34)
-                        .clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityHidden(true)
-                }
-                Text("bunnyhop").font(Font(HopFont.name(size: nameSize) as CTFont)).lineLimit(1).minimumScaleFactor(0.65)
-                Circle().fill(store.connected ? HopColor.green : HopColor.muted)
-                    .frame(width: 10, height: 10).accessibilityLabel(connectionLabel)
-                Spacer()
-                if !intro {
-                    Button(store.paired ? "Settings" : "Pair Mac") { show(.setup(nil)) }
-                        .buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("setup")
-                }
-            }
-            if !store.connectionNotice.isEmpty || !store.actionNotice.isEmpty {
-                HStack {
-                    Text(store.actionNotice.isEmpty ? store.connectionNotice : store.actionNotice)
-                        .font(HopFont.text(.footnote)).foregroundColor(HopColor.muted)
-                    Spacer()
-                    if store.paired && !store.connected { Button("Retry") { store.retry() }.buttonStyle(.bordered) }
-                    else if !store.actionNotice.isEmpty {
-                        Button { store.actionNotice = "" } label: { Image(systemName: "xmark.circle") }.accessibilityLabel("Dismiss")
-                    }
-                }
-            }
+        GeometryReader { space in
+            let layout = DeckPresentation(size: space.size, tablet: UIDevice.current.userInterfaceIdiom == .pad,
+                                          accessibleText: typeSize.isAccessibilitySize, preferredTileWidth: preferredTileWidth)
             if intro {
-                FirstHopIntro(store: store, scan: { show(.scanner) }, paste: { show(.setup(nil, paste: true)) })
+                VStack(alignment: .leading, spacing: 10) {
+                    brand
+                    notice
+                    FirstHopIntro(store: store, scan: { show(.scanner) }, paste: { show(.setup(nil, paste: true)) })
+                }
+                .padding(layout.inset).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            } else if layout.usesSidebar && !store.layout.pages.isEmpty {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        brand
+                        pageBar(sidebar: true)
+                        Spacer(minLength: 0)
+                        settings
+                        DictateControl(store: store).frame(height: 52)
+                    }
+                    .padding(16).frame(width: DeckPresentation.sidebarWidth)
+                    .background(HopColor.card.opacity(0.32))
+                    Divider()
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let page = store.page {
+                            Text(page.name).font(HopFont.text(.largeTitle, .bold)).lineLimit(2)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        notice
+                        continueSetup
+                        pages(layout)
+                    }
+                    .padding(layout.inset).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
             } else {
-                deck
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack { brand; Spacer(); settings }
+                    notice
+                    continueSetup
+                    pageBar(sidebar: false)
+                    pages(layout)
+                    DictateControl(store: store)
+                        .frame(maxWidth: layout.columns > 2 ? 300 : .infinity)
+                        .frame(height: 55).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(.horizontal, layout.inset).padding(.vertical, 8)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 8)
         .background(HopColor.paper.ignoresSafeArea())
         .sheet(item: $sheet, onDismiss: {
             if let link = scannedLink { scannedLink = nil; show(.setup(link)) }
@@ -199,63 +240,113 @@ struct DeckView: View {
         }
         .onOpenURL { url in if url.scheme?.lowercased() == "bunnyhop" { show(.setup(url.absoluteString)) } }
     }
-    @ViewBuilder private var deck: some View {
+    private var brand: some View {
+        HStack(spacing: 9) {
+            if intro, let image = Self.appIcon {
+                Image(uiImage: image).resizable().frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityHidden(true)
+            }
+            Text("bunnyhop").font(Font(HopFont.name(size: nameSize) as CTFont)).lineLimit(1).minimumScaleFactor(0.65)
+            Circle().fill(store.connected ? HopColor.green : HopColor.muted)
+                .frame(width: 10, height: 10).accessibilityLabel(connectionLabel)
+        }
+    }
+
+    private var settings: some View {
+        Button(store.paired ? "Settings" : "Pair Mac") { show(.setup(nil)) }
+            .buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("setup")
+    }
+
+    @ViewBuilder private var notice: some View {
+        if !store.connectionNotice.isEmpty || !store.actionNotice.isEmpty {
+            HStack {
+                Text(store.actionNotice.isEmpty ? store.connectionNotice : store.actionNotice)
+                    .font(HopFont.text(.footnote)).foregroundColor(HopColor.muted)
+                Spacer()
+                if store.paired && !store.connected { Button("Retry") { store.retry() }.buttonStyle(.bordered) }
+                else if !store.actionNotice.isEmpty {
+                    Button { store.actionNotice = "" } label: { Image(systemName: "xmark.circle") }.accessibilityLabel("Dismiss")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var continueSetup: some View {
         if let guide = store.layout.firstHop, guide.paused || !(store.page?.pins.contains { $0.id == guide.pinID } ?? false) {
             Button("Continue setup") { store.resumeFirstHop() }.buttonStyle(.bordered)
         }
-        pageBar
+    }
+
+    @ViewBuilder private func pages(_ layout: DeckPresentation) -> some View {
         if store.layout.pages.isEmpty { Spacer() }
         else {
             TabView(selection: Binding(get: { store.layout.selected }, set: { store.select($0) })) {
-                ForEach(store.layout.pages) { page in pageBody(page).tag(Optional(page.id)) }
+                ForEach(store.layout.pages) { page in pageBody(page, layout: layout).tag(Optional(page.id)) }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
         }
-        DictateControl(store: store).frame(height: 55)
     }
-    private var pageBar: some View {
+
+    private func pageBar(sidebar: Bool) -> some View {
         ScrollViewReader { reader in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(store.layout.pages) { page in
-                        let selected = store.layout.selected == page.id
-                        Button { store.select(page.id) } label: {
-                            Text(page.name).font(HopFont.text(.subheadline, .semibold)).lineLimit(1).padding(.horizontal, 13)
-                                .frame(minHeight: 44).foregroundColor(selected ? HopColor.paper : .white)
-                                .background(selected ? HopColor.pink : HopColor.card, in: RoundedRectangle(cornerRadius: 10))
-                        }
-                        .id(page.id).buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                        .modifier(ReorderTarget(item: .page(page.id), tap: { store.select(page.id) }, move: { source in
-                            if case .page(let id) = source { store.movePage(id, to: page.id) }
-                        }, adjacent: { offset in
-                            let ids = store.layout.pages.map(\.id)
-                            if let i = ids.firstIndex(of: page.id), ids.indices.contains(i + offset) {
-                                store.movePage(page.id, to: ids[i + offset])
-                            }
-                        }) {
-                            Button("Rename page") { show(.pageName(page)) }
-                            Button(page.live ? "Hide live tmux windows" : "Show live tmux windows") { store.setLive(page.id, !page.live) }
-                            if page.live { Button("Choose tmux session") { show(.source(page.id)) } }
-                            Button("Delete page", role: .destructive) {
-                                deletion = Deletion(title: "Delete " + page.name + "?", message: "This removes the page and its buttons.") { store.deletePage(page.id) }
-                            }
-                        })
-                    }
-                    Button { show(.newPage) } label: {
-                        HStack(spacing: 7) { Image(systemName: "plus"); if store.layout.pages.isEmpty { Text("Add your first page") } }
-                            .font(HopFont.text(.subheadline, .semibold)).padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
-                            .background(HopColor.card, in: RoundedRectangle(cornerRadius: 10))
-                    }.buttonStyle(.plain).accessibilityLabel("Add a page").accessibilityIdentifier("add-page")
+            ScrollView(sidebar ? .vertical : .horizontal, showsIndicators: false) {
+                if sidebar {
+                    VStack(alignment: .leading, spacing: 6) { pageItems(sidebar: true) }
+                } else {
+                    HStack(spacing: 6) { pageItems(sidebar: false) }
                 }
             }
             .onChange(of: store.layout.selected) { id in if let id { withAnimation { reader.scrollTo(id, anchor: .center) } } }
         }
     }
-    private func pageBody(_ page: DeckPage) -> some View {
+
+    @ViewBuilder private func pageItems(sidebar: Bool) -> some View {
+        ForEach(store.layout.pages) { page in
+            let selected = store.layout.selected == page.id
+            Button { store.select(page.id) } label: {
+                HStack(spacing: 9) {
+                    if sidebar {
+                        Image(systemName: page.live ? "terminal" : "square.grid.2x2").accessibilityHidden(true)
+                    }
+                    Text(page.name).font(HopFont.text(.subheadline, .semibold)).lineLimit(sidebar ? 2 : 1)
+                    if sidebar { Spacer(minLength: 0) }
+                }
+                .padding(.horizontal, 13).frame(minHeight: 44).foregroundColor(selected ? HopColor.paper : .white)
+                .background(selected ? HopColor.pink : HopColor.card, in: RoundedRectangle(cornerRadius: 10))
+            }
+            .id(page.id).buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            .modifier(ReorderTarget(item: .page(page.id), tap: { store.select(page.id) }, move: { source in
+                if case .page(let id) = source { store.movePage(id, to: page.id) }
+            }, adjacent: { offset in
+                let ids = store.layout.pages.map(\.id)
+                if let i = ids.firstIndex(of: page.id), ids.indices.contains(i + offset) {
+                    store.movePage(page.id, to: ids[i + offset])
+                }
+            }) {
+                Button("Rename page") { show(.pageName(page)) }
+                Button(page.live ? "Hide live tmux windows" : "Show live tmux windows") { store.setLive(page.id, !page.live) }
+                if page.live { Button("Choose tmux session") { show(.source(page.id)) } }
+                Button("Delete page", role: .destructive) {
+                    deletion = Deletion(title: "Delete " + page.name + "?", message: "This removes the page and its buttons.") { store.deletePage(page.id) }
+                }
+            })
+        }
+        Button { show(.newPage) } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "plus")
+                if store.layout.pages.isEmpty { Text("Add your first page") }
+                else if sidebar { Text("Add page") }
+            }
+            .font(HopFont.text(.subheadline, .semibold)).padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+            .background(HopColor.card, in: RoundedRectangle(cornerRadius: 10))
+        }.buttonStyle(.plain).accessibilityLabel("Add a page").accessibilityIdentifier("add-page")
+    }
+
+    private func pageBody(_ page: DeckPage, layout: DeckPresentation) -> some View {
         let current = page.id == store.layout.selected
         let buttons = page.buttons(liveWindows: current && page.live ? store.snapshot.windows : [])
         let routes = buttons.map(\.id)
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 7), count: typeSize.isAccessibilitySize ? 1 : 2)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: layout.gap), count: layout.columns)
         return ScrollView {
             if let guide = store.layout.firstHop, !guide.paused, page.pins.contains(where: { $0.id == guide.pinID }) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -264,9 +355,9 @@ struct DeckView: View {
                     Button("Set up later") { store.editFirstHop { $0.paused = true } }.frame(minHeight: 44)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 7) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: layout.gap) {
                 ForEach(buttons) { button in
-                    tile(button, page: page, current: current)
+                    tile(button, page: page, current: current, height: layout.tileHeight)
                         .modifier(ReorderTarget(item: .button(page.id, button.id), tap: { tap(button, on: page) }, move: { source in
                             if case .button(let owner, let route) = source, owner == page.id {
                                 store.moveButton(route, to: button.id, on: owner, visible: routes)
@@ -279,7 +370,7 @@ struct DeckView: View {
                 }
                 Button { show(store.paired ? .add(page.id) : .setup(nil)) } label: {
                     Image(systemName: "plus").font(HopFont.text(.title2)).foregroundColor(HopColor.pink)
-                        .frame(maxWidth: .infinity, minHeight: 78)
+                        .frame(maxWidth: .infinity, minHeight: layout.tileHeight)
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(HopColor.muted, style: StrokeStyle(lineWidth: 1, dash: [5,4])))
                 }.buttonStyle(.plain).accessibilityLabel("Add a button").accessibilityIdentifier("add-button")
             }
@@ -293,18 +384,18 @@ struct DeckView: View {
             }
         }
     }
-    @ViewBuilder private func tile(_ button: DeckButton, page: DeckPage, current: Bool) -> some View {
+    @ViewBuilder private func tile(_ button: DeckButton, page: DeckPage, current: Bool, height: CGFloat) -> some View {
         switch button {
         case .pin(let pin):
             let active = current && page.live && store.snapshot.windows.contains { $0.id == pin.route && $0.active }
             Button { tap(button, on: page) } label: {
-                HopTile(store: store, title: pin.name, subtitle: pin.isTmux ? pin.kind : nil,
+                HopTile(store: store, minHeight: height, title: pin.name, subtitle: pin.isTmux ? pin.kind : nil,
                         app: pin.appID, active: active, activity: store.activity(for: pin))
             }
             .buttonStyle(.plain).accessibilityIdentifier("pin-" + pin.id.uuidString)
         case .window(let window):
             Button { tap(button, on: page) } label: {
-                HopTile(store: store, title: window.name, subtitle: window.detail, app: nil,
+                HopTile(store: store, minHeight: height, title: window.name, subtitle: window.detail, app: nil,
                         active: window.active, activity: store.connected ? window.activity : nil)
             }.buttonStyle(.plain)
         }
@@ -358,6 +449,7 @@ struct DeckView: View {
 
 struct HopTile: View {
     @ObservedObject var store: DeckStore
+    let minHeight: CGFloat
     let title: String
     let subtitle: String?
     let app: String?
@@ -376,7 +468,7 @@ struct HopTile: View {
                 }
             }
             Spacer(minLength: 0)
-        }.padding(11).frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+        }.padding(11).frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
         .background(HopColor.card, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(active ? HopColor.pink : .clear, lineWidth: 2))
         .accessibilityElement(children: .combine).accessibilityAddTraits(active ? .isSelected : [])
@@ -415,11 +507,21 @@ private struct DictateControl: UIViewRepresentable {
     @ObservedObject var store: DeckStore
     final class Control: UIButton {
         weak var store: DeckStore?
-        @objc func down() { if store?.holdToDictate == true { store?.startDictation() } }
-        @objc func up() {
-            if store?.holdToDictate == true { store?.finishDictation() } else { store?.dictateTap() }
+        private var heldRecording: String?
+        @objc func down() {
+            guard let store, store.holdToDictate, store.recording == nil else { return }
+            store.startDictation()
+            heldRecording = store.recording
         }
-        @objc func cancel() { if store?.holdToDictate == true { store?.finishDictation(submit: false) } }
+        @objc func up() {
+            if store?.holdToDictate == true { releaseHold(submit: true) } else { store?.dictateTap() }
+        }
+        @objc func cancel() { releaseHold(submit: false) }
+        private func releaseHold(submit: Bool) {
+            guard let heldRecording else { return }
+            self.heldRecording = nil
+            if store?.recording == heldRecording { store?.finishDictation(submit: submit) }
+        }
         override func accessibilityActivate() -> Bool { guard isEnabled else { return false }; store?.dictateTap(); return true }
     }
     func makeUIView(context: Context) -> Control {
@@ -430,6 +532,8 @@ private struct DictateControl: UIViewRepresentable {
         control.accessibilityIdentifier = "dictate"
         return control
     }
+    // Rotation or Split View can move this control into or out of the sidebar mid-press.
+    static func dismantleUIView(_ control: Control, coordinator: ()) { control.cancel() }
     func updateUIView(_ control: Control, context: Context) {
         control.store = store
         var style = UIButton.Configuration.filled()

@@ -12,7 +12,7 @@ struct FirstHopIntro: View {
                     FirstButtonForm(store: store)
                 } else {
                     Text("Pair your Mac").font(HopFont.text(.title2, .bold)).accessibilityAddTraits(.isHeader)
-                    Text("Use your phone as a shortcut to the apps and windows on your Mac.")
+                    Text("Tap a button to bring an app or window forward on your Mac.")
                         .foregroundColor(HopColor.muted)
                     Label("Open bunnyhop on your Mac. Click the bunny in the menu bar and choose Pair phone…", systemImage: "desktopcomputer")
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading)

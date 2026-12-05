@@ -18,6 +18,7 @@
 		44B8A333EEF0A0850D2134B6 /* DMSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1DB9695EF7EA0F8828F6CF4A /* DMSans-Regular.ttf */; };
 		4D3A96DFDA1A2E5ACEA4A228 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BD2703EE9CAB7316E6194EE7 /* Assets.xcassets */; };
 		4EE9F076DA826D91B16BD2C7 /* Editors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74773B1AFE03C3DFEAA56E3C /* Editors.swift */; };
+		565C6B7F82A379E9DDFC4545 /* DeckPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B6D31CBFAE3CC429083205 /* DeckPresentationTests.swift */; };
 		5C72C0C80543D3B308CDD6C0 /* HopFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5981DEAD00424310BFB49A90 /* HopFont.swift */; };
 		707DA0B14D0713E3B9E23E28 /* DeckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4518F26958F8E6CED6E76D6 /* DeckView.swift */; };
 		76ACA90D8766ED3DB2828323 /* PairQRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA7B52FFA4631720EA47ABE /* PairQRScanner.swift */; };
@@ -60,6 +61,7 @@
 		51A714D58EA48866E75D3D13 /* DMSans-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DMSans-Bold.ttf"; sourceTree = "<group>"; };
 		5365044415C2C0C7EBE7F570 /* PinnedTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedTransport.swift; sourceTree = "<group>"; };
 		5981DEAD00424310BFB49A90 /* HopFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HopFont.swift; sourceTree = "<group>"; };
+		62B6D31CBFAE3CC429083205 /* DeckPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckPresentationTests.swift; sourceTree = "<group>"; };
 		68396974297A8D0C4651C052 /* MacDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDiscovery.swift; sourceTree = "<group>"; };
 		6A347A90B0CBBC477C258516 /* Fredoka-Variable.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Fredoka-Variable.ttf"; sourceTree = "<group>"; };
 		6A8F65769D625AA3E5F8CC14 /* FirstHopView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstHopView.swift; sourceTree = "<group>"; };
@@ -88,6 +90,7 @@
 			children = (
 				886F42120CCEABFEF29C2251 /* CompanionFlowTests.swift */,
 				D4AA1853E68869699629AC55 /* ConnectionTests.swift */,
+				62B6D31CBFAE3CC429083205 /* DeckPresentationTests.swift */,
 				72A18B004F239FBB49163812 /* DeckStoreTests.swift */,
 				0DA84E4D04045BC01F261C5A /* HopFontTests.swift */,
 			);
@@ -289,6 +292,7 @@
 			files = (
 				77C7C4A6E884E7D1B91BE56A /* CompanionFlowTests.swift in Sources */,
 				B50917CD147930C781068189 /* ConnectionTests.swift in Sources */,
+				565C6B7F82A379E9DDFC4545 /* DeckPresentationTests.swift in Sources */,
 				BA586607FBE0FFAE00079D13 /* DeckStoreTests.swift in Sources */,
 				04F595AF6388AFD77D6DACA5 /* HopFontTests.swift in Sources */,
 			);
@@ -370,16 +374,16 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.9;
+				MARKETING_VERSION = 0.0.10;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.bunnyhop.ios;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -405,16 +409,16 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.0.9;
+				MARKETING_VERSION = 0.0.10;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.bunnyhop.ios;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and test on a disposable, unpaired iPhone simulator with a temporary TLS companion."""
+"""Build and test on a disposable, unpaired iOS simulator with a temporary TLS companion."""
 import argparse
 import os
 import re
@@ -144,15 +144,16 @@ class LocalHandler(companion.LANHandler):
             return self.reply(404, {"error": "Unsupported fixture route."})
         if self.path == "/pair":
             self.server.pair_attempts.append(bool(
-                self.headers.get("X-Bunny-Hop-Model") == "iPhone"
+                self.headers.get("X-Bunny-Hop-Model") == self.server.expected_model
                 and self.headers.get("X-Bunny-Hop-Device-Name") and self.model()
             ))
         return super().do_POST()
 
 
 class LocalServer(companion.LANServer):
-    def __init__(self, address, context, devices, deck):
+    def __init__(self, address, context, devices, deck, expected_model):
         super().__init__(address, context, devices, deck)
+        self.expected_model = expected_model
         self.RequestHandlerClass = LocalHandler
         self.pair_attempts = []
         self.waiting_since = time.monotonic()
@@ -170,13 +171,13 @@ class LocalServer(companion.LANServer):
 
 
 @contextmanager
-def temporary_companion(address):
+def temporary_companion(address, expected_model):
     with tempfile.TemporaryDirectory(prefix="bunnyhop-iphone-") as directory:
         root = Path(directory)
         ctx, fingerprint = companion.identity(root)
         devices = companion.Devices(root / "phones.json")
         invite = devices.issue()
-        with LocalServer((address, 0), ctx, devices, FixtureDeck()) as server:
+        with LocalServer((address, 0), ctx, devices, FixtureDeck(), expected_model) as server:
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
@@ -198,15 +199,17 @@ def run(device, derived, skip_build):
         if not skip_build:
             subprocess.run(args + ["-quiet", "build-for-testing"], check=True)
         if boot.wait() != 0:
-            raise RuntimeError("The iPhone simulator could not boot.")
+            raise RuntimeError("The simulator could not boot.")
     addresses = companion.current_addresses()
     if not addresses:
         raise RuntimeError("The simulator fixture needs one active local Ethernet or Wi-Fi IPv4 address.")
     address = min(addresses, key=lambda ip: (addresses[ip] != "en0", addresses[ip], ip))
-    # Keep both pairing identities independent. One XCTest session avoids paying
+    identifier = subprocess.check_output(["xcrun", "simctl", "getenv", device, "SIMULATOR_MODEL_IDENTIFIER"], text=True)
+    family = "iPad" if identifier.startswith("iPad") else "iPhone"
+    # Keep the pairing identities independent. One XCTest session avoids paying
     # the simulator/test-manager startup and shutdown cost twice per CI run.
-    with (temporary_companion(address) as (model, model_link), temporary_companion(address) as (ui, ui_link),
-          temporary_companion(address) as (recovery, recovery_link)):
+    with (temporary_companion(address, family) as (model, model_link), temporary_companion(address, family) as (ui, ui_link),
+          temporary_companion(address, family) as (recovery, recovery_link)):
         env = dict(os.environ, TEST_RUNNER_BUNNYHOP_FIXTURE_INVITE=model_link,
                    TEST_RUNNER_BUNNYHOP_UI_INVITE=ui_link, TEST_RUNNER_BUNNYHOP_RECOVERY_INVITE=recovery_link)
         subprocess.run(args + ["test-without-building"], env=env, check=True)
@@ -227,7 +230,7 @@ def run(device, derived, skip_build):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", required=True, type=UUID, help="UDID of a disposable, unpaired iPhone simulator")
+    parser.add_argument("--device", required=True, type=UUID, help="UDID of a disposable, unpaired iOS simulator")
     parser.add_argument("--derived-data", type=Path, default=ROOT / "build/ios-simulator")
     parser.add_argument("--skip-build", action="store_true", help="use an existing build-for-testing from this checkout")
     options = parser.parse_args()

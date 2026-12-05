@@ -61,7 +61,7 @@ final class MacDiscovery: NSObject, @preconcurrency NetServiceBrowserDelegate, @
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
-        finish(.failure(ConnectionError("Local network discovery is unavailable. Check your iPhone’s local network permission.")))
+        finish(.failure(ConnectionError("Local network discovery is unavailable. Check local network access for bunnyhop in Settings.")))
     }
 
     private func finish(_ result: Result<[String], Error>) {

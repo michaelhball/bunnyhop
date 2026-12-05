@@ -1,4 +1,4 @@
-name: iPhone CI
+name: iOS CI
 on:
   push:
     branches: ['**']
@@ -10,20 +10,25 @@ permissions:
   contents: read
 jobs:
   verify:
+    name: Test on ${{ matrix.family }}
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Choose an available iPhone
+      - name: Choose an available simulator
         run: |
-          phone=$(xcrun simctl list devices available --json | jq -er '
+          device=$(xcrun simctl list devices available --json | jq -er --arg family '${{ matrix.family }}' '
             [.devices | to_entries[] | select(.key | contains(".iOS-"))
              | (.key | split("iOS-")[1] | split("-") | map(tonumber)) as $version
-             | .value[] | select(.name | startswith("iPhone")) | { $version, udid }]
-            | sort_by(.version) | last.udid // empty')
-          echo "IPHONE_ID=$phone" >> "$GITHUB_ENV"
-      - name: Build and test on iPhone
+             | .value[] | select(.name | startswith($family)) | { $version, udid, mini: (.name | startswith("iPad mini")) }]
+            | sort_by(.version, .mini) | last.udid // empty')
+          echo "SIMULATOR_ID=$device" >> "$GITHUB_ENV"
+      - name: Build and test on ${{ matrix.family }}
         run: |
-          python3 ios/test_simulator.py --device "$IPHONE_ID"
+          python3 ios/test_simulator.py --device "$SIMULATOR_ID"

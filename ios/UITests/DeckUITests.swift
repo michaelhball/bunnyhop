@@ -31,12 +31,12 @@ final class DeckUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 5))
         if let firstPage {
             let first = app.buttons[firstPage]
-            XCTAssertGreaterThan(page.frame.midX, first.frame.midX)
+            XCTAssertTrue(appearsBefore(first, page))
             page.press(forDuration: 0.7, thenDragTo: first)
-            XCTAssertLessThan(page.frame.midX, first.frame.midX)
+            XCTAssertTrue(appearsBefore(page, first))
             app.terminate(); app.launch()
             XCTAssertTrue(page.waitForExistence(timeout: 5))
-            XCTAssertLessThan(page.frame.midX, first.frame.midX)
+            XCTAssertTrue(appearsBefore(page, first))
         }
         page.press(forDuration: 0.7)
         let rename = app.buttons["Rename page"]
@@ -60,6 +60,65 @@ final class DeckUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 8), .completed)
         app.terminate(); app.launch()
         XCTAssertFalse(saved.exists)
+    }
+
+    private func appearsBefore(_ first: XCUIElement, _ second: XCUIElement) -> Bool {
+        if abs(first.frame.midY - second.frame.midY) < 3 {
+            return first.frame.midX < second.frame.midX
+        }
+        return first.frame.midY < second.frame.midY
+    }
+
+    func testTabletDeckReflowsAcrossRotation() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad layout") }
+        continueAfterFailure = false
+        let titles = ["API server", "Mobile client", "Review queue", "Build output", "Companion", "UI tests",
+                      "Release notes", "Shell", "Design system", "Docs preview", "Web client", "Local services"]
+        let pins = titles.enumerated().map { index, title in
+            ["id": UUID().uuidString, "name": title, "kind": "tmux window", "route": "/tmux/741-900/$0:@\(index)"]
+        }
+        let workspace = UUID().uuidString
+        let pages: [[String: Any]] = ["Workspace", "Live terminals", "Personal", "Reading"].enumerated().map { i, name in
+            ["id": i == 0 ? workspace : UUID().uuidString, "name": name, "live": i == 1,
+             "source": [:], "pins": i == 0 ? pins : []]
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["pages": pages, "selected": workspace])
+        // Supply a saved deck through Foundation's argument domain, just for this launch.
+        let app = XCUIApplication()
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        app.launchArguments = ["-dev.bunnyhop.deck.v1", "<" + hex + ">"]
+        app.launch()
+        defer { XCUIDevice.shared.orientation = .portrait }
+
+        let page = app.buttons["Workspace"], mic = app.buttons["dictate"]
+        let tiles = pins.map { app.buttons["pin-" + $0["id"]!] }
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            XCUIDevice.shared.orientation = orientation
+            XCTAssertTrue(tiles[0].waitForExistence(timeout: 5))
+            XCTAssertTrue(page.isSelected)
+            let width = app.windows.firstMatch.frame.width
+            if width >= 940 {
+                XCTAssertLessThan(page.frame.maxX, tiles[0].frame.minX)
+                XCTAssertLessThan(mic.frame.maxX, tiles[0].frame.minX)
+            } else {
+                XCTAssertLessThan(page.frame.maxY, tiles[0].frame.minY)
+                XCTAssertGreaterThan(mic.frame.minY, tiles[0].frame.maxY)
+            }
+            if width >= 700 {
+                XCTAssertEqual(tiles[0].frame.midY, tiles[2].frame.midY, accuracy: 2)
+                XCTAssertLessThan(tiles[0].frame.maxX, tiles[1].frame.minX)
+            }
+            XCTAssertTrue(app.buttons["add-button"].exists)
+            capture(app, orientation == .portrait ? "iPad portrait deck" : "iPad landscape deck")
+        }
+        let personal = app.buttons["Personal"], reading = app.buttons["Reading"]
+        personal.press(forDuration: 0.7, thenDragTo: reading)
+        XCTAssertTrue(appearsBefore(reading, personal))
+        personal.tap()
+        XCTAssertTrue(personal.isSelected)
+        XCTAssertTrue(app.buttons["add-button"].isHittable)
+        page.tap()
+        XCTAssertTrue(tiles[0].isHittable)
     }
 
     private func exerciseFirstHop(_ app: XCUIApplication, invite: String) throws -> String {

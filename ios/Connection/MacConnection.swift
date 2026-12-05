@@ -35,7 +35,7 @@ private final class PairingVault {
               let record = try? JSONDecoder().decode(Credentials.self, from: bytes),
               PairingInvite.validHost(record.host), (1...65535).contains(record.port),
               PairingInvite.validFingerprint(record.fingerprint), PairingInvite.validToken(record.token)
-        else { throw ConnectionError("The saved pairing is unavailable. Unlock your phone and try again.") }
+        else { throw ConnectionError("The saved pairing is unavailable. Unlock this device and try again.") }
         return (record, generation)
     }
 
@@ -49,7 +49,7 @@ private final class PairingVault {
         if status == errSecItemNotFound {
             status = SecItemAdd(query.merging(changes) { _, value in value } as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw ConnectionError("Your phone couldn’t save the pairing in Keychain.") }
+        guard status == errSecSuccess else { throw ConnectionError("This device couldn’t save the pairing in Keychain.") }
         generation = UUID()
         return generation
     }
@@ -59,7 +59,7 @@ private final class PairingVault {
         generation = UUID()
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw ConnectionError("Your phone couldn’t remove the saved pairing from Keychain.")
+            throw ConnectionError("This device couldn’t remove the saved pairing from Keychain.")
         }
     }
 }
@@ -111,7 +111,7 @@ final class MacConnection {
                       pairing: Bool, codexIDs: [UUID] = []) async throws -> [String: Any] {
         let routes = CharacterSet(charactersIn: "/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.@$_:")
         guard PairingInvite.canContactOnLAN(record.host) else {
-            throw ConnectionError("Connect your iPhone to your Mac’s local network and try again.")
+            throw ConnectionError("Connect this device to your Mac’s local network and try again.")
         }
         guard path.hasPrefix("/"), !path.contains("//"), !path.contains(".."), path.utf8.count <= 1024,
               path.unicodeScalars.allSatisfy(routes.contains), post || body == nil,
@@ -135,11 +135,11 @@ final class MacConnection {
             request.setValue(ids, forHTTPHeaderField: "X-Bunny-Hop-Codex")
         }
         if path == "/pair" || path == "/state" {
-            let name = await MainActor.run { UIDevice.current.name }
+            let (name, model) = await MainActor.run { (UIDevice.current.name, UIDevice.current.model) }
             let clean = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(64))
-            let encoded = Data((clean.isEmpty ? "iPhone" : clean).utf8).base64EncodedString()
+            let encoded = Data((clean.isEmpty ? model : clean).utf8).base64EncodedString()
                 .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-            request.setValue("iPhone", forHTTPHeaderField: "X-Bunny-Hop-Model")
+            request.setValue(model, forHTTPHeaderField: "X-Bunny-Hop-Model")
             request.setValue(encoded, forHTTPHeaderField: "X-Bunny-Hop-Device-Name")
         }
         if let body {

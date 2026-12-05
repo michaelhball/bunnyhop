@@ -80,13 +80,13 @@ struct ConnectionSettings: View {
                     editingAddress = false
                 }
             }
-            .alert("Disconnect this iPhone?", isPresented: $confirmForget) {
+            .alert("Disconnect this device?", isPresented: $confirmForget) {
                 Button("Cancel", role: .cancel) {}
                 Button("Disconnect", role: .destructive) {
                     do { try store.forget(); showPair = true }
                     catch { problem = error.localizedDescription }
                 }
-            } message: { Text("Your pages stay on this iPhone. To pair again, disconnect in the Mac menu bar and show a new pairing code.") }
+            } message: { Text("Your pages stay on this device. To pair again, disconnect in the Mac menu bar and show a new pairing code.") }
             .onAppear {
                 guard !opened else { return }
                 opened = true
