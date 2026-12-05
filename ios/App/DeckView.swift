@@ -3,8 +3,8 @@ import SwiftUI
 enum HopColor {
     static let paper = Color(red: 25/255, green: 22/255, blue: 30/255)
     static let card = Color(red: 54/255, green: 46/255, blue: 60/255)
-    // Solid wine and cream from the Lift-off app icon.
-    static let wine = Color(red: 145/255, green: 35/255, blue: 79/255)
+    // Solid fill from the dark end of the Lift-off icon (#76163E).
+    static let wine = Color(red: 118/255, green: 22/255, blue: 62/255)
     static let cream = Color(red: 1, green: 243/255, blue: 225/255)
     static let muted = Color(red: 207/255, green: 193/255, blue: 208/255)
     static let green = Color(red: 106/255, green: 216/255, blue: 152/255)
