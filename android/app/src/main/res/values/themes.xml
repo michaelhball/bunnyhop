@@ -1,11 +1,13 @@
 <resources>
     <!-- DM Sans sets every line of text except the name, which DeckActivity sets in Fredoka. -->
     <style name="Theme.Bunnyhop" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/hop_cream</item>
         <item name="android:fontFamily">@font/dm_sans</item>
         <item name="android:alertDialogTheme">@style/Theme.Bunnyhop.Dialog</item>
     </style>
     <!-- Dialogs take their own theme, so they need DM Sans set again. -->
     <style name="Theme.Bunnyhop.Dialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/hop_cream</item>
         <item name="android:fontFamily">@font/dm_sans</item>
     </style>
 </resources>

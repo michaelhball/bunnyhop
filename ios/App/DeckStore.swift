@@ -356,7 +356,15 @@ final class DeckStore: ObservableObject {
     }
     func tap(_ route: String, source: TmuxSource? = nil, pinID: UUID? = nil) {
         // Enqueue synchronously on tap so an immediate Dictate follows the window hop.
-        guard active, connected else { actionNotice = "Reconnect to your Mac and try again."; return }
+        guard active, connected else {
+            if paired {
+                actionNotice = ""
+                connectionNotice = "Reconnect to your Mac and try again."
+            } else {
+                actionNotice = "Pair your Mac to use this button."
+            }
+            return
+        }
         let epoch = commandEpoch
         let guided = pinID != nil && pinID == layout.firstHop?.pinID
         if guided {

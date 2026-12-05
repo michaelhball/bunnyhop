@@ -103,9 +103,11 @@ final class CompanionFlowTests: XCTestCase {
             XCTFail("An offline edit was accepted.")
         } catch { XCTAssertTrue(error.localizedDescription.contains("Reconnect")) }
         store.tap(route, source: other)
+        XCTAssertTrue(store.connectionNotice.contains("Reconnect"))
         _ = try await control.request("/fixture/online", post: true)
-        store.retry()
         try await waitUntil { store.connected }
+        XCTAssertTrue(store.connectionNotice.isEmpty)
+        XCTAssertTrue(store.actionNotice.isEmpty)
         XCTAssertEqual(store.page?.pins.first?.name, "Other window")
 
         _ = try await control.request("/fixture/stale", post: true)

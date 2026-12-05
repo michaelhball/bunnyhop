@@ -37,7 +37,7 @@ private struct FirstHopButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(HopFont.text(.headline, .semibold)).frame(maxWidth: .infinity, minHeight: 48)
-            .foregroundColor(HopColor.paper).background(HopColor.pink, in: RoundedRectangle(cornerRadius: 12))
+            .foregroundColor(HopColor.cream).background(HopColor.wine, in: RoundedRectangle(cornerRadius: 12))
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
     }
 }
@@ -74,9 +74,9 @@ private struct FirstButtonForm: View {
                         MacAppIcon(store: store, app: app.id)
                         Text(app.name).foregroundColor(.primary)
                         Spacer()
-                        if selected?.id == app.id { Image(systemName: "checkmark").foregroundColor(HopColor.pink) }
+                        if selected?.id == app.id { Image(systemName: "checkmark").foregroundColor(HopColor.cream) }
                     }.padding(.horizontal, 12).frame(minHeight: 48)
-                    .background(HopColor.card, in: RoundedRectangle(cornerRadius: 10))
+                    .background(selected?.id == app.id ? HopColor.wine : HopColor.card, in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain).accessibilityLabel(app.name)
                 .accessibilityAddTraits(selected?.id == app.id ? .isSelected : [])

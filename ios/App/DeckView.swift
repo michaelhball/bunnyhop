@@ -3,7 +3,9 @@ import SwiftUI
 enum HopColor {
     static let paper = Color(red: 25/255, green: 22/255, blue: 30/255)
     static let card = Color(red: 54/255, green: 46/255, blue: 60/255)
-    static let pink = Color(red: 1, green: 195/255, blue: 220/255)
+    // Solid wine and cream from the Lift-off app icon.
+    static let wine = Color(red: 145/255, green: 35/255, blue: 79/255)
+    static let cream = Color(red: 1, green: 243/255, blue: 225/255)
     static let muted = Color(red: 207/255, green: 193/255, blue: 208/255)
     static let green = Color(red: 106/255, green: 216/255, blue: 152/255)
 }
@@ -100,7 +102,7 @@ private struct DeckTouchTarget: UIViewRepresentable {
                     let next = dropTarget(at: point, in: window)
                     if next !== hovered {
                         hovered?.layer.borderWidth = 0; hovered = next
-                        next?.layer.borderColor = UIColor(HopColor.pink).cgColor
+                        next?.layer.borderColor = UIColor(HopColor.cream).cgColor
                         next?.layer.borderWidth = 2
                     }
                 }
@@ -259,15 +261,29 @@ struct DeckView: View {
 
     @ViewBuilder private var notice: some View {
         if !store.connectionNotice.isEmpty || !store.actionNotice.isEmpty {
-            HStack {
+            let canRetry = store.paired && !store.connected
+            HStack(alignment: .center, spacing: 8) {
                 Text(store.actionNotice.isEmpty ? store.connectionNotice : store.actionNotice)
-                    .font(HopFont.text(.footnote)).foregroundColor(HopColor.muted)
-                Spacer()
-                if store.paired && !store.connected { Button("Retry") { store.retry() }.buttonStyle(.bordered) }
-                else if !store.actionNotice.isEmpty {
-                    Button { store.actionNotice = "" } label: { Image(systemName: "xmark.circle") }.accessibilityLabel("Dismiss")
+                    .font(HopFont.text(.footnote)).foregroundColor(HopColor.cream)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 12)
+                if canRetry {
+                    Button("Retry") { store.retry() }.buttonStyle(.bordered)
+                        .padding(.trailing, 6)
+                } else if !store.actionNotice.isEmpty {
+                    Button { store.actionNotice = "" } label: {
+                        Image(systemName: "xmark")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss")
+                    .accessibilityIdentifier("dismiss-notice")
                 }
             }
+            .padding(.trailing, !canRetry && store.actionNotice.isEmpty ? 12 : 0)
+            .frame(minHeight: 44)
+            .background(HopColor.card, in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
@@ -311,8 +327,8 @@ struct DeckView: View {
                     Text(page.name).font(HopFont.text(.subheadline, .semibold)).lineLimit(sidebar ? 2 : 1)
                     if sidebar { Spacer(minLength: 0) }
                 }
-                .padding(.horizontal, 13).frame(minHeight: 44).foregroundColor(selected ? HopColor.paper : .white)
-                .background(selected ? HopColor.pink : HopColor.card, in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 13).frame(minHeight: 44).foregroundColor(selected ? HopColor.cream : .white)
+                .background(selected ? HopColor.wine : HopColor.card, in: RoundedRectangle(cornerRadius: 10))
             }
             .id(page.id).buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             .modifier(ReorderTarget(item: .page(page.id), tap: { store.select(page.id) }, move: { source in
@@ -369,7 +385,7 @@ struct DeckView: View {
                         }) { tileActions(button, on: page) })
                 }
                 Button { show(store.paired ? .add(page.id) : .setup(nil)) } label: {
-                    Image(systemName: "plus").font(HopFont.text(.title2)).foregroundColor(HopColor.pink)
+                    Image(systemName: "plus").font(HopFont.text(.title2)).foregroundColor(HopColor.cream)
                         .frame(maxWidth: .infinity, minHeight: layout.tileHeight)
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(HopColor.muted, style: StrokeStyle(lineWidth: 1, dash: [5,4])))
                 }.buttonStyle(.plain).accessibilityLabel("Add a button").accessibilityIdentifier("add-button")
@@ -459,8 +475,8 @@ struct HopTile: View {
         HStack(spacing: 8) {
             if let app { MacAppIcon(store: store, app: app) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(HopFont.text(.headline, .semibold)).foregroundColor(active ? HopColor.pink : .white).lineLimit(3)
-                if let subtitle { Text(subtitle).font(HopFont.text(.caption)).foregroundColor(HopColor.muted).lineLimit(2) }
+                Text(title).font(HopFont.text(.headline, .semibold)).foregroundColor(active ? HopColor.cream : .white).lineLimit(3)
+                if let subtitle { Text(subtitle).font(HopFont.text(.caption)).foregroundColor(active ? HopColor.cream : HopColor.muted).lineLimit(2) }
                 if let activity, let status = activityLabel(activity.status) {
                     HStack(spacing: 4) { Circle().fill(status.1).frame(width: 7, height: 7); Text(status.0).font(HopFont.text(.caption, .medium)) }
                         .foregroundColor(status.1).accessibilityElement(children: .ignore)
@@ -469,8 +485,8 @@ struct HopTile: View {
             }
             Spacer(minLength: 0)
         }.padding(11).frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
-        .background(HopColor.card, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(active ? HopColor.pink : .clear, lineWidth: 2))
+        .background(active ? HopColor.wine : HopColor.card, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(active ? HopColor.cream : .clear, lineWidth: 2))
         .accessibilityElement(children: .combine).accessibilityAddTraits(active ? .isSelected : [])
     }
     private func activityLabel(_ activity: String) -> (String, Color)? {
@@ -544,7 +560,7 @@ private struct DictateControl: UIViewRepresentable {
         style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
             var attributes = $0; attributes.font = HopFont.uiText(.body, .semibold); return attributes
         }
-        style.baseBackgroundColor = UIColor(HopColor.pink); style.baseForegroundColor = UIColor(HopColor.paper)
+        style.baseBackgroundColor = UIColor(HopColor.wine); style.baseForegroundColor = UIColor(HopColor.cream)
         control.configuration = style; control.isEnabled = store.connected
         control.accessibilityHint = "Record with Superwhisper on your Mac"
     }

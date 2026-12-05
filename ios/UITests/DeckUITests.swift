@@ -156,7 +156,16 @@ final class DeckUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Open Notes on your Mac and try again."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Try your first hop"].exists)
         pin.tap()
-        XCTAssertTrue(app.staticTexts["First hop complete. Use + to add another button."].waitForExistence(timeout: 10))
+        let notice = app.staticTexts["First hop complete. Use + to add another button."]
+        XCTAssertTrue(notice.waitForExistence(timeout: 10))
+        let dismiss = app.buttons["dismiss-notice"]
+        XCTAssertTrue(dismiss.isHittable)
+        XCTAssertGreaterThanOrEqual(dismiss.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(dismiss.frame.height, 44)
+        XCTAssertEqual(dismiss.frame.minX, notice.frame.maxX, accuracy: 10)
+        dismiss.tap()
+        XCTAssertFalse(notice.exists)
+        XCTAssertTrue(pin.exists)
         app.terminate(); app.launch()
         XCTAssertTrue(pin.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Try your first hop"].exists)

@@ -43,7 +43,8 @@ private val codexChatRoute = Regex("/chat/codex/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4
 class DeckActivity : Activity() {
     private val paper = Color.rgb(25, 22, 30)
     private val card = Color.rgb(54, 46, 60)
-    private val pink = Color.rgb(255, 195, 220)
+    private val wine by lazy { getColor(R.color.hop_wine) }
+    private val cream by lazy { getColor(R.color.hop_cream) }
     private val muted = Color.rgb(207, 193, 208)
     private val prefs by lazy { getSharedPreferences("DeckActivity", MODE_PRIVATE) }
     private val deck by lazy { DeckPages(prefs) }
@@ -111,7 +112,7 @@ class DeckActivity : Activity() {
         setColor(color); cornerRadius = dp(radius).toFloat()
     }
     private fun button(value: String, color: Int = card, click: () -> Unit) = Button(this).apply {
-        text = value; isAllCaps = false; setTextColor(if (color == pink) paper else Color.WHITE)
+        text = value; isAllCaps = false; setTextColor(if (color == wine) cream else Color.WHITE)
         minWidth = 0; minimumWidth = 0
         setPadding(dp(13), dp(6), dp(13), dp(6))
         background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), background(color), null)
@@ -155,7 +156,7 @@ class DeckActivity : Activity() {
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         addButton = button("+") { addMenu() }.apply {
             textSize = 30f; contentDescription = "Add a button"; tooltipText = contentDescription
-            minimumHeight = dp(76); setTextColor(pink)
+            minimumHeight = dp(76); setTextColor(cream)
             background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), background(paper).apply {
                 setStroke(dp(1), muted, dp(5).toFloat(), dp(4).toFloat())
             }, null)
@@ -208,7 +209,7 @@ class DeckActivity : Activity() {
                 layoutPageTiles()
             }
         }
-        dictate = button("Dictate", pink, ::dictateClick)
+        dictate = button("Dictate", wine, ::dictateClick)
         configureDictate()
         root.addView(dictate, params(-1, dp(60)))
         showPage(state?.getInt("page") ?: prefs.getInt("currentPage", 0))
@@ -237,7 +238,7 @@ class DeckActivity : Activity() {
         (surface.getChildAt(0) as ScrollView).scrollTo(0, 0)
         nav.removeAllViews()
         for (i in 0 until deck.count) {
-            val tab = button(deck.title(i), if (i == page) pink else card) { showPage(i) }
+            val tab = button(deck.title(i), if (i == page) wine else card) { showPage(i) }
             tab.isSelected = i == page
             reorderable(tab, { DragItem.Tab(i) }) { editPage(i) }
             nav.addView(tab, params(-2, dp(46)).apply { rightMargin = dp(6) })
@@ -287,7 +288,7 @@ class DeckActivity : Activity() {
                     setPadding(dp(14), dp(12), dp(14), dp(12))
                 }, guideRow())
                 guideBody.addView(label("Keep both devices on the same local network.", 14, muted), guideRow())
-                guideBody.addView(button("Scan Mac QR code", pink, ::scanMac), guideRow())
+                guideBody.addView(button("Scan Mac QR code", wine, ::scanMac), guideRow())
                 guideBody.addView(button("Paste pairing link") { pastePairingLink() }, guideRow())
                 guideBody.addView(button("I need the Mac app") {
                     message("The Mac companion", "Open bunnyhop from Applications on your Mac. If you need a copy, ask the person who invited you to test for the Mac app.")
@@ -303,7 +304,7 @@ class DeckActivity : Activity() {
         }
         if (next != Guide.LATER) guideBody.addView(button("Set up later") {
             deck.pauseFirstHop(true); updateGuide()
-        }.apply { setTextColor(pink); background = background(paper) }, guideRow())
+        }.apply { setTextColor(cream); background = background(paper) }, guideRow())
         if (intro) guideBody.addView(button("Privacy policy", paper, ::openPrivacyPolicy), guideRow())
     }
 
@@ -324,14 +325,14 @@ class DeckActivity : Activity() {
         val name = EditText(this).apply {
             id = View.generateViewId()
             setSingleLine(); imeOptions = EditorInfo.IME_ACTION_DONE
-            setTextColor(Color.WHITE); backgroundTintList = ColorStateList.valueOf(pink)
+            setTextColor(Color.WHITE); backgroundTintList = ColorStateList.valueOf(cream)
             setText(deck.firstPageName); setSelectAllOnFocus(true)
         }
         guideBody.addView(label("Page name", 15).apply { labelFor = name.id }, guideRow())
         guideBody.addView(name)
         guideBody.addView(label("Pages group your buttons. Swipe between them.", 14, muted))
         var apps = emptyList<OpenMacApp>()
-        val create = button("Create page and button", pink) {
+        val create = button("Create page and button", wine) {
             val app = apps.find { it.id == deck.firstAppID } ?: return@button
             if (connected && deck.createFirstButton(name.text.toString(), app)) {
                 getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(name.windowToken, 0)
@@ -352,6 +353,7 @@ class DeckActivity : Activity() {
                 val row = Tile().apply {
                     minimumHeight = dp(48)
                     isSelected = app == selected
+                    if (isSelected) background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), background(wine), null)
                     contentDescription = app.name
                     setOnClickListener { deck.firstAppID = app.id; showChoices() }
                 }
@@ -359,7 +361,7 @@ class DeckActivity : Activity() {
                 row.addView(icon, params(dp(28), dp(28)).apply { marginEnd = dp(9) })
                 mac?.let { connection -> icons.load(connection, app.id) { icon.setImageBitmap(it) } }
                 row.addView(label(app.name, 16), LinearLayout.LayoutParams(0, -2, 1f))
-                if (row.isSelected) row.addView(label("✓", 18, pink))
+                if (row.isSelected) row.addView(label("✓", 18, cream))
                 choices.addView(row, params().apply { topMargin = dp(3) })
             }
             if (apps.size > short.size) choices.addView(button("More apps…") {
@@ -513,8 +515,9 @@ class DeckActivity : Activity() {
             if (detail.text != subtitle) detail.text = subtitle
             if (isSelected != selected) {
                 isSelected = selected
-                title.setTextColor(if (selected) pink else Color.WHITE)
-                val fill = background(card).apply { if (selected) setStroke(dp(2), pink) }
+                title.setTextColor(if (selected) cream else Color.WHITE)
+                detail.setTextColor(if (selected) cream else muted)
+                val fill = background(if (selected) wine else card).apply { if (selected) setStroke(dp(2), cream) }
                 background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), fill, null)
             }
             describeAs("$name, $subtitle")
@@ -589,7 +592,7 @@ class DeckActivity : Activity() {
                 }
             } else {
                 tile.orientation = LinearLayout.VERTICAL
-                tile.addView(label(kind, 12, pink)); tile.addView(tileTitle().apply { text = name })
+                tile.addView(label(kind, 12, cream)); tile.addView(tileTitle().apply { text = name })
             }
             tile
         }
@@ -827,7 +830,7 @@ class DeckActivity : Activity() {
             textSize = 19f; setTextColor(Color.WHITE); setHintTextColor(muted)
             setPadding(dp(14), dp(12), dp(14), dp(12)); minimumHeight = dp(54)
             fun outline(focused: Boolean) = background(paper).apply {
-                setStroke(dp(if (focused) 2 else 1), if (focused) pink else muted)
+                setStroke(dp(if (focused) 2 else 1), if (focused) cream else muted)
             }
             background = outline(false)
             setOnFocusChangeListener { _, focused -> background = outline(focused) }
@@ -845,7 +848,7 @@ class DeckActivity : Activity() {
         })
         val actions = LinearLayout(this).apply { gravity = Gravity.END }
         val cancel = button("Cancel") { dialog.dismiss() }
-        val save = button("Save", pink) {}
+        val save = button("Save", wine) {}
         for (control in listOf(cancel, save)) {
             control.minHeight = dp(48)
             actions.addView(control, params(-2, -2).apply { marginStart = dp(8) })

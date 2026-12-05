@@ -1,0 +1,5 @@
+<resources>
+    <!-- Wine and cream from the Lift-off app icon. -->
+    <color name="hop_wine">#91234F</color>
+    <color name="hop_cream">#FFF3E1</color>
+</resources>
