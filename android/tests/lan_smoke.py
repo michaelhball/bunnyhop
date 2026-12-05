@@ -262,7 +262,8 @@ def run():
         windows = [dict(target=f"$0:@{i}", pinRoute=f"/tmux/{work_key}:@{i}", name=name, detail=f"work · window {i}", active=i == 0)
                    for i, name in enumerate(["First", "Second"])]
         play = dict(target="$1:@2", pinRoute=f"/tmux/{play_key}:@2", name="Review", detail="play · window 0", active=True)
-        def state(source=None, session=None):
+        foreground = []
+        def state(source=None, session=None, focus=None):
             attached = {tab["id"]: tab for tab in tabs}
             keys = {tab.get("sessionKey") for tab in tabs}
             selected = session if session in (work_key, play_key) else None
@@ -272,8 +273,8 @@ def run():
                 selected = tabs[0].get("sessionKey")
             pins = [{k: row[k] for k in ("pinRoute", "name", "claudeStatus") if k in row} for row in [*windows, play]]
             if selected not in keys or not selected:
-                return {"windows": [], "pinWindows": pins, "needsTmuxClient": True, "notice": "Choose a tmux session."}
-            return {"dictationControl": True, "windows": windows if selected == work_key else [play], "pinWindows": pins,
+                return {"focusRoutes": list(foreground) if focus else [], "windows": [], "pinWindows": pins, "needsTmuxClient": True, "notice": "Choose a tmux session."}
+            return {"focusRoutes": list(foreground) if focus else [], "dictationControl": True, "windows": windows if selected == work_key else [play], "pinWindows": pins,
                     "sessionKey": selected, "notice": ""}
         deck.state.side_effect = state
         deck.action_lock = threading.Lock()
@@ -706,6 +707,60 @@ def run():
                 devices.revoke()
                 wait_for_text("Disconnected by Mac. Pair again to reconnect.")
                 wait_for_text("Pair Mac")
+                # Put a different Mac behind the exact same network address.
+                other_root = directory / "second-mac"
+                other_context, other_fp = companion.identity(other_root)
+                other_devices = companion.Devices(other_root / "phones")
+                server.context, server.devices = other_context, other_devices
+                present_invite(port, other_fp, other_devices.issue())
+                wait_for_text("Make your first button")
+                tap("Codex")
+                tap("Create page and button", scroll=True)
+                wait_for_text("Codex, Mac app")
+                assert wait_for_text("My Mac").get("selected") == "true"
+                other_devices.revoke()
+                wait_for_text("Pair Mac")
+                relaunch()
+                wait_for_text("Codex, Mac app")
+                server.context, server.devices = context, devices
+                present_invite(port, fingerprint, devices.issue())
+                wait_for_text(label + ", Codex Working")
+                relaunch()
+                wait_for_text(label + ", Codex Working")
+                devices.revoke()
+                wait_for_text("Pair Mac")
+                server.context, server.devices = other_context, other_devices
+                present_invite(port, other_fp, other_devices.issue())
+                wait_for_text("Codex, Mac app")
+                assert wait_for_text("My Mac").get("selected") == "true"
+                tap("Codex, Mac app")
+                tab_id = "tab_42_123.000_77"
+                route = "/apps/com.brave.Browser/" + tab_id
+                tabs_path = "/apps/com.brave.Browser/tabs"
+                apps[:] = [dict(brave, browserTabs=True)]
+                deck.mac_target.side_effect = lambda path, listing: {"items": [
+                    {"name": "Sprint board", "id": tab_id, "location": "Window 2 · Tab 3"}
+                ] if path == tabs_path else list(apps)}
+                tap("Add a button")
+                tap("Mac app or window")
+                tap("Brave Browser")
+                tap("Choose a tab…")
+                tap("Sprint board")
+                tap("Save")
+                button = "Sprint board, Brave Browser tab"
+                tap(button)
+                deck.action.assert_any_call(route, None, None)
+                # Change foreground independently of the most recently tapped tile.
+                for focused in (route, "/apps/com.openai.codex", "/apps/org.example.Elsewhere"):
+                    foreground[:] = [focused]
+                    for _ in range(8):
+                        tree = current_tree()
+                        selected_buttons = {n.get("content-desc") for n in tree.iter("node")
+                                            if n.get("selected") == "true" and n.get("content-desc") in {button, "Codex, Mac app"}}
+                        expected = {route: {button}, "/apps/com.openai.codex": {"Codex, Mac app"}}.get(focused, set())
+                        if selected_buttons == expected: break
+                        time.sleep(.25)
+                    else: raise AssertionError("The Android focus ring did not follow the Mac")
                 print(f"Verified the deck, app picker refresh, window and page edits, and disconnect over {version} / {cipher}.")
             finally:
                 server.shutdown()

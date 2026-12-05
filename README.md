@@ -1,0 +1,31 @@
+# bunnyhop
+
+Turn an Android phone, iPhone, or iPad into a deck of buttons for your Mac. Tap a button to bring a particular window, browser tab, or coding session to the front. Make separate pages for work and personal projects, and drag buttons into the order you want.
+
+## Your first hop
+
+1. Open the bunnyhop companion on your Mac. From the bunny menu in the menu bar, choose the pairing option.
+2. Connect your phone or iPad to the same local network. Open bunnyhop and scan the QR code on the Mac.
+3. Follow the first-hop guide to pin an open app and try its button. Use **+** beside the page names to create a page, or **+** inside a page to add a destination.
+
+The Mac accepts one paired controller at a time. If you switch controllers, pair the returning device again. Its pages and buttons stay on that device. A different Mac gets its own deck. When the same Mac changes Wi-Fi, bunnyhop looks for its new address on the local network.
+
+## What you can pin
+
+- An open Mac app, a particular window, or an individual Brave, Chrome, or Edge tab. Browser tab buttons follow a tab when it moves between windows. Closing a tab or restarting the browser requires a new pin.
+- An iTerm tab or an individual tmux window. A live tmux page lists the windows in the session you choose.
+- Codex project chats, Claude chat links, and Slack channels, To-dos, unread activity, or unread threads.
+
+On the deck, a wine-colored outline follows the most specific visible button the Mac can identify. Agent activity dots show whether a supported coding session is working or waiting. The Dictate button controls Superwhisper on the Mac, which records and inserts the transcription into the focused app.
+
+## Run the development build
+
+| Component | Requirements and build |
+| --- | --- |
+| Mac companion | macOS 13 or later with Xcode command-line tools. Run `bash mac/build.sh`, then open `mac/build/bunnyhop.app`. The app bundles its Python runtime. |
+| Android | Android 8 or later. Internal testers can install via Google Play. To build locally, use JDK 17 and Android SDK 36, then run `cd android && ./gradlew assembleDebug`. |
+| iPhone and iPad | iOS or iPadOS 15 or later. Open `ios/BunnyHop.xcodeproj` in Xcode and run the BunnyHop scheme. Select your development team for a physical device. |
+
+The companion uses local TLS with a certificate fingerprint from the pairing code. Window and app-specific controls may need macOS Accessibility or Automation permission. Dictation requires Superwhisper, and tmux destinations require an attached tmux client.
+
+See the [device testing guide](TESTING.md) and [privacy policy](https://michaelhball.github.io/bunnyhop/privacy/).

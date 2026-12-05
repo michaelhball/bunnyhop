@@ -7,13 +7,13 @@ const path = require("node:path");
 function fixture(bundle) {
     // Model the public AX and browser APIs at their boundary, including two
     // windows with identical titles and a title change after discovery.
-    const windows = [1, 2].map(n => ({number: n, title: "Untitled", alive: true}));
+    const windows = [1, 2].map(n => ({number: n, title: "Untitled", alive: true, tabs: [n * 10, n * 10 + 1], active: n * 10}));
     const owner = {
         bundleIdentifier: bundle, localizedName: "Demo", launchDate: {timeIntervalSince1970: 123},
         processIdentifier: 42, activationPolicy: "0", isTerminated: false,
         activateWithOptions: () => true
     };
-    let focused = 0, serial = 0, trusted = true;
+    let focused = 0, serial = 0, trusted = true, foreground = 42;
     const running = [owner];
     const array = entries => ({count: entries.length, objectAtIndex: i => entries[i]});
     const $ = Object.assign(x => x, {
@@ -21,6 +21,7 @@ function fixture(bundle) {
         NSRunningApplication: {runningApplicationsWithBundleIdentifier: id =>
             array(running.filter(app => app.bundleIdentifier === id))},
         NSWorkspace: {sharedWorkspace: {get runningApplications() { return array(running); },
+            get frontmostApplication() { return {processIdentifier: foreground}; },
             URLForApplicationWithBundleIdentifier: () => ({path: null})}},
         AXIsProcessTrusted: () => trusted, AXUIElementCreateApplication: () => owner,
         AXUIElementSetMessagingTimeout: () => 0, CFEqual: (a, b) => a === b,
@@ -33,19 +34,18 @@ function fixture(bundle) {
         AXUIElementPerformAction: w => { focused = w.number; return 0; },
         NSUUID: {get UUID() { return {UUIDString: String(++serial)}; }}
     });
-    function browserWindow(w) {
-        return {id: () => w.number, name: () => w.title, exists: () => w.alive, minimized: () => false,
-                set index(value) { assert.equal(value, 1); focused = w.number; }};
-    }
-    let active = false;
-    const browser = {windows: () => windows.filter(w => w.alive).map(browserWindow), frontmost: () => active,
-        // Activation can restore the previous Space's window.
-        activate() { active = true; focused = 1; }};
-    Object.defineProperty(browser.windows, "0", {get: () => browserWindow(windows.find(w => w.number === focused))});
-    browser.windows.byId = id => browserWindow(windows.find(w => w.number === id));
-    const env = vm.createContext({ObjC: {import() {}, unwrap: v => v}, $, Ref: () => ({}), Application: () => browser});
+    const get = id => windows.find(w => String(w.number) === id && w.alive);
+    const browser = {
+        windowIDs: () => windows.filter(w => w.alive).map(w => String(w.number)),
+        tabIDs: id => get(id).tabs.map(String), titles: id => get(id).tabs.map(() => "Same title"),
+        name: id => get(id).title, active: id => String(get(id).active),
+        select: (id, index) => { get(id).active = get(id).tabs[index - 1]; },
+        minimized: () => false, raise: id => { focused = Number(id); }, front: () => String(focused)
+    };
+    const env = vm.createContext({ObjC: {import() {}, unwrap: v => v}, $, Ref: () => ({})});
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../mac_apps.js"), "utf8"), env);
-    return {windows, quit: () => { owner.isTerminated = true; },
+    env.browserEvents = () => browser;
+    return {windows, leaveApp: () => { foreground = 43; }, quit: () => { owner.isTerminated = true; },
             duplicate: () => running.push({...owner, processIdentifier: 43}),
             request: env.handleRequest,
             call: (op, window) => env.handleRequest({op, window, app: bundle}),
@@ -66,6 +66,30 @@ for (const bundle of ["org.example.notes", "com.brave.Browser"]) {
         assert.throws(() => f.call("focus", initial[1].id));
     });
 }
+test("browser tabs follow an ID across moves and reject a same-title replacement", () => {
+    const bundle = "com.brave.Browser";
+    const f = fixture(bundle);
+    const list = f.call("browserTabs").items;
+    assert.equal(list.length, 4);
+    assert.equal(list[1].name, list[3].name);
+    assert.notEqual(list[1].id, list[3].id);
+    const pin = list[1].id;
+    f.windows[0].tabs.pop();
+    f.windows[1].tabs.unshift(11);
+    f.call("focus", pin);
+    assert.equal(f.focused(), 2);
+    const observe = () => Array.from(f.request({op: "currentFocus", details: [bundle]}).routes);
+    assert.deepEqual(observe(), ["/apps/" + bundle + "/" + pin,
+        "/apps/" + bundle + "/browser_42_123.000_2", "/apps/" + bundle]);
+    f.windows[1].active = 21; // Manual switch on the Mac.
+    assert.equal(observe()[0], "/apps/" + bundle + "/" + list[3].id);
+    f.leaveApp();
+    assert.deepEqual(observe(), []);
+    f.windows[1].tabs[0] = 100;
+    assert.throws(() => f.call("focus", pin), /no longer open/);
+    assert.equal(f.windows[1].active, 21);
+});
+
 test("a same-title replacement in the same Brave process needs its own pin", () => {
     const f = fixture("com.brave.Browser");
     const old = f.call("windows").items[1];

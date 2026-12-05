@@ -102,13 +102,13 @@ final class MacConnection {
     }
 
     func request(_ path: String, post: Bool = false, source: String? = nil, session: String? = nil,
-                 body: [String: String]? = nil, codexIDs: [UUID] = []) async throws -> [String: Any] {
+                 body: [String: String]? = nil, codexIDs: [UUID] = [], focusApps: [String] = []) async throws -> [String: Any] {
         guard path != "/pair" else { throw ConnectionError("Open the pairing screen to pair with a Mac.") }
-        return try await send(path, post: post, source: source, session: session, body: body, pairing: false, codexIDs: codexIDs)
+        return try await send(path, post: post, source: source, session: session, body: body, pairing: false, codexIDs: codexIDs, focusApps: focusApps)
     }
 
     private func send(_ path: String, post: Bool, source: String?, session: String?, body: [String: String]?,
-                      pairing: Bool, codexIDs: [UUID] = []) async throws -> [String: Any] {
+                      pairing: Bool, codexIDs: [UUID] = [], focusApps: [String] = []) async throws -> [String: Any] {
         let routes = CharacterSet(charactersIn: "/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.@$_:")
         guard PairingInvite.canContactOnLAN(record.host) else {
             throw ConnectionError("Connect this device to your Mac’s local network and try again.")
@@ -129,6 +129,11 @@ final class MacConnection {
                 }
                 request.setValue(value, forHTTPHeaderField: field)
             }
+        }
+        if path == "/state", !focusApps.isEmpty {
+            let ids = focusApps.filter { $0.range(of: #"^[a-zA-Z0-9._-]{1,255}$"#, options: .regularExpression) != nil }
+            let value = ids.joined(separator: ",")
+            request.setValue(value.utf8.count <= 4096 ? value : "app", forHTTPHeaderField: "X-Bunny-Hop-Focus")
         }
         if path == "/state", !codexIDs.isEmpty {
             let ids = codexIDs.count > 96 ? "all" : codexIDs.map { $0.uuidString.lowercased() }.joined(separator: ",")

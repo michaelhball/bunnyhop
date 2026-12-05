@@ -6,7 +6,7 @@ import UIKit
 
 @MainActor
 final class DeckStore: ObservableObject {
-    @Published private(set) var layout: DeckLayout
+    @Published private(set) var layout = DeckLayout()
     @Published private(set) var snapshot = DeckSnapshot()
     @Published private(set) var connected = false
     @Published private(set) var host: String?
@@ -68,7 +68,7 @@ final class DeckStore: ObservableObject {
 
 
     private let defaults: UserDefaults
-    private let layoutKey = "dev.bunnyhop.deck.v1"
+    private var layoutKey = "dev.bunnyhop.deck.v1"
     private var mac: MacConnection?
     private var active = false
     private var poll: Task<Void, Never>?
@@ -86,23 +86,36 @@ final class DeckStore: ObservableObject {
         self.defaults = defaults
         holdToDictate = defaults.bool(forKey: "holdToDictate")
         sendDictation = defaults.bool(forKey: "sendDictation")
-        let data = defaults.data(forKey: layoutKey)
-        var saved = data.flatMap { try? JSONDecoder().decode(DeckLayout.self, from: $0) } ?? DeckLayout()
-        if !saved.pages.contains(where: { $0.id == saved.selected }) { saved.selected = saved.pages.first?.id }
-        layout = saved
         do {
             mac = try MacConnection.saved()
             host = mac?.host
-            if data == nil {
-                if mac == nil { layout.firstHop = FirstHop() }
-                persist()
-            }
         } catch { connectionNotice = error.localizedDescription }
+        openDeck(for: mac?.identityFingerprint)
         icons.countLimit = 64
     }
 
     var page: DeckPage? { layout.pages.first { $0.id == layout.selected } }
     var paired: Bool { host != nil }
+
+    private func openDeck(for fingerprint: String?) {
+        let base = "dev.bunnyhop.deck.v1"
+        let first = defaults.string(forKey: "firstDeckMac")
+        let owner = fingerprint ?? defaults.string(forKey: "lastDeckMac")
+        // Keep the existing layout in place for the first verified Mac, including
+        // pages created before pairing. Other Macs each get their own layout.
+        if let fingerprint {
+            if first == nil { defaults.set(fingerprint, forKey: "firstDeckMac") }
+            defaults.set(fingerprint, forKey: "lastDeckMac")
+        }
+        layoutKey = base
+        if let first, let owner, owner != first { layoutKey = base + "." + owner }
+        let data = defaults.data(forKey: layoutKey)
+        var saved = data.flatMap { try? JSONDecoder().decode(DeckLayout.self, from: $0) }
+            ?? DeckLayout(firstHop: FirstHop())
+        if !saved.pages.contains(where: { $0.id == saved.selected }) { saved.selected = saved.pages.first?.id }
+        layout = saved
+        if data == nil { persist() }
+    }
 
     private func persist() {
         if let data = try? JSONEncoder().encode(layout) { defaults.set(data, forKey: layoutKey) }
@@ -232,7 +245,10 @@ final class DeckStore: ObservableObject {
             let established = try await MacConnection.pair(invite)
             replace(established)
         } catch {
-            if let restored = try? MacConnection.saved() { mac = restored; host = restored.host }
+            if let restored = try? MacConnection.saved() {
+                mac = restored; host = restored.host
+                openDeck(for: restored.identityFingerprint)
+            }
             throw error
         }
     }
@@ -240,6 +256,7 @@ final class DeckStore: ObservableObject {
     private func replace(_ connection: MacConnection?) {
         abandonDictation(); dictationControl = false
         connectionID += 1; commandEpoch += 1; mac = connection; host = connection?.host
+        if let connection { openDeck(for: connection.identityFingerprint) }
         clearQueue()
         for load in iconLoads.values { load.cancel() }
         iconLoads.removeAll(); icons.removeAllObjects(); snapshot = DeckSnapshot()
@@ -297,7 +314,15 @@ final class DeckStore: ObservableObject {
     }
     private func readState(_ connection: MacConnection, _ source: TmuxSource) async throws -> DeckSnapshot {
         let chats = page?.pins.compactMap(\.codexChatID) ?? []
-        let response = try await connection.request("/state", source: source.tab, session: source.wireSession, codexIDs: chats)
+        var details = Set<String>()
+        for pin in page?.pins ?? [] {
+            if pin.isTmux { details.insert("com.googlecode.iterm2") }
+            else if pin.route.split(separator: "/").count >= 3 || pin.route.hasPrefix("/tab/"),
+                    let app = pin.appID { details.insert(app) }
+        }
+        if page?.live == true { details.insert("com.googlecode.iterm2") }
+        let response = try await connection.request("/state", source: source.tab, session: source.wireSession,
+                                                    codexIDs: chats, focusApps: ["app"] + details.sorted())
         return try decodePayload(DeckSnapshot.self, response)
     }
     private func apply(_ state: DeckSnapshot) {

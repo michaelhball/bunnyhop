@@ -126,6 +126,12 @@ struct DeckSnapshot: Decodable, Equatable {
     var dictationControl: Bool?
     var sessionKey: String?
 
+    var focusRoutes: [String]?
+    func focusedButton(on routes: [String]) -> String? {
+        let visible = Set(routes)
+        return focusRoutes?.first(where: visible.contains)
+    }
+
     var chooseSource: Bool {
         needsTmuxClient == true || notice?.hasPrefix("Multiple tmux clients are attached.") == true
     }
@@ -138,6 +144,7 @@ struct MacEntry: Decodable, Identifiable, Hashable {
     var pinned: Bool? = nil
     var pinnedProjectID: String? = nil
     var slackActivity: Bool? = nil
+    var browserTabs: Bool? = nil
     let running: Bool?
     let location: String?
     let tmux: Bool?

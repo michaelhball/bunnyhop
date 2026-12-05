@@ -5,6 +5,7 @@ enum HopColor {
     static let card = Color(red: 54/255, green: 46/255, blue: 60/255)
     // Solid fill from the dark end of the Lift-off icon (#76163E).
     static let wine = Color(red: 118/255, green: 22/255, blue: 62/255)
+    static let focusRing = Color(red: 201/255, green: 72/255, blue: 115/255)
     static let cream = Color(red: 1, green: 243/255, blue: 225/255)
     static let muted = Color(red: 207/255, green: 193/255, blue: 208/255)
     static let green = Color(red: 106/255, green: 216/255, blue: 152/255)
@@ -362,6 +363,7 @@ struct DeckView: View {
         let current = page.id == store.layout.selected
         let buttons = page.buttons(liveWindows: current && page.live ? store.snapshot.windows : [])
         let routes = buttons.map(\.id)
+        let focused = current && store.connected ? store.snapshot.focusedButton(on: routes) : nil
         let columns = Array(repeating: GridItem(.flexible(), spacing: layout.gap), count: layout.columns)
         return ScrollView {
             if let guide = store.layout.firstHop, !guide.paused, page.pins.contains(where: { $0.id == guide.pinID }) {
@@ -373,7 +375,7 @@ struct DeckView: View {
             }
             LazyVGrid(columns: columns, alignment: .leading, spacing: layout.gap) {
                 ForEach(buttons) { button in
-                    tile(button, page: page, current: current, height: layout.tileHeight)
+                    tile(button, page: page, focused: button.id == focused, height: layout.tileHeight)
                         .modifier(ReorderTarget(item: .button(page.id, button.id), tap: { tap(button, on: page) }, move: { source in
                             if case .button(let owner, let route) = source, owner == page.id {
                                 store.moveButton(route, to: button.id, on: owner, visible: routes)
@@ -400,19 +402,18 @@ struct DeckView: View {
             }
         }
     }
-    @ViewBuilder private func tile(_ button: DeckButton, page: DeckPage, current: Bool, height: CGFloat) -> some View {
+    @ViewBuilder private func tile(_ button: DeckButton, page: DeckPage, focused: Bool, height: CGFloat) -> some View {
         switch button {
         case .pin(let pin):
-            let active = current && page.live && store.snapshot.windows.contains { $0.id == pin.route && $0.active }
             Button { tap(button, on: page) } label: {
                 HopTile(store: store, minHeight: height, title: pin.name, subtitle: pin.isTmux ? pin.kind : nil,
-                        app: pin.appID, active: active, activity: store.activity(for: pin))
+                        app: pin.appID, active: focused, activity: store.activity(for: pin))
             }
             .buttonStyle(.plain).accessibilityIdentifier("pin-" + pin.id.uuidString)
         case .window(let window):
             Button { tap(button, on: page) } label: {
                 HopTile(store: store, minHeight: height, title: window.name, subtitle: window.detail, app: nil,
-                        active: window.active, activity: store.connected ? window.activity : nil)
+                        active: focused, activity: store.connected ? window.activity : nil)
             }.buttonStyle(.plain)
         }
     }
@@ -485,8 +486,8 @@ struct HopTile: View {
             }
             Spacer(minLength: 0)
         }.padding(11).frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
-        .background(active ? HopColor.wine : HopColor.card, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(active ? HopColor.cream : .clear, lineWidth: 2))
+        .background(HopColor.card, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(active ? HopColor.focusRing : .clear, lineWidth: 3))
         .accessibilityElement(children: .combine).accessibilityAddTraits(active ? .isSelected : [])
     }
     private func activityLabel(_ activity: String) -> (String, Color)? {

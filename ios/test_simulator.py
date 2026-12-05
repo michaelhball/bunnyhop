@@ -63,7 +63,7 @@ class FixtureDeck:
             for tab, session, _, label in (WORK, PERSONAL)
         ]}
 
-    def state(self, source, session):
+    def state(self, source, session, focus=None):
         selected = next((item for item in (WORK, PERSONAL) if (source, session) == item[:2]), None)
         with self.lock:
             self.selections.add((source, session))
@@ -74,6 +74,7 @@ class FixtureDeck:
             "windows": ([{"target": selected[2], "pinRoute": "/tmux/741-900/" + selected[2],
                           "name": selected[3] + " window", "detail": "Fixture window", "active": True}]
                         if selected else []),
+            "focusRoutes": [TARGET] if focus and "com.googlecode.iterm2" in focus else [],
             "dictationControl": True,
             "pinWindows": [{"pinRoute": TARGET, "name": self.window_name, "claudeStatus": "waiting"}],
             "sessionKey": selected[1] if selected else None,
@@ -209,9 +210,11 @@ def run(device, derived, skip_build):
     # Keep the pairing identities independent. One XCTest session avoids paying
     # the simulator/test-manager startup and shutdown cost twice per CI run.
     with (temporary_companion(address, family) as (model, model_link), temporary_companion(address, family) as (ui, ui_link),
-          temporary_companion(address, family) as (recovery, recovery_link)):
+          temporary_companion(address, family) as (recovery, recovery_link),
+          temporary_companion(address, family) as (_, second_mac_link)):
         env = dict(os.environ, TEST_RUNNER_BUNNYHOP_FIXTURE_INVITE=model_link,
-                   TEST_RUNNER_BUNNYHOP_UI_INVITE=ui_link, TEST_RUNNER_BUNNYHOP_RECOVERY_INVITE=recovery_link)
+                   TEST_RUNNER_BUNNYHOP_UI_INVITE=ui_link, TEST_RUNNER_BUNNYHOP_RECOVERY_INVITE=recovery_link,
+                   TEST_RUNNER_BUNNYHOP_SECOND_MAC_INVITE=second_mac_link)
         subprocess.run(args + ["test-without-building"], env=env, check=True)
         if model.pair_attempts != [True, True] or not model.devices.phone:
             raise RuntimeError("Expected one pairing and one replayed-invite rejection after checking the wrong certificate.")
