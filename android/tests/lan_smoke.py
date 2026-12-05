@@ -238,6 +238,7 @@ def verify_changed_mac_address(original, context, devices, deck):
 
 def run():
     assert adb("shell", "getprop", "ro.kernel.qemu") == "1", "Use a disposable emulator."
+    adb("shell", "svc", "wifi", "enable")
     # Pin logical width so the test exercises both sides of the responsive
     # layout independently of the runner's default virtual device profile.
     adb("shell", "wm", "density", "320")
@@ -370,9 +371,16 @@ def run():
                 tap(display_pref)
                 tap("Done")
                 assert_deck_holds_screen(True)
-                relaunch()
-                wait_for_text("Connected to Mac")
-                assert_deck_holds_screen(True)
+                adb("shell", "dumpsys", "battery", "unplug")
+                try:
+                    assert_deck_holds_screen(True)
+                    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+                    assert_deck_holds_screen(False)
+                    relaunch()
+                    wait_for_text("Connected to Mac")
+                    assert_deck_holds_screen(True)
+                finally:
+                    adb("shell", "dumpsys", "battery", "reset")
                 tap("Settings")
                 assert wait_for_text(display_pref, scroll=True).get("checked") == "true"
                 tap(display_pref)
