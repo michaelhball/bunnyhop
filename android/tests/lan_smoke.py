@@ -364,7 +364,10 @@ def run():
                 windows[0].pop("claudeStatus")
                 windows[1]["claudeStatus"] = "idle"
                 wait_for_text("Second, work · window 1, Claude Ready")
-                windows[1].pop("claudeStatus")
+                windows[1].update(agentStatus="waiting", agent="codex")
+                wait_for_text("Second, work · window 1, Codex Needs input")
+                for key in ("claudeStatus", "agentStatus", "agent"):
+                    windows[1].pop(key)
                 tap("Second, work · window 1", hold=True)
                 wait_for_text("Second", editable=True)
                 screenshot("rename-tmux-window")

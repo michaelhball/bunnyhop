@@ -325,12 +325,14 @@ final class DeckStore: ObservableObject {
         }
         if next != layout { layout = next; persist() }
     }
-    func activity(for pin: DeckPin) -> String? {
+    func activity(for pin: DeckPin) -> AgentActivity? {
         guard connected else { return nil }
-        if let id = pin.codexChatID { return snapshot.codexActivity?[id.uuidString.lowercased()] }
+        if let id = pin.codexChatID {
+            return AgentActivity(agent: "codex", status: snapshot.codexActivity?[id.uuidString.lowercased()])
+        }
         guard pin.isTmux else { return nil }
-        return snapshot.pinWindows?.first { $0.pinRoute == pin.route }?.claudeStatus ??
-            snapshot.windows.first { $0.pinRoute == pin.route }?.claudeStatus
+        return snapshot.pinWindows?.first { $0.pinRoute == pin.route }?.activity ??
+            snapshot.windows.first { $0.pinRoute == pin.route }?.activity
     }
     func request(_ path: String, source: TmuxSource? = nil) async throws -> [String: Any] {
         guard let connection = mac else { throw DeckFailure("Pair your Mac to continue.") }

@@ -111,3 +111,18 @@ class CodexActivityTest(unittest.TestCase):
         with patch.object(activity, "read_activity", side_effect=sqlite3.OperationalError("schema changed")):
             cache._refresh({self.a})
             self.assertEqual(cache.snapshot({self.a}), {})
+
+
+class CodexTerminalTitleTest(unittest.TestCase):
+    def test_reads_the_state_from_the_start_of_the_title(self):
+        cases = [("\u280b Fix login redirect | api", "busy"), ("\u28f7 api", "busy"),
+                 ("[ ! ] Action Required | Create hello.txt | api", "waiting"),
+                 ("[ . ] Action Required | api", "waiting"), ("Fix login redirect | api", "idle"), ("api", "idle"),
+                 ("", "idle"), ("\u2800 blank | api", "idle"), ("Notes on [ ! ] Action Required | api", "idle")]
+        for title, state in cases:
+            with self.subTest(title=title):
+                self.assertEqual(activity.terminal_status("codex", title), state)
+
+    def test_ignores_other_programs(self):
+        for command in ("fish", "node", "claude", "codex-helper"):
+            self.assertIsNone(activity.terminal_status(command, "\u280b busy | api"))

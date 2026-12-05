@@ -2,6 +2,20 @@ import XCTest
 @testable import BunnyHop
 
 final class DeckStoreTests: XCTestCase {
+    func testWindowsNameTheAgentAndReadOlderClaudeOnlyStatus() throws {
+        let json = """
+        [{"target": "$1:@1", "name": "api", "detail": "", "active": false, "agentStatus": "waiting", "agent": "codex"},
+         {"target": "$1:@2", "name": "web", "detail": "", "active": false, "claudeStatus": "busy",
+          "agentStatus": "busy", "agent": "claude"},
+         {"target": "$1:@3", "name": "old", "detail": "", "active": false, "claudeStatus": "idle"},
+         {"target": "$1:@4", "name": "shell", "detail": "", "active": false}]
+        """
+        let windows = try JSONDecoder().decode([LiveWindow].self, from: Data(json.utf8))
+        XCTAssertEqual(windows.map(\.activity), [AgentActivity(agent: "codex", status: "waiting"),
+            AgentActivity(agent: "claude", status: "busy"), AgentActivity(agent: nil, status: "idle"), nil])
+        XCTAssertEqual(windows.compactMap(\.activity?.agent), ["Codex", "Claude", "Claude"])
+    }
+
     @MainActor
     func testFirstHopDraftAndLegacyEmptyDeck() throws {
         let suite = "bunny-hop-onboarding-" + UUID().uuidString

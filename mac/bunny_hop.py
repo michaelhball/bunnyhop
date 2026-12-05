@@ -194,7 +194,7 @@ class Deck:
             # tmux executes both queries with a single connection to its server.
             rows = run("tmux", "list-clients", "-F", "client\t" + CLIENT_FORMAT, ";",
                        "list-windows", "-a", "-F", "\t".join(("window", WINDOW_FORMAT, TMUX_SERVER,
-                                                                ACTIVE_TERMINAL))).split("\n")
+                                                                ACTIVE_TERMINAL, "#{pane_title}"))).split("\n")
             clients = self.parse_clients(row[7:] for row in rows if row.startswith("client\t"))
             if session is None:  # Older phones expect all windows when no source was set.
                 tty = self.source_tab(source, clients)["tty"] if source else self.choose_client(clients)
@@ -208,7 +208,8 @@ class Deck:
                     response.update(notice=str(exc), needsTmuxClient=True)
                 sessions = {c.session_id for c in clients.values() if SESSION_KEY.fullmatch(c.session_key)}
                 windows = self.read_windows(rows, selected.target if selected else None, sessions)
-                response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "claudeStatus") if k in w}
+                response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "claudeStatus", "agentStatus", "agent")
+                                           if k in w}
                                           for w in windows if "pinRoute" in w]
                 if selected:
                     response["sessionKey"] = selected.session_key
@@ -222,14 +223,17 @@ class Deck:
         return response
 
     def read_windows(self, rows, active, sessions):
-        windows, terminals, window_panes = [], {}, {}
+        windows, terminals, window_panes, codex = [], {}, {}, {}
         for row in rows:
             if not row.startswith("window\t"):
                 continue
-            fields = row[7:].split("\t")
-            if len(fields) != 7:
+            # The active pane's title comes last because a program can put a tab in it.
+            fields = row[7:].split("\t", 7)
+            if len(fields) == 7:
+                fields.append("")
+            if len(fields) != 8:
                 continue
-            target, session, index, name, command, instance, terminal = fields
+            target, session, index, name, command, instance, terminal, title = fields
             if sessions is not None and target.partition(":")[0] not in sessions:
                 continue
             item = dict(target=target, name=window_name(name), detail=f"{session}  ·  window {index}  ·  {command}",
@@ -241,12 +245,16 @@ class Deck:
                     identity = (instance, pane)
                     terminals[tty] = identity
                     window_panes[target] = identity
+            if status := codex_activity.terminal_status(command, title):
+                codex[target] = status
             windows.append(item)
         activity = self.claude.snapshot(terminals)
         for item in windows:
-            status = activity.get(window_panes.get(item["target"]))
-            if status:
-                item["claudeStatus"] = status
+            # Phones that predate the agent field read Claude Code's status from claudeStatus.
+            if status := activity.get(window_panes.get(item["target"])):
+                item.update(claudeStatus=status, agentStatus=status, agent="claude")
+            elif status := codex.get(item["target"]):
+                item.update(agentStatus=status, agent="codex")
         return windows
 
     def activate(self, key):

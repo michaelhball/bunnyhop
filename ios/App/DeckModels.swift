@@ -90,13 +90,31 @@ struct LiveWindow: Decodable, Equatable, Identifiable {
     let detail: String
     let active: Bool
     let claudeStatus: String?
+    let agentStatus: String?
+    let agent: String?
     var id: String { pinRoute ?? "/window/" + target }
+    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus ?? claudeStatus) }
 }
 
 struct PinWindow: Decodable, Equatable {
     let pinRoute: String
     let name: String
     let claudeStatus: String?
+    let agentStatus: String?
+    let agent: String?
+    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus ?? claudeStatus) }
+}
+
+/// A coding agent's state in a tmux window or a Codex chat. A Mac that predates the agent field
+/// reports only Claude Code's status, as claudeStatus.
+struct AgentActivity: Equatable {
+    let agent: String
+    let status: String
+    init?(agent: String?, status: String?) {
+        guard let status else { return nil }
+        self.agent = agent == "codex" ? "Codex" : "Claude"
+        self.status = status
+    }
 }
 
 struct DeckSnapshot: Decodable, Equatable {

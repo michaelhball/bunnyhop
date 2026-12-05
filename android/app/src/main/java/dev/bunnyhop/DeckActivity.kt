@@ -464,7 +464,7 @@ class DeckActivity : Activity() {
         }
     }
 
-    private open inner class ActivityTile(private val provider: String) : Tile() {
+    private open inner class ActivityTile(private var provider: String) : Tile() {
         private var description = ""
         val activityLabel = label("", 13).apply {
             compoundDrawablePadding = dp(6)
@@ -476,9 +476,10 @@ class DeckActivity : Activity() {
             description = base
             describe()
         }
-        fun showActivity(next: AgentStatus?) {
-            if (activity == next) return
+        fun showActivity(next: AgentStatus?, agent: String = provider) {
+            if (activity == next && provider == agent) return
             activity = next
+            provider = agent
             activityLabel.visibility = if (next == null) View.GONE else View.VISIBLE
             if (next != null) {
                 val dot = background(next.color, 4).apply { setBounds(0, 0, dp(8), dp(8)) }
@@ -527,7 +528,7 @@ class DeckActivity : Activity() {
             pinRoute = window.string("pinRoute")
             name = window.string("name")
             bind(name, window.string("detail"), window.optBoolean("active"))
-            showActivity(AgentStatus.parse(window.string("claudeStatus")))
+            showActivity(agentStatus(window), agentName(window))
         }
     }
 
@@ -595,9 +596,14 @@ class DeckActivity : Activity() {
             tile.showActivity(AgentStatus.parse(chatStates?.string(id).orEmpty()))
         }
         for ((route, tile) in pinnedWindows) {
-            tile.showActivity(AgentStatus.parse(pinState[route]?.string("claudeStatus").orEmpty()))
+            tile.showActivity(agentStatus(pinState[route]), agentName(pinState[route]))
         }
     }
+
+    // A Mac that predates the agent field reports only Claude Code's status, as claudeStatus.
+    private fun agentStatus(window: JSONObject?) =
+        AgentStatus.parse(window?.string("agentStatus").orEmpty().ifEmpty { window?.string("claudeStatus").orEmpty() })
+    private fun agentName(window: JSONObject?) = if (window?.string("agent") == "codex") "Codex" else "Claude"
 
     private fun tryFirstHop(entry: JSONObject) {
         if (firstHopSending) return

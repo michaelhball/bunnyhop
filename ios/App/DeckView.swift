@@ -305,7 +305,7 @@ struct DeckView: View {
         case .window(let window):
             Button { tap(button, on: page) } label: {
                 HopTile(store: store, title: window.name, subtitle: window.detail, app: nil,
-                        active: window.active, activity: store.connected ? window.claudeStatus : nil)
+                        active: window.active, activity: store.connected ? window.activity : nil)
             }.buttonStyle(.plain)
         }
     }
@@ -362,17 +362,17 @@ struct HopTile: View {
     let subtitle: String?
     let app: String?
     let active: Bool
-    let activity: String?
+    let activity: AgentActivity?
     var body: some View {
         HStack(spacing: 8) {
             if let app { MacAppIcon(store: store, app: app) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(HopFont.text(.headline, .semibold)).foregroundColor(active ? HopColor.pink : .white).lineLimit(3)
                 if let subtitle { Text(subtitle).font(HopFont.text(.caption)).foregroundColor(HopColor.muted).lineLimit(2) }
-                if let activity, let status = activityLabel(activity) {
+                if let activity, let status = activityLabel(activity.status) {
                     HStack(spacing: 4) { Circle().fill(status.1).frame(width: 7, height: 7); Text(status.0).font(HopFont.text(.caption, .medium)) }
                         .foregroundColor(status.1).accessibilityElement(children: .ignore)
-                        .accessibilityLabel((app == "com.openai.codex" ? "Codex " : "Claude ") + status.0)
+                        .accessibilityLabel(activity.agent + " " + status.0)
                 }
             }
             Spacer(minLength: 0)

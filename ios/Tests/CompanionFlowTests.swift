@@ -58,14 +58,14 @@ final class CompanionFlowTests: XCTestCase {
         defer { reopened.setActive(false) }
         try await waitUntil { reopened.connected && reopened.snapshot.sessionKey == work.session }
         XCTAssertEqual(reopened.snapshot.windows.map(\.name), ["Work window"])
-        XCTAssertEqual(reopened.activity(for: pin), "waiting")
-        XCTAssertEqual(reopened.activity(for: chat), "busy")
+        XCTAssertEqual(reopened.activity(for: pin), AgentActivity(agent: "claude", status: "waiting"))
+        XCTAssertEqual(reopened.activity(for: chat), AgentActivity(agent: "codex", status: "busy"))
         XCTAssertEqual(chat.appID, "com.openai.codex")
         reopened.tap(pin.route, source: pin.source)
         reopened.tap("/mic")
         try await waitUntil { reopened.snapshot.notice == "Fixture hop then dictate complete." }
         XCTAssertTrue(reopened.actionNotice.isEmpty)
-        XCTAssertEqual(reopened.activity(for: chat), "idle")
+        XCTAssertEqual(reopened.activity(for: chat)?.status, "idle")
         #else
         throw XCTSkip("This test uses an isolated simulator Keychain.")
         #endif
@@ -93,7 +93,7 @@ final class CompanionFlowTests: XCTestCase {
         store.addPin(pin, to: page)
         store.setActive(true)
         defer { store.setActive(false) }
-        try await waitUntil { store.connected && store.activity(for: pin) == "waiting" }
+        try await waitUntil { store.connected && store.activity(for: pin)?.status == "waiting" }
         _ = try await control.request("/fixture/offline", post: true)
         store.retry()
         try await waitUntil { !store.connected && store.connectionNotice.contains("unavailable") }
@@ -120,7 +120,7 @@ final class CompanionFlowTests: XCTestCase {
         store.setActive(false)
         XCTAssertNil(store.activity(for: pin))
         store.setActive(true)
-        try await waitUntil { store.connected && store.activity(for: pin) == "waiting" }
+        try await waitUntil { store.connected && store.activity(for: pin)?.status == "waiting" }
 
         // If a target closes, a queued Dictate must never start in the previous app.
         store.tap("/apps/org.example.Notes")

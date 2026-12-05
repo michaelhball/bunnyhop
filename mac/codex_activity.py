@@ -1,4 +1,4 @@
-"""Read foreground Codex desktop turn status without reading any chat content."""
+"""Read Codex turn status for desktop chats and terminal sessions without reading any chat content."""
 import os
 import plistlib
 import re
@@ -13,6 +13,20 @@ if __package__:
     from . import conversations
 else:
     import conversations
+
+# The Codex terminal UI puts its state at the start of the terminal title: a braille spinner frame while
+# a turn runs, and a blinking "[ ! ]" or "[ . ]" Action Required marker while it waits for the person.
+WORKING_TITLE = re.compile(r"[\u2801-\u28ff] ")
+WAITING_TITLE = re.compile(r"\[ [!.] \] Action Required \| ")
+
+
+def terminal_status(command, title):
+    """Return the state of a Codex terminal session in the foreground of a tmux pane."""
+    if command != "codex":
+        return None
+    if WAITING_TITLE.match(title):
+        return "waiting"
+    return "busy" if WORKING_TITLE.match(title) else "idle"
 
 
 def watch_ids(headers):
