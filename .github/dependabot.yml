@@ -2,6 +2,11 @@ version: 2
 updates:
   - package-ecosystem: gradle
     directory: /android
+    groups:
+      android-toolchain:
+        patterns:
+          - 'com.android.application'
+          - 'gradle-wrapper'
     schedule:
       interval: daily
   - package-ecosystem: github-actions
