@@ -1,4 +1,6 @@
 """Exercise the actual QR scanner entry point on a disposable Android emulator."""
+import atexit
+import functools
 import os
 import re
 import subprocess
@@ -12,9 +14,18 @@ DECK = PACKAGE + "/dev.bunnyhop.DeckActivity"
 
 def adb(*args):
     serial = os.environ.get("ANDROID_SERIAL", "")
-    if sys.platform != "linux" or not re.fullmatch(r"emulator-\d+", serial):
-        raise SystemExit("Run Android UI tests on Linux with ANDROID_SERIAL set to a disposable emulator.")
+    if sys.platform not in ("linux", "darwin") or not re.fullmatch(r"emulator-\d+", serial):
+        raise SystemExit("Run Android UI tests with ANDROID_SERIAL set to a disposable emulator.")
+    if sys.platform == "darwin":
+        stop_server_at_exit()
     return subprocess.check_output(["adb", "-s", serial, *args], text=True, timeout=30).strip()
+
+
+@functools.cache
+def stop_server_at_exit():
+    # A persistent ADB server on macOS took part in a kernel lock cycle with a VPN process,
+    # so a macOS run stops the server when the script exits.
+    atexit.register(subprocess.run, ["adb", "kill-server"], timeout=30)
 
 
 def wait_for_text(label, scroll=False, editable=False):
