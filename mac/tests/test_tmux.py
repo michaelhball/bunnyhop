@@ -59,8 +59,10 @@ class TmuxIntegrationTest(unittest.TestCase):
                     deck.rename_window(second, "Renamed")
                     self.assertEqual([w["name"] for w in deck.state()["windows"] if w["active"]], ["Renamed"])
                     tmux("kill-window", "-t", second)
-                    with self.assertRaises(ValueError):
-                        deck.action("/window/" + second)
+                    with patch.object(deck, "focus_tab") as focus:
+                        with self.assertRaisesRegex(ValueError, "window is no longer available"):
+                            deck.action("/window/" + second, source="closed-window-tab")
+                        focus.assert_not_called()
                     with self.assertRaises(ValueError):
                         deck.rename_window(second, "Already closed")
                     self.assertEqual([w["target"] for w in deck.state()["windows"] if w["active"]], [first])

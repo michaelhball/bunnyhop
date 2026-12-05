@@ -124,7 +124,7 @@ class BridgeTest(unittest.TestCase):
                     deck.rename_window("$1:@2", name)
             run.assert_not_called()
             deck.tabs = {"chosen": {"tty": "/dev/test", "client": "42/7"}}
-            run.return_value = "/dev/test\t$1:@1\t42/7"
+            run.return_value = "$2:@2\n/dev/test\t$1:@1\t42/7"
             with self.assertRaisesRegex(ValueError, "session changed"):
                 deck.rename_window("$2:@2", "Other session", "chosen")
             self.assertEqual(run.call_count, 1)
@@ -206,7 +206,7 @@ class BridgeTest(unittest.TestCase):
     def test_reused_tty_cannot_switch_an_unrelated_client(self, run):
         deck = self.server.deck
         deck.tabs = {"old": {"tty": "/dev/test", "client": "42/7"}}
-        run.return_value = "/dev/test\t$1:@1\t57/9"
+        run.return_value = "$1:@1\n/dev/test\t$1:@1\t57/9"
         with self.assertRaisesRegex(bridge.ChooseTmuxClient, "attached"):
             deck.action("/window/$1:@1", "old")
         self.assertEqual(run.call_count, 1)
@@ -215,7 +215,7 @@ class BridgeTest(unittest.TestCase):
     def test_single_iterm_client_finds_host_tab_without_setup(self, run):
         deck = bridge.Deck(None, "iTerm", None)
         deck.tabs = {"asession": {"id": "asession", "tty": "/dev/test", "client": "42/7"}}
-        run.return_value = "/dev/test\t$1:@1\t42/7"
+        run.return_value = "$1:@2\n/dev/test\t$1:@1\t42/7"
         with patch.object(deck, "focus_tab", return_value="/dev/test") as focus:
             deck.action("/window/$1:@2")
         focus.assert_called_once_with("asession")

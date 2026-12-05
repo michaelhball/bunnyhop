@@ -91,9 +91,13 @@ class Deck:
             lambda op: self.mac_apps.call({"op": op}),
         )
 
-    def clients(self, expected_server=None, *, include_session_name=False):
+    def clients(self, expected_server=None, *, target=None, include_session_name=False):
         fmt = CLIENT_FORMAT + ("\t#{client_session}" if include_session_name else "")
         args = ["list-clients", "-F", fmt]
+        if target:
+            # tmux may resolve a missing window to the session's active window.
+            # Compare the resolved IDs before we bring any Mac window forward.
+            args = ["display-message", "-p", "-t", target, "#{session_id}:#{window_id}", ";", *args]
         if expected_server:
             args = ["display-message", "-p", TMUX_SERVER, ";", *args]
         # tmux separates records with LF. Other Unicode line separators may be
@@ -101,6 +105,8 @@ class Deck:
         rows = run("tmux", *args).split("\n")
         if expected_server and (not rows or rows.pop(0) != expected_server):
             raise ValueError("This tmux server restarted. Pin the window again.")
+        if target and (not rows or rows.pop(0) != target):
+            raise ValueError("This tmux window is no longer available. Choose another window.")
         return self.parse_clients(rows)
 
     @staticmethod
@@ -292,7 +298,7 @@ class Deck:
             if not key or key[2] != target.partition(":")[0] or (expected_server and key[1] != expected_server):
                 raise ValueError("This window does not belong to the requested tmux session.")
             expected_server = key[1]
-        clients = self.clients(expected_server)
+        clients = self.clients(expected_server, target=target)
         if session is not None:
             client = self.session_client(clients, session, source)
         elif source:
