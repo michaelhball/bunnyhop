@@ -1179,7 +1179,8 @@ class DeckActivity : Activity() {
     private fun codexChats(target: Int) = load("/chats/codex") { result ->
         val chats = result.getJSONArray("items").objects()
         val body = column().apply { setPadding(dp(18), 0, dp(18), 0) }
-        val search = SearchView(this).apply { isIconified = false; queryHint = "Chat or project" }
+        // Expanding the field by default, rather than opening it, keeps the keyboard hidden until the field is tapped.
+        val search = SearchView(this).apply { setIconifiedByDefault(false); queryHint = "Chat or project" }
         body.addView(search)
         val list = ListView(this)
         body.addView(list)
