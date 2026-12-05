@@ -211,7 +211,9 @@ final class DeckUITests: XCTestCase {
         app.buttons["add-button"].tap()
         app.buttons["Mac app or window"].tap()
         app.buttons["Refresh"].tap()
-        app.buttons["Codex"].tap()
+        let codex = app.buttons["Codex"]
+        XCTAssertTrue(codex.waitForExistence(timeout: 20), "The Mac app list should finish loading after a refresh.")
+        codex.tap()
         app.buttons["Choose a Codex chat"].tap()
         let choice = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Design review")).firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 8))
