@@ -2,6 +2,9 @@
 import shlex
 import re
 import json
+import ipaddress
+import socket
+import sys
 import tempfile
 import threading
 import time
@@ -35,8 +38,9 @@ class PairingHandler(companion.LANHandler):
 
 class EmulatorLANServer(companion.LANServer):
     def verify_request(self, request, address):
-        # The Android emulator routes 10.0.2.2 to the host's loopback interface.
-        return address[0] == "127.0.0.1"
+        # QEMU opens the connection on the runner itself. Accept only the local
+        # source matching this listener, even when testing the second address.
+        return address[0] == self.server_address[0]
 
 
 def present_invite(port, fingerprint, invite):
@@ -58,6 +62,25 @@ def screenshot(name):
 
 def current_tree():
     return ElementTree.fromstring(adb("shell", "cat", "/data/local/tmp/bunny-hop-ui.xml"))
+
+
+def assert_deck_holds_screen(expected):
+    for _ in range(10):
+        windows = adb("shell", "dumpsys", "window", "displays")
+        if any("mHoldScreenWindow=" in line and PACKAGE in line for line in windows.splitlines()) == expected:
+            return
+        time.sleep(.2)
+    raise AssertionError(f"Expected the deck to hold the screen on: {expected}")
+
+
+def wait_for_notice(*parts):
+    for _ in range(12):
+        adb("shell", "uiautomator", "dump", "/data/local/tmp/bunny-hop-ui.xml")
+        labels = [node.get("text", "") for node in current_tree().iter("node")]
+        if any(all(part in label for part in parts) for label in labels):
+            return
+        time.sleep(.2)
+    raise AssertionError(f"Missing notice {parts!r}. Visible labels: {labels!r}")
 
 
 def verify_grid_add(*tiles):
@@ -176,6 +199,41 @@ def verify_legacy_upgrade():
     wait_for_text("Choose tmux session")
     verify_grid_add()
     adb("shell", "pm", "clear", PACKAGE)
+
+
+def verify_changed_mac_address(original, context, devices, deck):
+    # Use two real TLS endpoints on the disposable Linux runner. Keep local Mac
+    # test servers loopback-only. A UDP route lookup here sends no packets.
+    if sys.platform != "linux":
+        return
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+        route.connect(("10.0.2.2", 9))
+        address = route.getsockname()[0]
+    assert ipaddress.ip_address(address).is_private and not ipaddress.ip_address(address).is_loopback
+    with EmulatorLANServer((address, original.server_port), context, devices, deck) as moved:
+        moved.RequestHandlerClass = PairingHandler
+        moved.reused_state_socket = threading.Event()
+        thread = threading.Thread(target=moved.serve_forever, daemon=True)
+        thread.start()
+        try:
+            original.unavailable = True
+            wait_for_text("Retry")
+            for old, new in (("10.0.2.2", address), (address, "10.0.2.2")):
+                tap("Settings")
+                tap("Connection details", scroll=True)
+                tap("Change address…")
+                save_text(old, new)
+                wait_for_text("Connected to Mac")
+                if new == address:
+                    adb("shell", "am", "force-stop", PACKAGE)
+                    adb("shell", "am", "start", "-n", DECK)
+                    wait_for_text("Connected to Mac")
+                    assert moved.reused_state_socket.wait(12), "The phone did not keep the new Mac address"
+                    original.unavailable = False
+        finally:
+            original.unavailable = False
+            moved.shutdown()
+            thread.join()
 
 
 def run():
@@ -307,6 +365,20 @@ def run():
                 version, cipher = server.negotiated
                 assert version == "TLSv1.3", version
                 tap("Settings")
+                display_pref = "Keep screen on while bunnyhop is open"
+                assert wait_for_text(display_pref, scroll=True).get("checked") == "false"
+                tap(display_pref)
+                tap("Done")
+                assert_deck_holds_screen(True)
+                relaunch()
+                wait_for_text("Connected to Mac")
+                assert_deck_holds_screen(True)
+                tap("Settings")
+                assert wait_for_text(display_pref, scroll=True).get("checked") == "true"
+                tap(display_pref)
+                tap("Done")
+                assert_deck_holds_screen(False)
+                tap("Settings")
                 tap("Hold to dictate")
                 tap("Press Return after dictation")
                 tap("Done")
@@ -323,7 +395,7 @@ def run():
                 tap("Settings")
                 tap("Tap to start and finish")
                 tap("Press Return after dictation")
-                wait_for_text("Connection details")
+                wait_for_text("Connection details", scroll=True)
                 setup_labels = [node.get("text") for node in current_tree().iter("node")]
                 assert "Choose tmux tab" not in setup_labels and "Choose tmux session" not in setup_labels
                 tap("Connection details", scroll=True)
@@ -333,6 +405,7 @@ def run():
                 tap("Save")
                 wait_for_text("Connected to Mac")
                 wait_for_text("+  Add your first page")
+                verify_changed_mac_address(server, context, devices, deck)
                 tap("Add a page")
                 tap("Live tmux windows")
                 wait_for_text("tmux", editable=True)
@@ -602,11 +675,26 @@ def run():
                 wait_for_text(label)
                 chat_states[chat["id"]] = "busy"
                 wait_for_text(label + ", Codex Working")
+                actions_before = deck.action.call_count
+                # Break both paths to the fixture even if the emulator falls back to cellular.
+                # Changing the emulator's real Wi-Fi link must produce a notice of its own.
                 server.unavailable = True
-                wait_for_text("Retry")
-                wait_for_text(label)
-                server.unavailable = False
+                try:
+                    adb("shell", "svc", "wifi", "disable")
+                    wait_for_notice("Network changed.")
+                    wait_for_text("Retry")
+                    tap(label)
+                    wait_for_notice("Tap your button again once connected.")
+                    assert deck.action.call_count == actions_before
+                finally:
+                    adb("shell", "svc", "wifi", "enable")
+                    server.unavailable = False
                 wait_for_text(label + ", Codex Working")
+                wait_for_text("Reconnected. Tap your button again.")
+                assert deck.action.call_count == actions_before, "A disconnected tap was replayed"
+                tap(label + ", Codex Working")
+                wait_for_text("Connected to Mac")
+                assert deck.action.call_count == actions_before + 1
                 devices.revoke()
                 wait_for_text("Disconnected by Mac. Pair again to reconnect.")
                 wait_for_text("Pair Mac")

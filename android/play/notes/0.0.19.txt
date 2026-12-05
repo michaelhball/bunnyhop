@@ -1,1 +1,1 @@
-You can now read the bunnyhop privacy policy from setup or Settings. It explains what your phone shares with your Mac, how dictation works, and how to remove your saved data.
+You can keep your screen on while bunnyhop is open, on battery or while charging. When Wi-Fi changes, the deck shows connection progress and looks for your paired Mac. Tapping a disconnected shortcut tells you when to try again. This update also refreshes the fonts, adds a privacy policy link in setup and Settings, and keeps the keyboard closed when you open the Codex chat picker.

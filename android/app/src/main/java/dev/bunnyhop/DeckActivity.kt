@@ -12,6 +12,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -71,6 +72,9 @@ class DeckActivity : Activity() {
     private val commands = Executors.newSingleThreadExecutor()
     private val config = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
+    private val localNetwork by lazy { LocalNetworkMonitor(getSystemService(ConnectivityManager::class.java), ui, ::onLocalNetworkChanged) }
+    private var networkChanged = false
+    private var missedHop = false
     private val refresh = Runnable { refreshState() }
     private lateinit var setup: Button
     private lateinit var brandIcon: ImageView
@@ -117,6 +121,7 @@ class DeckActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        keepScreenOn(prefs.getBoolean("keepScreenOn", false))
         mac = MacConnection.restore(prefs, contentResolver)
         val root = column().apply {
             setBackgroundColor(paper); setPadding(dp(18), dp(12), dp(18), dp(12))
@@ -159,7 +164,7 @@ class DeckActivity : Activity() {
         setup = button(if (mac == null) "Pair Mac" else "Settings") { if (mac == null) pairingMenu() else openSettings() }
         header.addView(setup); root.addView(header)
         statusRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
-        status = label("", 14, muted)
+        status = label("", 14, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         statusRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
         retry = button("Retry") {
             discoverAfter = 0
@@ -208,6 +213,7 @@ class DeckActivity : Activity() {
         root.addView(dictate, params(-1, dp(60)))
         showPage(state?.getInt("page") ?: prefs.getInt("currentPage", 0))
         controls(false)
+        localNetwork.start()
         if (state == null && intent.action == Intent.ACTION_VIEW) confirmPair(intent.dataString.orEmpty())
     }
 
@@ -1037,6 +1043,16 @@ class DeckActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("sendDictation", checked).apply() }
         })
         body.addView(label("Uses Superwhisper’s Send shortcut on your Mac.", 14, muted))
+        body.addView(label("Display", 16, muted).apply { setPadding(0, dp(18), 0, dp(6)) })
+        body.addView(Switch(this).apply {
+            text = "Keep screen on while bunnyhop is open"
+            minHeight = dp(48)
+            isChecked = prefs.getBoolean("keepScreenOn", false)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("keepScreenOn", checked).apply()
+                keepScreenOn(checked)
+            }
+        })
         body.addView(label("Connection", 16, muted).apply { setPadding(0, dp(18), 0, dp(6)) })
         val dialog = AlertDialog.Builder(this).setTitle("Settings")
             .setView(ScrollView(this).apply { addView(body) }).setPositiveButton("Done", null).create()
@@ -1044,6 +1060,11 @@ class DeckActivity : Activity() {
         if (mac != null) body.addView(button("Connection details") { dialog.dismiss(); connectionDetails() })
         body.addView(button("Privacy policy", click = ::openPrivacyPolicy))
         dialog.show()
+    }
+
+    private fun keepScreenOn(enabled: Boolean) {
+        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun openPrivacyPolicy() {
@@ -1351,6 +1372,7 @@ class DeckActivity : Activity() {
     }
     private fun useConnection(connection: MacConnection?, state: JSONObject? = null) {
         discovery.stop(); discoverAfter = 0
+        if (connection?.fingerprint != mac?.fingerprint) { missedHop = false; networkChanged = false }
         abandonDictation(); dictationControl = false
         generation++; discardPending(); mac = connection
         resetPageState(); pinState = emptyMap(); controls(false)
@@ -1364,6 +1386,34 @@ class DeckActivity : Activity() {
         if (now < discoverAfter) return
         discoverAfter = now + 30_000
         discovery.start(connection) { addresses -> checkAddresses(connection, addresses) }
+    }
+
+    private fun onLocalNetworkChanged(initial: Boolean) {
+        val connection = mac ?: return
+        if (isDestroyed) return
+        if (!initial) networkChanged = true
+        if (!visible) return
+        if (initial) {
+            if (!connected) schedule(0)
+            return
+        }
+        generation++
+        discardPending()
+        discovery.stop()
+        discoverAfter = 0
+        controls(false)
+        offlineNotice("Looking for your Mac…")
+        findMac(connection)
+        schedule(0)
+    }
+
+    private fun offlineNotice(detail: String) {
+        val message = buildString {
+            if (networkChanged) append("Network changed. ")
+            append(detail)
+            if (missedHop) append(" Tap your button again once connected.")
+        }
+        notice(message, true)
     }
 
     private fun checkAddresses(original: MacConnection, addresses: List<String>, finished: ((String?) -> Unit)? = null) {
@@ -1412,7 +1462,20 @@ class DeckActivity : Activity() {
         while (pending.isNotEmpty()) pending.removeFirst().finished?.invoke("The request was interrupted. Try again.")
     }
     private fun action(route: String, name: String? = null, finished: ((String?) -> Unit)? = null, targetSource: TmuxSource = source) {
-        if (!visible || !connected) { finished?.invoke("Reconnect to your Mac and try again."); return }
+        if (!visible || !connected) {
+            finished?.invoke("Reconnect to your Mac and try again.")
+            if (visible) {
+                val connection = mac
+                if (connection == null) notice("Pair your Mac to use this button.")
+                else {
+                    missedHop = true
+                    offlineNotice("Looking for your Mac…")
+                    findMac(connection)
+                    schedule(0)
+                }
+            }
+            return
+        }
         val scoped = if (route.startsWith("/tmux/")) targetSource.copy(sessionKey = sessionKey(route))
             else if (route.startsWith("/window/")) targetSource else TmuxSource()
         pending.addLast(Command(route, scoped, name, finished)); revision++; ui.removeCallbacks(refresh); sendNext()
@@ -1479,9 +1542,13 @@ class DeckActivity : Activity() {
                         forgetRevokedMac()
                     } else {
                         controls(false)
-                        val detail = if (it is javax.net.ssl.SSLException || it !is java.io.IOException || it is MacError)
-                            errorText(it) else "Can’t reach ${connection.host}. Check Wi-Fi or the Mac address in Settings."
-                        notice(detail, true)
+                        val detail = when (it) {
+                            is javax.net.ssl.SSLException -> "Couldn’t verify the Mac at its saved address. Looking for your paired Mac…"
+                            is MacError -> errorText(it)
+                            is java.io.IOException -> "Mac unavailable. Check that both devices are on the same Wi-Fi and your VPN allows local access."
+                            else -> errorText(it)
+                        }
+                        offlineNotice(detail)
                         findMac(connection)
                     }
                 }
@@ -1496,7 +1563,11 @@ class DeckActivity : Activity() {
         else -> error.message ?: "Mac request failed"
     }
     private fun render(data: JSONObject) {
-        if (!connected) { discovery.stop(); discoverAfter = 0 }
+        networkChanged = false
+        if (!connected) {
+            discovery.stop(); discoverAfter = 0
+            if (missedHop) { actionNotice = "Reconnected. Tap your button again."; missedHop = false }
+        }
         dictationControl = data.optBoolean("dictationControl")
         tmuxNotice = data.string("notice")
         needsClient = data.optBoolean("needsTmuxClient") || tmuxNotice.startsWith("Multiple tmux clients are attached.")
@@ -1544,7 +1615,7 @@ class DeckActivity : Activity() {
         controls(true)
     }
     private fun notice(text: String, retryable: Boolean = false) {
-        status.text = text
+        if (status.text.toString() != text) status.text = text
         statusRow.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         retry.visibility = if (retryable) View.VISIBLE else View.GONE
         retry.isEnabled = retryable
@@ -1576,9 +1647,23 @@ class DeckActivity : Activity() {
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putInt("page", page) }
     override fun onResume() {
         super.onResume(); visible = true; discoverAfter = 0
+        if (networkChanged) {
+            onLocalNetworkChanged(false)
+        } else if (mac != null && !connected) {
+            offlineNotice("Connecting to your Mac…")
+        }
         if (connected) refreshFirstApps?.invoke()
         refreshState()
     }
-    override fun onPause() { abandonDictation(); visible = false; discovery.stop(); generation++; discardPending(); ui.removeCallbacks(refresh); super.onPause() }
-    override fun onDestroy() { icons.close(); commands.shutdownNow(); reader.shutdownNow(); config.shutdownNow(); super.onDestroy() }
+    override fun onPause() {
+        visible = false
+        generation++
+        abandonDictation()
+        controls(false)
+        discovery.stop()
+        discardPending()
+        ui.removeCallbacks(refresh)
+        super.onPause()
+    }
+    override fun onDestroy() { localNetwork.stop(); icons.close(); commands.shutdownNow(); reader.shutdownNow(); config.shutdownNow(); super.onDestroy() }
 }
