@@ -140,38 +140,49 @@ function fourCC(code) {
 }
 function browserEvents(pid) {
     const ae = $.NSAppleEventDescriptor;
-    const type = s => ae.descriptorWithTypeCode(fourCC(s));
-    function obj(cls, form, data, container) {
-        const d = ae.recordDescriptor;
-        for (const [k,v] of Object.entries({want:type(cls), form:ae.descriptorWithEnumCode(fourCC(form)), seld:data, from:container || ae.nullDescriptor}))
-            d.setDescriptorForKeyword(v,fourCC(k));
-        return d.coerceToDescriptorType(fourCC('obj '));
+    const type = code => ae.descriptorWithTypeCode(fourCC(code));
+    const direct = fourCC("----");
+    function object(kind, form, selector, container) {
+        const record = ae.recordDescriptor;
+        record.setDescriptorForKeyword(type(kind), fourCC("want"));
+        record.setDescriptorForKeyword(ae.descriptorWithEnumCode(fourCC(form)), fourCC("form"));
+        record.setDescriptorForKeyword(selector, fourCC("seld"));
+        record.setDescriptorForKeyword(container || ae.nullDescriptor, fourCC("from"));
+        return record.coerceToDescriptorType(fourCC("obj "));
     }
-    function send(cmd, target, data) {
-        const e = ae.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(fourCC('core'), fourCC(cmd), ae.descriptorWithProcessIdentifier(pid), -1, 0);
-        e.setParamDescriptorForKeyword(target, fourCC('----'));
-        if (data) e.setParamDescriptorForKeyword(data,fourCC('data'));
-        const r = e.sendEventWithOptionsTimeoutError($.NSAppleEventSendWaitForReply,2,null);
-        if (!Number(r.descriptorType) || Number(r.paramDescriptorForKeyword(fourCC('errn')).int32Value)) throw Error('The browser could not access that window or tab. Refresh and try again.');
-        return r.paramDescriptorForKeyword(fourCC('----'));
+    function send(command, target, value) {
+        const event = ae.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(
+            fourCC("core"), fourCC(command), ae.descriptorWithProcessIdentifier(pid), -1, 0);
+        event.setParamDescriptorForKeyword(target, direct);
+        if (value) event.setParamDescriptorForKeyword(value, fourCC("data"));
+        const reply = event.sendEventWithOptionsTimeoutError($.NSAppleEventSendWaitForReply, 2, null);
+        if (!Number(reply.descriptorType) || Number(reply.paramDescriptorForKeyword(fourCC("errn")).int32Value)) {
+            throw Error("The browser could not access that window or tab. Refresh and try again.");
+        }
+        return reply.paramDescriptorForKeyword(direct);
     }
     // Chromium's scripting dictionary uses an absolute ordinal for every element.
-    const all = (kind, container) => obj(kind,'indx',ae.descriptorWithDescriptorTypeData(fourCC('abso'),type('all ').data),container);
-    const at = (kind,i,container) => obj(kind,'indx',ae.descriptorWithInt32(i),container);
-    const prop = (k,container) => obj('prop','prop',type(k),container);
-    const list = (d) => Array.from({length:Number(d.numberOfItems)},(_,i)=>ObjC.unwrap(d.descriptorAtIndex(i+1).stringValue));
-    const get = (k,container) => send('getd',prop(k,container));
-    const win = id => obj('cwin','ID  ',ae.descriptorWithInt32(Number(id)));
-    return {windowIDs:()=>list(get('ID  ',all('cwin'))),
-            tabIDs:id=>list(get('ID  ',all('CrTb',win(id)))),
-            titles:id=>list(get('pnam',all('CrTb',win(id)))),
-            front:()=>ObjC.unwrap(get('ID  ',at('cwin',1)).stringValue),
-            active:id=>ObjC.unwrap(get('ID  ',prop('acTa',win(id))).stringValue),
-            select:(id,i)=>send('setd',prop('acTI',win(id)),ae.descriptorWithInt32(i)),
-            name:id=>ObjC.unwrap(get('pnam',win(id)).stringValue),
-            minimized:id=>Boolean(get('pmnd',win(id)).booleanValue),
-            restore:id=>send('setd',prop('pmnd',win(id)),ae.descriptorWithBoolean(false)),
-            raise:id=>send('setd',prop('pidx',win(id)),ae.descriptorWithInt32(1))};
+    const allOrdinal = ae.descriptorWithDescriptorTypeData(fourCC("abso"), type("all ").data);
+    const all = (kind, container) => object(kind, "indx", allOrdinal, container);
+    const window = id => object("cwin", "ID  ", ae.descriptorWithInt32(Number(id)));
+    const property = (key, container) => object("prop", "prop", type(key), container);
+    const get = (key, container) => send("getd", property(key, container));
+    const set = (key, container, value) => send("setd", property(key, container), value);
+    const string = descriptor => ObjC.unwrap(descriptor.stringValue);
+    const list = descriptor => Array.from({length: Number(descriptor.numberOfItems)},
+        (_, index) => string(descriptor.descriptorAtIndex(index + 1)));
+    return {
+        windowIDs: () => list(get("ID  ", all("cwin"))),
+        tabIDs: id => list(get("ID  ", all("CrTb", window(id)))),
+        titles: id => list(get("pnam", all("CrTb", window(id)))),
+        front: () => string(get("ID  ", object("cwin", "indx", ae.descriptorWithInt32(1)))),
+        active: id => string(get("ID  ", property("acTa", window(id)))),
+        select: (id, index) => set("acTI", window(id), ae.descriptorWithInt32(index)),
+        name: id => string(get("pnam", window(id))),
+        minimized: id => Boolean(get("pmnd", window(id)).booleanValue),
+        restore: id => set("pmnd", window(id), ae.descriptorWithBoolean(false)),
+        raise: id => set("pidx", window(id), ae.descriptorWithInt32(1))
+    };
 }
 
 function browserTabs(owner) {
@@ -399,7 +410,7 @@ function currentFocus(owner, details) {
     if (!owner) return {routes: []};
     const base = "/apps/" + owner.id;
     const result = {routes: [base]};
-    if (!details.includes(owner.id) && !details.includes("process_" + owner.instance)) return result;
+    if (!details.includes(owner.bundle) && !details.includes("process_" + owner.instance)) return result;
     try {
         if (browsers.has(owner.bundle)) {
             const browser = browserEvents(owner.pid), w = browser.front();
@@ -451,7 +462,23 @@ function handleRequest(request) {
         const pid = Number(front.processIdentifier);
         const apps = runningApps(text(front.bundleIdentifier));
         const owner = apps.find(app => Number(app.pid) === pid);
-        if (request.op === "currentFocus") return currentFocus(owner, request.details);
+        if (request.op === "currentFocus") {
+            const focus = currentFocus(owner, request.details);
+            if (owner && owner.bundle) {
+                // Starting or quitting a second copy changes the picker’s app ID.
+                // A window/tab still identifies its exact process in either form.
+                const base = "/apps/" + owner.id;
+                const alias = "/apps/" + (owner.id === owner.bundle ? "process_" + owner.instance : owner.bundle);
+                const routes = [];
+                for (const route of focus.routes) {
+                    routes.push(route);
+                    if (route.startsWith(base + "/") || (route === base && owner.id === owner.bundle))
+                        routes.push(alias + route.slice(base.length));
+                }
+                focus.routes = routes;
+            }
+            return focus;
+        }
         const known = owner && owner.instance === request.instance && axWindows.get(owner.instance);
         if (!known || !known.length || !$.AXIsProcessTrusted()) return {};
         const app = $.AXUIElementCreateApplication(pid);
@@ -478,7 +505,12 @@ function handleRequest(request) {
             return item;
         })};
     }
-    const owner = request.app ? apps.find(app => app.id === request.app || "process_" + app.instance === request.app) : apps.find(app => app.name === request.name);
+    let owner = request.app ? apps.find(app => app.id === request.app || "process_" + app.instance === request.app)
+                            : apps.find(app => app.name === request.name);
+    if (!owner && request.op === "focus" && typeof request.window === "string") {
+        const match = /^(?:browser|tab)_([0-9]+_[0-9.]+)_[0-9]+$/.exec(request.window);
+        if (match) owner = apps.find(app => app.bundle === request.app && app.instance === match[1]);
+    }
     if (request.op === "icon") return appIcon(owner, request.app);
     if (!owner) throw Error("This app is closed. Open it on your Mac to use this button.");
     if (request.op === "slackLocation") return slackNavigation(owner, "location");

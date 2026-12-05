@@ -45,7 +45,7 @@ function fixture(bundle) {
     const env = vm.createContext({ObjC: {import() {}, unwrap: v => v}, $, Ref: () => ({})});
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../mac_apps.js"), "utf8"), env);
     env.browserEvents = () => browser;
-    return {windows, leaveApp: () => { foreground = 43; }, quit: () => { owner.isTerminated = true; },
+    return {windows, leaveApp: () => { foreground = 99; }, quit: () => { owner.isTerminated = true; },
             duplicate: () => running.push({...owner, processIdentifier: 43}),
             request: env.handleRequest,
             call: (op, window) => env.handleRequest({op, window, app: bundle}),
@@ -79,10 +79,14 @@ test("browser tabs follow an ID across moves and reject a same-title replacement
     f.call("focus", pin);
     assert.equal(f.focused(), 2);
     const observe = () => Array.from(f.request({op: "currentFocus", details: [bundle]}).routes);
-    assert.deepEqual(observe(), ["/apps/" + bundle + "/" + pin,
+    assert.deepEqual(observe().filter(route => route.startsWith("/apps/" + bundle)), ["/apps/" + bundle + "/" + pin,
         "/apps/" + bundle + "/browser_42_123.000_2", "/apps/" + bundle]);
+    f.duplicate(); // Keep a specific tab pin working when a second browser process starts.
+    f.call("focus", pin);
+    assert.ok(observe().includes("/apps/" + bundle + "/" + pin));
+    assert.ok(!observe().includes("/apps/" + bundle));
     f.windows[1].active = 21; // Manual switch on the Mac.
-    assert.equal(observe()[0], "/apps/" + bundle + "/" + list[3].id);
+    assert.ok(observe().includes("/apps/" + bundle + "/" + list[3].id));
     f.leaveApp();
     assert.deepEqual(observe(), []);
     f.windows[1].tabs[0] = 100;
