@@ -86,7 +86,7 @@ struct ConnectionSettings: View {
                     do { try store.forget(); showPair = true }
                     catch { problem = error.localizedDescription }
                 }
-            } message: { Text("Your pages stay on this device. To pair again, disconnect in the Mac menu bar and show a new pairing code.") }
+            } message: { Text("Your pages and buttons stay on this device for this Mac. To pair again, disconnect in the Mac menu bar and show a new pairing code.") }
             .onAppear {
                 guard !opened else { return }
                 opened = true

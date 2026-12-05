@@ -18,9 +18,9 @@ final class DeckUITests: XCTestCase {
         app.buttons["add-page"].tap()
         let name = app.textFields["Page name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
+        try enableSwitch(app.switches["Live tmux windows"])
         name.tap()
         name.typeText(initial)
-        try enableSwitch(app.switches["Live tmux windows"])
         app.buttons["Add"].tap()
         XCTAssertTrue(app.buttons[initial].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["add-button"].exists)
@@ -235,11 +235,22 @@ final class DeckUITests: XCTestCase {
 
     private func enableSwitch(_ control: XCUIElement) throws {
         XCTAssertEqual(try XCTUnwrap(control.value as? String), "0")
-        // SwiftUI can expose the whole row. The switch stays a fixed distance from its right edge.
+        // Depending on the OS, SwiftUI exposes either a UISwitch or a form
+        // row containing one. Let XCTest hit-test the control before trying
+        // the trailing toggle on layouts where the label itself isn't tappable.
+        let inner = control.descendants(matching: .switch).firstMatch
+        let target = inner.exists && inner.isHittable ? inner : control
+        XCTAssertTrue(target.isHittable, "The switch is covered: " + control.debugDescription)
+        target.tap()
+        let isOn = NSPredicate(format: "value == '1'")
+        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: isOn, object: control)], timeout: 3) == .completed { return }
+        guard control.value as? String == "0" else {
+            return XCTFail("Unexpected switch state: " + control.debugDescription)
+        }
         control.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -25, dy: 0)).tap()
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: control)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        let enabled = XCTNSPredicateExpectation(predicate: isOn, object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 8), .completed, control.debugDescription)
     }
 
     private func capture(_ name: String) {

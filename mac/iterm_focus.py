@@ -3,14 +3,14 @@ import json
 from pathlib import Path
 import select
 import subprocess
-from threading import Lock
+from threading import RLock
 
 
 class ScriptWorker:
     def __init__(self, script):
         self.script = script
         self.process = None
-        self.lock = Lock()
+        self.lock = RLock()
 
     def start(self):
         if self.process is None or self.process.poll() is not None:
@@ -40,6 +40,15 @@ class ScriptWorker:
                 self.process.wait()
             self.process.stdout.close()
             self.process = None
+
+    def try_call(self, request):
+        # A focus poll can skip a sample while this worker is sending a hop.
+        if not self.lock.acquire(blocking=False):
+            return None
+        try:
+            return self.call(request)
+        finally:
+            self.lock.release()
 
     def call(self, request, timeout=4):
         with self.lock:

@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 from contextlib import closing
+from functools import lru_cache
 from pathlib import Path
 
 UUID = r"[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}"
@@ -142,6 +143,51 @@ def latest_database(root, prefix):
     matches = [(int(m[1]), path) for path in root.glob(prefix + "_*.sqlite")
                if (m := re.fullmatch(re.escape(prefix) + r"_([0-9]+)\.sqlite", path.name))]
     return max(matches)[1] if matches else None
+
+
+@lru_cache(maxsize=1)
+def _focus_titles(root, index_version):
+    titles = {}
+    for key, (_, title) in _index_names(root).items():
+        titles.setdefault(title, set()).add(key.lower())
+    return titles
+
+
+def focused_codex_chat(title):
+    """Match window metadata only. Unrelated chats can share the same title."""
+    if not title or len(title) >= 240:
+        return None
+    root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+    try:
+        index = (root / "session_index.jsonl").stat()
+        matches = _focus_titles(root, (index.st_ino, index.st_mtime_ns, index.st_size)).get(title, set())
+        if len(matches) <= 1:
+            return next(iter(matches), None)
+        database = latest_database(root, "state")
+        if not database or len(matches) > 128:
+            return None
+        # Attached agents can inherit the root chat's title. Require every
+        # matching ID to resolve to the same explicitly named root.
+        roots = set()
+        with closing(_read_only(database)) as db:
+            for current in matches:
+                visited = set()
+                while current not in visited and len(visited) < 32:
+                    visited.add(current)
+                    row = db.execute("SELECT attached_thread_parent_id FROM threads WHERE id=?", (current,)).fetchone()
+                    if not row:
+                        return None
+                    if row[0] is None:
+                        roots.add(current)
+                        break
+                    current = row[0]
+                else:
+                    return None
+                if len(roots) > 1:
+                    return None
+        return next(iter(roots & matches), None)
+    except (OSError, ValueError, sqlite3.Error):
+        return None
 
 
 def recent_codex():

@@ -7,6 +7,29 @@ const axWindows = new Map();
 const browsers = new Set(["com.brave.Browser", "com.google.Chrome", "com.microsoft.edgemac"]);
 const text = value => ObjC.unwrap(value) || "";
 
+const processStarts = new Map();
+function launchStamp(app, pid) {
+    const timestamp = Number(app.launchDate.timeIntervalSince1970);
+    if (Number.isFinite(timestamp) && timestamp > 0) return timestamp.toFixed(3);
+    // Launch Services can omit the date for a Chromium process started directly.
+    // Cache the kernel's start time only while this NSRunningApplication is alive.
+    const known = processStarts.get(pid);
+    if (known && !known.app.isTerminated && known.app.isEqual(app)) return known.stamp;
+    const task = $.NSTask.alloc.init, pipe = $.NSPipe.pipe;
+    task.launchPath = "/bin/ps";
+    task.arguments = ["-p", String(pid), "-o", "lstart="];
+    task.environment = {LC_ALL: "C", TZ: "UTC"};
+    task.standardOutput = pipe;
+    task.launch;
+    const raw = text($.NSString.alloc.initWithDataEncoding(pipe.fileHandleForReading.readDataToEndOfFile, 4));
+    task.waitUntilExit;
+    const start = Date.parse(raw.trim() + " GMT");
+    if (task.terminationStatus !== 0 || !Number.isFinite(start)) return null;
+    const stamp = (start / 1000).toFixed(3);
+    processStarts.set(pid, {app, stamp});
+    return stamp;
+}
+
 function runningApps(bundle) {
     // AppKit keeps this snapshot until the main run loop advances. Our worker
     // blocks on stdin between requests, so process pending events without waiting.
@@ -18,7 +41,8 @@ function runningApps(bundle) {
         const app = running.objectAtIndex(i);
         if (Number(app.activationPolicy) !== 0 || app.isTerminated) continue;
         const pid = app.processIdentifier;
-        const launch = Number(app.launchDate.timeIntervalSince1970).toFixed(3);
+        const launch = launchStamp(app, pid);
+        if (!launch) continue;
         const bundle = text(app.bundleIdentifier);
         apps.push({app, pid, launch, bundle, name: text(app.localizedName) || "Unnamed app"});
     }
@@ -39,10 +63,10 @@ function readAX(element, key) {
 }
 
 function windowList(owner) {
-    if (browsers.has(owner.bundle) && owner.id === owner.bundle) {
-        const browser = Application(owner.bundle);
-        return browser.windows().map(w => ({
-            id: "browser_" + owner.instance + "_" + w.id(), name: w.name() || "Untitled window"
+    if (browsers.has(owner.bundle)) {
+        const browser = browserEvents(owner.pid);
+        return browser.windowIDs().map(id => ({
+            id: "browser_" + owner.instance + "_" + id, name: browser.name(id) || "Untitled window"
         }));
     }
     if (!$.AXIsProcessTrusted()) {
@@ -109,24 +133,103 @@ function openChat(owner, url) {
     activate(owner);
 }
 
-function focusWindow(owner, target) {
-    if (browsers.has(owner.bundle) && owner.id === owner.bundle) {
-        const prefix = "browser_" + owner.instance + "_";
-        if (!target.startsWith(prefix) || !/^\d+$/.test(target.slice(prefix.length)))
-            throw Error("This browser window has closed. Pin its replacement in Settings.");
-        const browser = Application(owner.bundle);
-        const w = browser.windows.byId(Number(target.slice(prefix.length)));
-        if (!w.exists()) throw Error("This browser window has closed. Pin its replacement in Settings.");
-        // Activate first so a window on the old Space cannot replace the
-        // requested one when macOS brings the app forward.
-        browser.activate();
-        if (w.minimized()) w.minimized = false;
-        w.index = 1;
-        for (let i = 0; i < 24; i++) {
-            if (browser.frontmost() && String(browser.windows[0].id()) === String(w.id())) return;
-            delay(0.035);
+// JXA's Application(pid) can resolve a different process with the same bundle
+// identifier. Send Chromium's dictionary events to the exact running PID.
+function fourCC(code) {
+    return Array.from(code).reduce((n, c) => n * 256 + c.charCodeAt(0), 0);
+}
+function browserEvents(pid) {
+    const ae = $.NSAppleEventDescriptor;
+    const type = code => ae.descriptorWithTypeCode(fourCC(code));
+    const direct = fourCC("----");
+    function object(kind, form, selector, container) {
+        const record = ae.recordDescriptor;
+        record.setDescriptorForKeyword(type(kind), fourCC("want"));
+        record.setDescriptorForKeyword(ae.descriptorWithEnumCode(fourCC(form)), fourCC("form"));
+        record.setDescriptorForKeyword(selector, fourCC("seld"));
+        record.setDescriptorForKeyword(container || ae.nullDescriptor, fourCC("from"));
+        return record.coerceToDescriptorType(fourCC("obj "));
+    }
+    function send(command, target, value) {
+        const event = ae.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(
+            fourCC("core"), fourCC(command), ae.descriptorWithProcessIdentifier(pid), -1, 0);
+        event.setParamDescriptorForKeyword(target, direct);
+        if (value) event.setParamDescriptorForKeyword(value, fourCC("data"));
+        const reply = event.sendEventWithOptionsTimeoutError($.NSAppleEventSendWaitForReply, 2, null);
+        if (!Number(reply.descriptorType) || Number(reply.paramDescriptorForKeyword(fourCC("errn")).int32Value)) {
+            throw Error("The browser could not access that window or tab. Refresh and try again.");
         }
-        throw Error("macOS couldn’t bring that browser window forward. Try the button again.");
+        return reply.paramDescriptorForKeyword(direct);
+    }
+    // Chromium's scripting dictionary uses an absolute ordinal for every element.
+    const allOrdinal = ae.descriptorWithDescriptorTypeData(fourCC("abso"), type("all ").data);
+    const all = (kind, container) => object(kind, "indx", allOrdinal, container);
+    const window = id => object("cwin", "ID  ", ae.descriptorWithInt32(Number(id)));
+    const property = (key, container) => object("prop", "prop", type(key), container);
+    const get = (key, container) => send("getd", property(key, container));
+    const set = (key, container, value) => send("setd", property(key, container), value);
+    const string = descriptor => ObjC.unwrap(descriptor.stringValue);
+    const list = descriptor => Array.from({length: Number(descriptor.numberOfItems)},
+        (_, index) => string(descriptor.descriptorAtIndex(index + 1)));
+    return {
+        windowIDs: () => list(get("ID  ", all("cwin"))),
+        tabIDs: id => list(get("ID  ", all("CrTb", window(id)))),
+        titles: id => list(get("pnam", all("CrTb", window(id)))),
+        front: () => string(get("ID  ", object("cwin", "indx", ae.descriptorWithInt32(1)))),
+        active: id => string(get("ID  ", property("acTa", window(id)))),
+        select: (id, index) => set("acTI", window(id), ae.descriptorWithInt32(index)),
+        name: id => string(get("pnam", window(id))),
+        minimized: id => Boolean(get("pmnd", window(id)).booleanValue),
+        restore: id => set("pmnd", window(id), ae.descriptorWithBoolean(false)),
+        raise: id => set("pidx", window(id), ae.descriptorWithInt32(1))
+    };
+}
+
+function browserTabs(owner) {
+    if (!browsers.has(owner.bundle)) throw Error("This app does not support browser tab buttons.");
+    const items = [], browser = browserEvents(owner.pid);
+    browser.windowIDs().forEach((windowID, index) => {
+        const ids = browser.tabIDs(windowID), titles = browser.titles(windowID), confirmed = browser.tabIDs(windowID);
+        if (titles.length !== ids.length || confirmed.length !== ids.length || !ids.every((id, i) => id === confirmed[i]))
+            throw Error("The tabs changed while loading. Refresh and try again.");
+        ids.forEach((id, i) => items.push({id: "tab_" + owner.instance + "_" + id,
+            name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1)}));
+    });
+    return items;
+}
+
+function raiseBrowserWindow(owner, browser, windowID, tabID) {
+    activate(owner);
+    if (browser.minimized(windowID)) browser.restore(windowID);
+    browser.raise(windowID);
+    for (let i = 0; i < 24; i++) {
+        $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0, false);
+        if (Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) === Number(owner.pid) &&
+            browser.front() === windowID && (tabID === undefined || browser.active(windowID) === tabID)) return;
+        delay(0.035);
+    }
+    throw Error("macOS couldn’t bring that browser destination forward. Try the button again.");
+}
+
+function focusWindow(owner, target) {
+    if (browsers.has(owner.bundle)) {
+        const browser = browserEvents(owner.pid), windows = browser.windowIDs();
+        const match = /^(browser|tab)_([0-9]+_[0-9.]+)_([0-9]+)$/.exec(target);
+        if (match && match[2] === owner.instance) {
+            const id = match[3];
+            if (match[1] === "browser" && windows.includes(id)) return raiseBrowserWindow(owner, browser, id);
+            if (match[1] === "tab") {
+                for (const w of windows) {
+                    const index = browser.tabIDs(w).indexOf(id);
+                    if (index < 0) continue;
+                    browser.select(w, index + 1);
+                    if (browser.active(w) !== id) throw Error("The tab moved. Try the button again.");
+                    return raiseBrowserWindow(owner, browser, w, id);
+                }
+            }
+        }
+        throw Error(target.startsWith("tab_") ? "This browser tab is no longer open. Pin the tab again."
+                                             : "This browser window has closed. Pin its replacement in Settings.");
     }
     const entry = (axWindows.get(owner.instance) || []).find(item => item.id === target);
     if (!entry || !readAX(entry.window, "AXRole"))
@@ -301,8 +404,89 @@ function slackNavigation(owner, target) {
 }
 
 
+// Observe the foreground window without activating anything. Only request detailed
+// metadata from apps that have a specific destination on the visible deck.
+function currentFocus(owner, details) {
+    if (!owner) return {routes: []};
+    const base = "/apps/" + owner.id;
+    const result = {routes: [base]};
+    if (!details.includes(owner.bundle) && !details.includes("process_" + owner.instance)) return result;
+    try {
+        if (browsers.has(owner.bundle)) {
+            const browser = browserEvents(owner.pid), w = browser.front();
+            const prefix = owner.instance + "_";
+            result.routes.unshift(base + "/browser_" + prefix + w);
+            result.routes.unshift(base + "/tab_" + prefix + browser.active(w));
+        } else if (owner.bundle === "com.googlecode.iterm2") {
+            const session = Application(owner.pid).currentWindow.currentSession;
+            result.routes.unshift("/tab/" + session.id());
+            result.tty = session.tty();
+        } else {
+            result.axOwner = owner.instance;
+            if ($.AXIsProcessTrusted() && ["com.openai.codex", "com.anthropic.claudefordesktop", "com.tinyspeck.slackmacgap"].includes(owner.bundle)) {
+                const app = $.AXUIElementCreateApplication(owner.pid);
+                $.AXUIElementSetMessagingTimeout(app, 0.25);
+                const w = slackAttribute(app, "AXFocusedWindow");
+                if (w) {
+                    if (owner.bundle === "com.openai.codex") result.codexTitle = text(slackAttribute(w, "AXTitle"));
+                    const doc = slackAttribute(w, "AXDocument");
+                    const address = value => value && (typeof ObjC.unwrap(value) === "string" ? text(value) : text(value.absoluteString));
+                    let url = address(doc);
+                    if (!url && !result.codexTitle) findSlackElement(w, ["AXWebArea"], node => {
+                        url = address(slackAttribute(node, "AXURL"));
+                        return true;
+                    });
+                    if (owner.bundle === "com.openai.codex") {
+                        const match = /^(?:codex:\/\/threads\/|(?:app|codex):\/\/[^/]+\/(?:local|threads?|conversation)\/)([0-9a-f-]{36})\/?$/i.exec(url || "");
+                        if (match) result.chat = ["codex", match[1]];
+                    } else if (owner.bundle === "com.anthropic.claudefordesktop") {
+                        const match = /^(?:https|claude):\/\/claude\.ai\/chat\/([0-9a-f-]{36})\/?$/i.exec(url || "");
+                        if (match) result.chat = ["claude", match[1]];
+                    } else {
+                        const match = /^https:\/\/app\.slack\.com\/client\/(T[A-Z0-9]{2,31})\/([CG][A-Z0-9]{2,31})(?:[/?#]|$)/.exec(url || "");
+                        if (match) result.routes.unshift("/slack/channel/" + match[1] + "/" + match[2]);
+                    }
+                }
+            }
+        }
+    } catch (_) { /* Missing permissions or a closing window leave the app match available. */ }
+    $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0, false);
+    return Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) === Number(owner.pid) ? result : {routes: []};
+}
+
 function handleRequest(request) {
     if (request.op === "prepareSend" || request.op === "dictationSend") return dictationShortcut(request.op);
+    if (request.op === "currentFocus" || request.op === "focusedAXWindow") {
+        $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0, false);
+        const front = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+        const pid = Number(front.processIdentifier);
+        const apps = runningApps(text(front.bundleIdentifier));
+        const owner = apps.find(app => Number(app.pid) === pid);
+        if (request.op === "currentFocus") {
+            const focus = currentFocus(owner, request.details);
+            if (owner && owner.bundle) {
+                // Starting or quitting a second copy changes the picker’s app ID.
+                // A window/tab still identifies its exact process in either form.
+                const base = "/apps/" + owner.id;
+                const alias = "/apps/" + (owner.id === owner.bundle ? "process_" + owner.instance : owner.bundle);
+                const routes = [];
+                for (const route of focus.routes) {
+                    routes.push(route);
+                    if (route.startsWith(base + "/") || (route === base && owner.id === owner.bundle))
+                        routes.push(alias + route.slice(base.length));
+                }
+                focus.routes = routes;
+            }
+            return focus;
+        }
+        const known = owner && owner.instance === request.instance && axWindows.get(owner.instance);
+        if (!known || !known.length || !$.AXIsProcessTrusted()) return {};
+        const app = $.AXUIElementCreateApplication(pid);
+        $.AXUIElementSetMessagingTimeout(app, 0.25);
+        const w = readAX(app, "AXFocusedWindow");
+        const match = w && known.find(entry => $.CFEqual(entry.window, w));
+        return match ? {route: "/apps/" + owner.id + "/" + match.id} : {};
+    }
     // Most pins identify one bundle. Leave full enumeration and AX cache cleanup
     // to discovery; process-specific pins still resolve against the full list.
     const byBundle = request.app && !request.app.startsWith("process_") &&
@@ -310,19 +494,30 @@ function handleRequest(request) {
     const apps = runningApps(byBundle ? request.app : null);
     if (!byBundle) {
         const live = new Set(apps.map(app => app.instance));
+        for (const [pid, entry] of processStarts) if (entry.app.isTerminated) processStarts.delete(pid);
         for (const id of axWindows.keys()) if (!live.has(id)) axWindows.delete(id);
     }
     if (request.op === "apps") {
-        return {items: apps.map(({id, name}) => id === "com.tinyspeck.slackmacgap"
-            ? {id, name, running: true, slackActivity: true} : {id, name, running: true})};
+        return {items: apps.map(({id, name, bundle}) => {
+            const item = {id, name, running: true};
+            if (id === "com.tinyspeck.slackmacgap") item.slackActivity = true;
+            if (browsers.has(bundle)) item.browserTabs = true;
+            return item;
+        })};
     }
-    const owner = request.app ? apps.find(app => app.id === request.app) : apps.find(app => app.name === request.name);
+    let owner = request.app ? apps.find(app => app.id === request.app || "process_" + app.instance === request.app)
+                            : apps.find(app => app.name === request.name);
+    if (!owner && request.op === "focus" && typeof request.window === "string") {
+        const match = /^(?:browser|tab)_([0-9]+_[0-9.]+)_[0-9]+$/.exec(request.window);
+        if (match) owner = apps.find(app => app.bundle === request.app && app.instance === match[1]);
+    }
     if (request.op === "icon") return appIcon(owner, request.app);
     if (!owner) throw Error("This app is closed. Open it on your Mac to use this button.");
     if (request.op === "slackLocation") return slackNavigation(owner, "location");
     if (request.op === "slackView") return slackNavigation(owner, request.view);
     if (request.op === "chat") { openChat(owner, request.url); return {}; }
     if (request.op === "windows") return {items: windowList(owner)};
+    if (request.op === "browserTabs") return {items: browserTabs(owner)};
     if (request.op === "focus") {
         if (request.window) focusWindow(owner, request.window);
         else activate(owner);

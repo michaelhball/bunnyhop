@@ -84,6 +84,7 @@ class Deck:
         self.tabs = None
         self.focus = ItermFocus(ITERM_SCRIPT)
         self.mac_apps = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
+        self.focus_observer = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
         self.claude = claude_activity.ClaudeActivity()
         self.codex = codex_activity.CodexActivity()
         self.dictation = Dictation(
@@ -192,8 +193,31 @@ class Deck:
         tab = (self.tabs or {}).get(source)
         return self.focus.select(source, tab or {})
 
-    def state(self, source=None, session=None):
+    def foreground(self, details):
+        try:
+            focus = self.focus_observer.call({"op": "currentFocus", "details": details}, timeout=1)
+        except ValueError:
+            return [], None
+        routes = focus.get("routes", [])
+        if instance := focus.get("axOwner"):
+            try:
+                window = self.mac_apps.try_call({"op": "focusedAXWindow", "instance": instance})
+                if window and window.get("route"):
+                    routes.insert(max(0, len(routes) - 1), window["route"])
+            except ValueError:
+                pass
+        chat = focus.get("chat")
+        if not chat and focus.get("codexTitle"):
+            chat = ("codex", conversations.focused_codex_chat(focus["codexTitle"]))
+        if chat and chat[0] in conversations.ROUTES and chat[1] and SESSION_ID.fullmatch(chat[1]):
+            routes.insert(0, f"/chat/{chat[0]}/{chat[1].lower()}")
+        return routes, focus.get("tty")
+
+    def state(self, source=None, session=None, focus=None):
         response = {"windows": [], "notice": "", "dictationControl": True}
+        tty_in_focus = None
+        if focus is not None:
+            response["focusRoutes"], tty_in_focus = self.foreground(focus)
         if session is not None:
             response["pinWindows"] = []
         try:
@@ -202,6 +226,9 @@ class Deck:
                        "list-windows", "-a", "-F", "\t".join(("window", WINDOW_FORMAT, TMUX_SERVER,
                                                                 ACTIVE_TERMINAL, "#{pane_title}"))).split("\n")
             clients = self.parse_clients(row[7:] for row in rows if row.startswith("client\t"))
+            front = clients.get(tty_in_focus)
+            if front and INSTANCE.fullmatch(front.instance) and TARGET.fullmatch(front.target):
+                response["focusRoutes"].insert(0, f"/tmux/{front.instance}/{front.target}")
             if session is None:  # Older phones expect all windows when no source was set.
                 tty = self.source_tab(source, clients)["tty"] if source else self.choose_client(clients)
                 selected = clients[tty]
@@ -286,6 +313,8 @@ class Deck:
             raise ValueError("Invalid app destination")
         if not all(re.fullmatch(r"[a-zA-Z0-9._-]{1,255}", key) for key in parts[2:]):
             raise ValueError("Invalid app destination")
+        if listing and parts[3:] == ["tabs"]:
+            return self.mac_apps.call({"op": "browserTabs", "app": parts[2]}, timeout=45)
         if listing and len(parts) != 3:
             raise ValueError("Invalid window list")
         return self.mac_apps.call({"op": "windows" if listing else "focus", "app": parts[2],
@@ -473,7 +502,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, response)
             elif self.path == "/state":
                 wanted = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Codex", []))
-                state = self.server.deck.state(source, session)
+                details = self.headers.get("X-Bunny-Hop-Focus", "")
+                if details:
+                    if len(details) > 4096 or not re.fullmatch(r"[a-zA-Z0-9._,-]+", details):
+                        raise ValueError("Invalid focus request")
+                    state = self.server.deck.state(source, session, focus=details.split(","))
+                else:
+                    state = self.server.deck.state(source, session)
                 if wanted is None or wanted:
                     state["codexActivity"] = self.server.deck.codex.snapshot(wanted)
                 self.reply(200, state)

@@ -122,7 +122,7 @@ class MacConnection private constructor(private val url: String, private val tok
     }
 
     fun request(path: String, post: Boolean = false, source: String = "", body: JSONObject? = null,
-                tmuxSession: String = "", codexIDs: List<String> = emptyList()): JSONObject {
+                tmuxSession: String = "", codexIDs: List<String> = emptyList(), focusApps: List<String> = emptyList()): JSONObject {
         require(Pairing.canContactOnLan(host)) { "Connect to the Mac’s local network and retry." }
         require(path.length <= 1024 && path.startsWith("/") && !path.contains("//") &&
             !path.contains("..") && path.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "/-.@\$_:" }) {
@@ -144,6 +144,10 @@ class MacConnection private constructor(private val url: String, private val tok
                 conn.setRequestProperty("X-Bunny-Hop-Model", if (name.all { it in ' '..'~' }) name else model)
                 conn.setRequestProperty("X-Bunny-Hop-Device-Name", Base64.encodeToString(name.toByteArray(Charsets.UTF_8),
                     Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
+            }
+            if (path == "/state" && focusApps.isNotEmpty()) {
+                val apps = focusApps.filter { it.matches(Regex("[a-zA-Z0-9._-]{1,255}")) }.joinToString(",")
+                conn.setRequestProperty("X-Bunny-Hop-Focus", if (apps.length <= 4096) apps else "app")
             }
             if (path == "/state" && codexIDs.isNotEmpty()) {
                 conn.setRequestProperty("X-Bunny-Hop-Codex", if (codexIDs.size > 96) "all" else codexIDs.joinToString(","))

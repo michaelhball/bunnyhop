@@ -276,6 +276,7 @@ def main():
             deck.dictation.close()
             deck.focus.close()
             deck.mac_apps.close()
+            deck.focus_observer.close()
 
 
 if __name__ == "__main__":

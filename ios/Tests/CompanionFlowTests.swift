@@ -3,6 +3,16 @@ import XCTest
 @testable import BunnyHop
 
 final class CompanionFlowTests: XCTestCase {
+    func testFocusSelectsTheMostSpecificVisibleButton() throws {
+        let routes = ["/apps/demo/tab_42", "/apps/demo/browser_8", "/apps/demo"]
+        let snapshot = try decodePayload(DeckSnapshot.self, ["windows": [], "focusRoutes": routes])
+        XCTAssertEqual(snapshot.focusedButton(on: routes.reversed()), routes[0])
+        XCTAssertEqual(snapshot.focusedButton(on: [routes[2], routes[1]]), routes[1])
+        XCTAssertEqual(snapshot.focusedButton(on: [routes[2]]), routes[2])
+        XCTAssertNil(snapshot.focusedButton(on: ["/apps/other"]))
+        XCTAssertNil(DeckSnapshot().focusedButton(on: routes))
+    }
+
     @MainActor
     func testPinnedPairingAndOrderedCrossSessionHop() async throws {
         #if targetEnvironment(simulator)
@@ -26,8 +36,12 @@ final class CompanionFlowTests: XCTestCase {
         let suite = "bunny-hop-fixture-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        let legacyPage = DeckPage(name: "Existing deck", live: false)
+        let legacy = DeckLayout(pages: [legacyPage], selected: legacyPage.id)
+        defaults.set(try JSONEncoder().encode(legacy), forKey: "dev.bunnyhop.deck.v1")
         let store = DeckStore(defaults: defaults)
         try await store.pair(invite)
+        XCTAssertEqual(store.layout, legacy)
         do {
             _ = try await MacConnection.pair(invite)
             XCTFail("The Mac accepted an already redeemed pairing invite.")
@@ -57,6 +71,7 @@ final class CompanionFlowTests: XCTestCase {
         reopened.setActive(true)
         defer { reopened.setActive(false) }
         try await waitUntil { reopened.connected && reopened.snapshot.sessionKey == work.session }
+        XCTAssertEqual(reopened.snapshot.focusRoutes, [target])
         XCTAssertEqual(reopened.snapshot.windows.map(\.name), ["Work window"])
         XCTAssertEqual(reopened.activity(for: pin), AgentActivity(agent: "claude", status: "waiting"))
         XCTAssertEqual(reopened.activity(for: chat), AgentActivity(agent: "codex", status: "busy"))
@@ -158,10 +173,38 @@ final class CompanionFlowTests: XCTestCase {
         } catch let error as MacHTTPError { XCTAssertEqual(error.status, 401) }
         let fresh = PairingInvite(host: invite.host, port: invite.port, fingerprint: invite.fingerprint,
                                   invite: try XCTUnwrap(next["invite"] as? String))
+        let firstDeck = store.layout
+        let second = try PairingInvite.parse(XCTUnwrap(ProcessInfo.processInfo.environment["BUNNYHOP_SECOND_MAC_INVITE"]))
+        XCTAssertEqual(second.host, invite.host)
+        XCTAssertNotEqual(second.fingerprint, invite.fingerprint)
+        try await store.pair(second)
+        XCTAssertTrue(store.layout.pages.isEmpty)
+        store.addPage("Personal laptop", live: false)
+        let personalPage = try XCTUnwrap(store.page?.id)
+        store.addPin(DeckPin(name: "Finder", kind: "app", route: "/apps/com.apple.finder"), to: personalPage)
+        store.addPage("Reading", live: false)
+        store.select(personalPage)
+        let personalDeck = store.layout
+        let secondMac = try XCTUnwrap(MacConnection.saved())
+        let newCode = try await secondMac.request("/fixture/revoke", post: true)
+        try store.forget()
+        XCTAssertEqual(DeckStore(defaults: defaults).layout, personalDeck)
         try await store.pair(fresh)
         try await waitUntil { store.connected }
+        XCTAssertEqual(store.layout, firstDeck)
         XCTAssertEqual(store.page?.id, page)
         XCTAssertEqual(store.page?.pins.first?.route, route)
+        do {
+            try await store.pair(second)
+            XCTFail("An expired invitation switched decks.")
+        } catch let error as MacHTTPError { XCTAssertEqual(error.status, 401) }
+        XCTAssertEqual(store.layout, firstDeck)
+        XCTAssertEqual(DeckStore(defaults: defaults).layout, firstDeck)
+        let secondAgain = PairingInvite(host: second.host, port: second.port, fingerprint: second.fingerprint,
+                                        invite: try XCTUnwrap(newCode["invite"] as? String))
+        try await store.pair(secondAgain)
+        XCTAssertEqual(store.layout, personalDeck)
+        XCTAssertEqual(DeckStore(defaults: defaults).layout, personalDeck)
     }
 
     @MainActor private func waitUntil(_ condition: () -> Bool) async throws {

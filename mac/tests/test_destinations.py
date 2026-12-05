@@ -11,6 +11,24 @@ from mac import conversations, slack_targets
 
 
 class DestinationsTest(unittest.TestCase):
+    def test_foreground_chat_rejects_unrelated_duplicate_titles(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"CODEX_HOME": temp}):
+            root = Path(temp)
+            parent, child, unrelated = (str(UUID(int=n)) for n in (1, 2, 3))
+            db = sqlite3.connect(root / "state_5.sqlite")
+            self.addCleanup(db.close)
+            db.execute("CREATE TABLE threads(id TEXT, attached_thread_parent_id TEXT)")
+            db.executemany("INSERT INTO threads VALUES (?,?)", [(parent, None), (child, parent), (unrelated, None)])
+            db.commit()
+            index = root / "session_index.jsonl"
+            def write(ids):
+                index.write_text("\n".join(json.dumps({"id": key, "thread_name": "Work"}) for key in ids))
+            write([parent, child])
+            self.assertEqual(conversations.focused_codex_chat("Work"), parent)
+            write([parent, child, unrelated])
+            self.assertIsNone(conversations.focused_codex_chat("Work"))
+            self.assertIsNone(conversations.focused_codex_chat("Missing"))
+
     def test_sidebar_membership_and_interleaved_pin_order(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"CODEX_HOME": temp}):
             root = Path(temp)

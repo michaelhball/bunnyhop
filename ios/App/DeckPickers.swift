@@ -156,6 +156,7 @@ private struct MacAppTargets: View {
     @State private var problem = ""
     @State private var readingLink = false
     @State private var chatSearch = ""
+    @State private var tabSearch = ""
     private var route: String { "/apps/" + app.id }
     private var chatKind: String? {
         if app.id == "com.openai.codex" { return "codex" }
@@ -181,6 +182,22 @@ private struct MacAppTargets: View {
                     }
                 }, extra: { EmptyView() })
             } label: { Text("Choose a window") }
+            if app.browserTabs == true {
+                NavigationLink {
+                    RemoteList(title: "Tabs in " + app.name, empty: "No matching tabs.", filter: { (tabs: [MacEntry]) in
+                        tabs.filter { tabSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(tabSearch)
+                            || ($0.location ?? "").localizedCaseInsensitiveContains(tabSearch) }
+                    }, load: { try await store.entries(route + "/tabs").filter { safeID($0.id) } }, item: { tab in
+                        Button { edit(DraftPin(initial: tab.name, kind: app.name + " tab", route: route + "/" + tab.id)) } label: {
+                            VStack(alignment: .leading) {
+                                Text(tab.name)
+                                if let location = tab.location { Text(location).font(HopFont.text(.footnote)).foregroundColor(.secondary) }
+                            }
+                        }
+                    }, extra: { EmptyView() })
+                    .searchable(text: $tabSearch, prompt: "Tab or window")
+                } label: { Text("Choose a tab") }
+            }
             if app.id == "com.tinyspeck.slackmacgap" {
                 Button("Pin To-dos") { add(DeckPin(name: "To-dos", kind: "Slack", route: "/slack/todos")) }
                 if app.slackActivity == true {

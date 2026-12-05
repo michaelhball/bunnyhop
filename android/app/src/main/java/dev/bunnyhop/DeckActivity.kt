@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -47,7 +48,8 @@ class DeckActivity : Activity() {
     private val cream by lazy { getColor(R.color.hop_cream) }
     private val muted = Color.rgb(207, 193, 208)
     private val prefs by lazy { getSharedPreferences("DeckActivity", MODE_PRIVATE) }
-    private val deck by lazy { DeckPages(prefs) }
+    private val deckPrefs by lazy { layoutPreferences(mac?.fingerprint) }
+    private val deck by lazy { DeckPages(deckPrefs) }
     private var mac: MacConnection? = null
     private val source get() = deck.source(page)
     private var page = 0
@@ -119,6 +121,22 @@ class DeckActivity : Activity() {
         setOnClickListener { click() }
     }
     private fun params(w: Int = -1, h: Int = -2) = LinearLayout.LayoutParams(w, h)
+
+    private fun layoutPreferences(fingerprint: String?): SharedPreferences {
+        val first = prefs.getString("firstDeckMac", null)
+        val last = prefs.getString("lastDeckMac", null)
+        val owner = fingerprint ?: last
+        if (fingerprint != null && (first == null || fingerprint != last)) {
+            prefs.edit().apply {
+                if (first == null) putString("firstDeckMac", fingerprint)
+                putString("lastDeckMac", fingerprint)
+            }.apply()
+        }
+        // The first verified Mac inherits the existing deck, including legacy
+        // layouts. Disconnecting leaves the last Mac's deck available offline.
+        return if (owner == null || first == null || owner == first) prefs
+        else getSharedPreferences("deck-$owner", MODE_PRIVATE)
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -212,7 +230,7 @@ class DeckActivity : Activity() {
         dictate = button("Dictate", wine, ::dictateClick)
         configureDictate()
         root.addView(dictate, params(-1, dp(60)))
-        showPage(state?.getInt("page") ?: prefs.getInt("currentPage", 0))
+        showPage(deckPrefs.getInt("currentPage", 0))
         controls(false)
         localNetwork.start()
         if (state == null && intent.action == Intent.ACTION_VIEW) confirmPair(intent.dataString.orEmpty())
@@ -230,7 +248,7 @@ class DeckActivity : Activity() {
     private fun showPage(index: Int, reload: Boolean = false) {
         val oldPage = page
         page = if (deck.count == 0) -1 else index.coerceIn(0, deck.count - 1)
-        if (prefs.getInt("currentPage", -1) != page) prefs.edit().putInt("currentPage", page).apply()
+        if (deckPrefs.getInt("currentPage", -1) != page) deckPrefs.edit().putInt("currentPage", page).apply()
         val refreshPage = oldPage != page || reload
         if (refreshPage) resetPageState()
         updateClientPrompt()
@@ -407,6 +425,7 @@ class DeckActivity : Activity() {
 
     private fun resetPageState() {
         revision++; previous = ""; tmuxNotice = ""; actionNotice = ""; needsClient = false
+        focusRoutes = emptyList()
         windowTiles.clear()
     }
     private inner class PageSurface : FrameLayout(this@DeckActivity) {
@@ -510,16 +529,9 @@ class DeckActivity : Activity() {
             addView(title); addView(detail)
             addView(activityLabel, params().apply { topMargin = dp(3) })
         }
-        fun bind(name: String, subtitle: String, selected: Boolean = false) {
+        fun bind(name: String, subtitle: String) {
             if (title.text != name) title.text = name
             if (detail.text != subtitle) detail.text = subtitle
-            if (isSelected != selected) {
-                isSelected = selected
-                title.setTextColor(if (selected) cream else Color.WHITE)
-                detail.setTextColor(if (selected) cream else muted)
-                val fill = background(if (selected) wine else card).apply { if (selected) setStroke(dp(2), cream) }
-                background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), fill, null)
-            }
             describeAs("$name, $subtitle")
         }
     }
@@ -536,9 +548,18 @@ class DeckActivity : Activity() {
         fun update(window: JSONObject) {
             pinRoute = window.string("pinRoute")
             name = window.string("name")
-            bind(name, window.string("detail"), window.optBoolean("active"))
+            bind(name, window.string("detail"))
             showActivity(agentStatus(window), agentName(window))
         }
+    }
+
+    private fun routeApp(route: String): String = when {
+        route.startsWith("/apps/") -> route.removePrefix("/apps/").substringBefore('/')
+        route.startsWith("/slack/") -> "com.tinyspeck.slackmacgap"
+        route.startsWith("/chat/codex/") -> "com.openai.codex"
+        route.startsWith("/chat/claude/") -> "com.anthropic.claudefordesktop"
+        route.startsWith("/tab/") || route.startsWith("/tmux/") -> "com.googlecode.iterm2"
+        else -> ""
     }
 
     private fun renderPins() {
@@ -561,13 +582,7 @@ class DeckActivity : Activity() {
                 reorderable(this, { DragItem.Hop(page, route) }) { editPin(index) }
                 alpha = if (connected) 1f else .65f
             }
-            val app = when {
-                route.startsWith("/apps/") -> route.removePrefix("/apps/").substringBefore('/')
-                route.startsWith("/slack/") -> "com.tinyspeck.slackmacgap"
-                route.startsWith("/chat/codex/") -> "com.openai.codex"
-                route.startsWith("/chat/claude/") -> "com.anthropic.claudefordesktop"
-                else -> ""
-            }
+            val app = routeApp(route)
             if (tile is TmuxTile) {
                 tile.bind(name, kind)
                 pinnedWindows[route] = tile
@@ -629,15 +644,30 @@ class DeckActivity : Activity() {
     }
 
     private fun layoutPageTiles() {
-        if (page < 0) { visibleRoutes = emptyList(); grid.removeAllViews(); return }
+        if (page < 0) { visibleTiles = emptyMap(); visibleRoutes = emptyList(); grid.removeAllViews(); return }
         val tiles = linkedMapOf<String, View>()
         deck.pins(page).objects().zip(pinTiles).forEach { (entry, tile) -> tiles[entry.string("route")] = tile }
         if (deck.live(page)) windowTiles.values.forEach { tiles.putIfAbsent(it.route(), it) }
+        visibleTiles = tiles
+        updateFocus()
         visibleRoutes = deck.orderedButtons(page, tiles.keys)
         layoutTiles(grid, visibleRoutes.mapNotNull(tiles::get) + addButton)
     }
 
     private var visibleRoutes = emptyList<String>()
+    private var visibleTiles = emptyMap<String, View>()
+    private var focusRoutes = emptyList<String>()
+    private fun updateFocus() {
+        val focused = focusRoutes.firstOrNull(visibleTiles::containsKey)
+        for ((route, tile) in visibleTiles) {
+            val selected = route == focused
+            if (tile.isSelected == selected) continue
+            tile.isSelected = selected
+            tile.foreground = if (selected) background(Color.TRANSPARENT).apply {
+                setStroke(dp(3), Color.rgb(201, 72, 115))
+            } else null
+        }
+    }
     private sealed interface DragItem {
         data class Tab(val index: Int) : DragItem
         data class Hop(val owner: Int, val route: String) : DragItem
@@ -1169,6 +1199,7 @@ class DeckActivity : Activity() {
         val name = app.name
         val route = "/apps/$id"
         val choices = mutableListOf("Pin whole app", "Choose a window…")
+        if (app.browserTabs) choices.add("Choose a tab…")
         val slackViews = buildList {
             add("To-dos" to "todos")
             if (app.slackActivity) {
@@ -1192,9 +1223,17 @@ class DeckActivity : Activity() {
                     input("Name this window", w.string("name")) { add(target, it, "$name window", "$route/" + w.string("id")) }
                 }
             }
-            else -> when (id) {
-                "com.openai.codex" -> codexChats(target)
-                "com.tinyspeck.slackmacgap" -> {
+            else -> when {
+                app.browserTabs && i == 2 -> load("$route/tabs") { result ->
+                    val tabs = result.getJSONArray("items").objects()
+                    searchableTargets("Tabs in $name", "Tab or window", "No matching tabs", tabs, "location") { tab ->
+                        input("Name this button", tab.string("name")) { label ->
+                            add(target, label, "$name tab", "$route/" + tab.string("id"))
+                        }
+                    }
+                }
+                id == "com.openai.codex" -> codexChats(target)
+                id == "com.tinyspeck.slackmacgap" -> {
                     val view = slackViews.getOrNull(i - 2)
                     if (view != null) add(target, view.first.replaceFirstChar(Char::uppercase), "Slack", "/slack/" + view.second)
                     else load(if (i == choices.lastIndex) "/slack/clipboard" else "/slack/current") { data ->
@@ -1207,31 +1246,38 @@ class DeckActivity : Activity() {
     }
 
     private fun codexChats(target: Int) = load("/chats/codex") { result ->
-        val chats = result.getJSONArray("items").objects()
+        searchableTargets("Codex chats", "Chat or project", "No matching chats",
+            result.getJSONArray("items").objects(), "project") { chat ->
+            add(target, chat.string("name"), "Codex chat", "/chat/codex/" + chat.string("id"))
+        }
+    }
+
+    private fun searchableTargets(title: String, hint: String, emptyText: String, entries: List<JSONObject>,
+                                  detailKey: String, pick: (JSONObject) -> Unit) {
         val body = column().apply { setPadding(dp(18), 0, dp(18), 0) }
         // Expanding the field by default, rather than opening it, keeps the keyboard hidden until the field is tapped.
-        val search = SearchView(this).apply { setIconifiedByDefault(false); queryHint = "Chat or project" }
+        val search = SearchView(this).apply { setIconifiedByDefault(false); queryHint = hint }
         body.addView(search)
         val list = ListView(this)
         body.addView(list)
-        val empty = label("No matching chats", 16, muted)
+        val empty = label(emptyText, 16, muted)
         body.addView(empty); list.emptyView = empty
-        var shown = chats
+        var shown = entries
         val adapter = object : BaseAdapter() {
             override fun getCount() = shown.size
             override fun getItem(position: Int) = shown[position]
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, recycled: View?, parent: android.view.ViewGroup): View {
-                val chat = getItem(position)
-                val group = chat.string("pinnedProjectID")
-                val project = chat.string("project")
+                val entry = getItem(position)
+                val group = entry.string("pinnedProjectID")
+                val detailText = entry.string(detailKey)
                 return column().apply {
                     setPadding(dp(6), dp(8), dp(6), dp(8))
                     if (group.isNotEmpty() && shown.getOrNull(position - 1)?.string("pinnedProjectID") != group)
-                        addView(label(project, 14, muted).apply { setTypeface(typeface, Typeface.BOLD) })
-                    addView(label(chat.string("name"), 17).apply { if (group.isNotEmpty()) setPadding(dp(18), 0, 0, 0) })
+                        addView(label(detailText, 14, muted).apply { setTypeface(typeface, Typeface.BOLD) })
+                    addView(label(entry.string("name"), 17).apply { if (group.isNotEmpty()) setPadding(dp(18), 0, 0, 0) })
                     if (group.isEmpty()) {
-                        val detail = listOf(if (chat.optBoolean("pinned")) "Pinned" else "", project)
+                        val detail = listOf(if (entry.optBoolean("pinned")) "Pinned" else "", detailText)
                             .filter(String::isNotBlank).joinToString(" · ")
                         if (detail.isNotEmpty()) addView(label(detail, 13, muted))
                     }
@@ -1239,17 +1285,17 @@ class DeckActivity : Activity() {
             }
         }
         list.adapter = adapter
-        val picker = AlertDialog.Builder(this).setTitle("Codex chats").setView(body)
+        val picker = AlertDialog.Builder(this).setTitle(title).setView(body)
             .setNegativeButton("Cancel", null).create()
         list.setOnItemClickListener { _, _, index, _ ->
-            val chat = shown[index]; picker.dismiss()
-            add(target, chat.string("name"), "Codex chat", "/chat/codex/" + chat.string("id"))
+            picker.dismiss()
+            pick(shown[index])
         }
         search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String?): Boolean { search.clearFocus(); return true }
             override fun onQueryTextChange(value: String?): Boolean {
                 val query = value.orEmpty().trim()
-                shown = chats.filter { it.string("name").contains(query, true) || it.string("project").contains(query, true) }
+                shown = entries.filter { it.string("name").contains(query, true) || it.string(detailKey).contains(query, true) }
                 adapter.notifyDataSetChanged()
                 return true
             }
@@ -1361,6 +1407,7 @@ class DeckActivity : Activity() {
     private fun pair(pairing: Pairing) {
         if (pairingMac) return
         pairingMac = true
+        generation++; discovery.stop(); discardPending()
         val progress = AlertDialog.Builder(this).setMessage("Pairing with your Mac…").setCancelable(false).show()
         config.execute {
             val result = runCatching { MacConnection.pair(pairing, prefs, contentResolver) }
@@ -1368,7 +1415,7 @@ class DeckActivity : Activity() {
                 pairingMac = false
                 if (!isDestroyed) {
                     progress.dismiss()
-                    result.fold(::useConnection) { message("Pairing failed", errorText(it)) }
+                    result.fold(::useConnection) { message("Pairing failed", errorText(it)); schedule(0) }
                 }
             }
         }
@@ -1377,7 +1424,14 @@ class DeckActivity : Activity() {
         discovery.stop(); discoverAfter = 0
         if (connection?.fingerprint != mac?.fingerprint) { missedHop = false; networkChanged = false }
         abandonDictation(); dictationControl = false
-        generation++; discardPending(); mac = connection
+        generation++; discardPending()
+        if (connection != null && layoutPreferences(connection.fingerprint) !== deckPrefs) {
+            // Drop views, editors and callbacks tied to the old Mac together.
+            mac = null
+            recreate()
+            return
+        }
+        mac = connection
         resetPageState(); pinState = emptyMap(); controls(false)
         setup.text = if (mac == null) "Pair Mac" else "Settings"
         notice(""); renderPins()
@@ -1393,7 +1447,7 @@ class DeckActivity : Activity() {
 
     private fun onLocalNetworkChanged(initial: Boolean) {
         val connection = mac ?: return
-        if (isDestroyed) return
+        if (isDestroyed || pairingMac) return
         if (!initial) networkChanged = true
         if (!visible) return
         if (initial) {
@@ -1527,14 +1581,18 @@ class DeckActivity : Activity() {
     }
     private fun refreshState() {
         val connection = mac ?: return
-        if (!visible || reading || sending) return
+        if (!visible || reading || sending || pairingMac) return
         reading = true
         val session = generation; val version = revision; val selected = source
         val chats = pinnedChats.keys.toList()
+        val focusApps = mutableSetOf("app")
+        if (deck.live(page)) focusApps.add("com.googlecode.iterm2")
+        visibleRoutes.filter { !it.startsWith("/apps/") || it.count { c -> c == '/' } >= 3 }
+            .map(::routeApp).filter(String::isNotEmpty).forEach(focusApps::add)
         reader.execute {
             val result = runCatching {
                 connection.request("/state", source = selected.tabId,
-                    tmuxSession = selected.sessionKey.ifEmpty { "auto" }, codexIDs = chats)
+                    tmuxSession = selected.sessionKey.ifEmpty { "auto" }, codexIDs = chats, focusApps = focusApps.toList())
             }
             ui.post {
                 reading = false
@@ -1577,6 +1635,9 @@ class DeckActivity : Activity() {
         val list = data.getJSONArray("windows")
         val pinWindows = data.optJSONArray("pinWindows")
         val reportedKey = data.string("sessionKey")
+        val focus = data.optJSONArray("focusRoutes")
+        focusRoutes = if (focus == null) emptyList() else (0 until focus.length()).map(focus::optString)
+        updateFocus()
         chatStates = data.optJSONObject("codexActivity")
         val snapshot = list.toString() + (pinWindows?.toString() ?: "") + reportedKey
         if (previous != snapshot) {
@@ -1625,6 +1686,7 @@ class DeckActivity : Activity() {
     }
     private fun pageNotice() = actionNotice.ifEmpty { if (deck.live(page) && !needsClient) tmuxNotice else "" }
     private fun controls(enabled: Boolean) {
+        if (!enabled) { focusRoutes = emptyList(); updateFocus() }
         val changed = connected != enabled
         if (!enabled && connected) {
             abandonDictation()
@@ -1647,7 +1709,6 @@ class DeckActivity : Activity() {
         pinTiles.forEach { it.alpha = if (enabled) 1f else .65f }
         updateGuide(reloadApps = changed)
     }
-    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putInt("page", page) }
     override fun onResume() {
         super.onResume(); visible = true; discoverAfter = 0
         if (networkChanged) {

@@ -25,6 +25,16 @@ class BridgeTest(unittest.TestCase):
             return resp.status, json.loads(resp.read())
 
     @patch.object(bridge, "run")
+    def test_focus_uses_front_iterm_client_even_when_page_displays_another_session(self, run):
+        deck = self.server.deck
+        run.return_value = ("client\t/dev/a\t$1:@1\t11/1\t41-100\n"
+                            "client\t/dev/b\t$2:@6\t12/1\t41-100")
+        with patch.object(deck, "foreground", return_value=(["/tab/example"], "/dev/b")):
+            state = deck.state(session="41-100/$1", focus=["com.googlecode.iterm2"])
+        self.assertEqual(state["focusRoutes"], ["/tmux/41-100/$2:@6", "/tab/example"])
+        self.assertNotIn("focusRoutes", deck.state(session="auto"))
+
+    @patch.object(bridge, "run")
     def test_pairing_required_before_actions(self, run):
         self.assertEqual(self.send("POST", "/mic", "wrong")[0], 401)
         self.assertEqual(self.send("POST", "/window/invalid")[0], 400)
