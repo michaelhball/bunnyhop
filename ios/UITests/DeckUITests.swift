@@ -139,9 +139,16 @@ final class DeckUITests: XCTestCase {
         XCTAssertFalse(create.isEnabled)
         choose.tap()
         let name = app.textFields["Page name"]
-        name.tap(); name.typeText(" deck\n")
-        let pageName = try XCTUnwrap(name.value as? String)
-        XCTAssertNotEqual(pageName, "My Mac")
+        name.tap()
+        name.typeText(" deck")
+        // The simulator can publish intermediate accessibility values even after
+        // typeText returns. Wait for the complete edit before using it as the
+        // expected persisted page name.
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "deck"), object: name)
+        XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 10), .completed, name.debugDescription)
+        name.typeText("\n")
+        let pageName = try XCTUnwrap(name.value as? String).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(pageName.contains("deck"))
         capture("Make your first button")
         create.tap()
         XCTAssertTrue(app.staticTexts["Try your first hop"].waitForExistence(timeout: 5))
