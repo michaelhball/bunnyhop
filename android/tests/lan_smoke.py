@@ -429,7 +429,8 @@ def run():
                     raise AssertionError(f"Expected {count} columns, got tile positions {first} and {second}")
                 verify_columns(2)
                 verify_grid_add("First, work · window 0", "Second, work · window 1")
-                deck.state.assert_any_call(work_tab["id"], work_key)
+                assert any(call.args == (work_tab["id"], work_key) and "com.googlecode.iterm2" in call.kwargs.get("focus", [])
+                           for call in deck.state.call_args_list)
                 adb("shell", "wm", "size", "640x1280")
                 verify_columns(1)
                 adb("shell", "wm", "size", "800x1600")
@@ -547,7 +548,8 @@ def run():
                 screenshot("tmux-client-picker")
                 tap("QA play · Window 2 · Tab 3")
                 wait_for_text("Review, play · window 0")
-                deck.state.assert_any_call(play_tab["id"], play_key)
+                assert any(call.args == (play_tab["id"], play_key) and "com.googlecode.iterm2" in call.kwargs.get("focus", [])
+                           for call in deck.state.call_args_list)
                 tap("tmux")
                 wait_for_text("First, work · window 0")
                 assert "Review, play · window 0" not in [node.get("content-desc") for node in current_tree().iter("node")]
@@ -754,6 +756,7 @@ def run():
                 for focused in (route, "/apps/com.openai.codex", "/apps/org.example.Elsewhere"):
                     foreground[:] = [focused]
                     for _ in range(8):
+                        wait_for_text(button)  # Refresh the emulator accessibility snapshot.
                         tree = current_tree()
                         selected_buttons = {n.get("content-desc") for n in tree.iter("node")
                                             if n.get("selected") == "true" and n.get("content-desc") in {button, "Codex, Mac app"}}
