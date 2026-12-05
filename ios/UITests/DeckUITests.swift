@@ -226,9 +226,11 @@ final class DeckUITests: XCTestCase {
 
     private func enableSwitch(_ control: XCUIElement) throws {
         XCTAssertEqual(try XCTUnwrap(control.value as? String), "0")
-        // SwiftUI exposes the whole form row. Tap the native switch at its trailing edge.
-        control.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertEqual(try XCTUnwrap(control.value as? String), "1")
+        // SwiftUI can expose the whole row. The switch stays a fixed distance from its right edge.
+        control.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -25, dy: 0)).tap()
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
     }
 
     private func capture(_ name: String) {
