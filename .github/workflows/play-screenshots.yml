@@ -9,20 +9,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Install the sample apps that macOS does not include
+        run: brew install --cask brave-browser slack claude codex-app iterm2 obsidian
       - name: Read the sample apps’ icons through the Mac companion
         run: |
           python3 - <<'PY'
           import json
           from pathlib import Path
-          from mac.iterm_focus import ScriptWorker
-          worker = ScriptWorker(Path("mac/mac_apps.js"))
-          try:
-              ids = ["com.apple.Safari", "com.apple.Notes", "com.apple.finder", "com.apple.Terminal"]
-              icons = {app: worker.call({"op": "icon", "app": app}) for app in ids}
-              assert all(icon["png"] for icon in icons.values())
-              Path("mac-icons.json").write_text(json.dumps(icons))
-          finally:
-              worker.close()
+          from android.tests.capture_listing import APPS, mac_icons
+          icons = mac_icons()
+          assert set(icons) == set(APPS) and all(icon["png"] for icon in icons.values())
+          Path("mac-icons.json").write_text(json.dumps(icons))
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

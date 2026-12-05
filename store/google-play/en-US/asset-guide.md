@@ -11,10 +11,13 @@ Upload the files from `phone`, `tablet-7` and `tablet-10` in the matching screen
 
 | Screenshot | Suggested alt text |
 | --- | --- |
-| 01 · Studio | A custom Studio page puts Mac apps and project shortcuts together, with activity dots beside tmux windows. |
-| 02 · Live tmux | A live session shows its windows, the active window and which Claude Code sessions are working, ready or waiting for input. |
-| 03 · Choose an app | The open-app picker lists apps on the paired Mac and offers a refresh button. |
-| 04 · Dictation | Settings offer tap or hold to dictate with Superwhisper and an optional Return after dictation. |
-| 05 · Pair | The first-run screen explains how to pair over the local network by scanning a QR code or pasting a pairing link. |
+| 01 · Work | A Work page mixes Slack unread threads, a Brave window, Claude Code sessions in tmux that are working or need input, a working Codex chat, a Claude chat, Notes, and an iTerm tab. |
+| 02 · tmux | A live tmux page lists every window in a session and marks each Claude Code session as working, needing input, or ready. |
+| 03 · Slack | A Slack page opens unread threads, unread activity, to-dos, and individual channels. |
+| 04 · Brave windows | A Web page holds one button for each Brave window. |
+| 05 · Pin a Brave window | The window picker lists the open Brave windows on the paired Mac. |
+| 06 · Pin a Slack view | Slack’s options pin the whole app, one window, to-dos, unread activity, unread threads, or a channel. |
+| 07 · Pin a Codex chat | The Codex chat picker groups chats by project and searches by chat or project name. |
+| 08 · Dictation | Settings offer tap or hold to dictate with Superwhisper and an optional Return after dictation. |
 
-The screenshots come from the shipping Android UI running on a Linux Android emulator with sample projects and an isolated companion. The app icons in the Studio page came from macOS through the companion’s icon reader. The feature graphic is a separate illustration. [Emulator capture run](https://github.com/michaelhball/bunnyhop/actions/runs/47507221126)
+The screenshots come from the shipping Android UI on an Android emulator, connected to a test companion that serves sample projects, windows, chats, and Slack views. The app icons came from macOS through the companion’s icon reader. The feature graphic is a separate illustration.
