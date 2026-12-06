@@ -53,7 +53,7 @@ function fixture(bundle, dictionary = "") {
         activeURL: id => browser.urls(id)[get(id).tabs.indexOf(get(id).active)]
     };
     const env = vm.createContext({ObjC: {import() {}, unwrap: v => v}, $, Ref: () => ({})});
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../mac_apps.js"), "utf8"), env);
+    for (const file of ["../mac_apps.js", "../serve.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), env);
     env.browserEvents = () => browser;
     return {windows, leaveApp: () => { foreground = 99; }, quit: () => { owner.isTerminated = true; },
             duplicate: () => running.push({...owner, processIdentifier: 43}),
@@ -257,7 +257,7 @@ test("a native chat link is addressed to the live PID and accepts an empty succe
     };
     const $ = Object.assign(s => s, {NSAppleEventDescriptor: descriptor});
     const env = vm.createContext({ObjC: {import() {}}, $});
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../mac_apps.js"), "utf8"), env);
+    for (const file of ["../mac_apps.js", "../serve.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), env);
     const link = "codex://threads/12345678-1234-1234-1234-123456789abc";
     env.openChat({pid: 42, app: {activateWithOptions() { activated = true; return true; }}}, link);
     assert.equal(received, link);
@@ -282,7 +282,7 @@ test("Slack picks its To-dos control and obtains channel IDs from the workspace 
         AXUIElementPerformAction(node, action) { assert.equal(action, "AXPress"); selected = node; return 0; }
     });
     const env = vm.createContext({ObjC: {import() {}, unwrap: v => v, castRefToObject: v => v.ref}, $, Ref: () => ({})});
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../mac_apps.js"), "utf8"), env);
+    for (const file of ["../mac_apps.js", "../serve.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), env);
     const owner = {pid: 42, app: {activateWithOptions: () => true}};
     assert.equal(env.slackNavigation(owner, "location").url, "slack://channel?team=T123&id=C456");
     env.slackNavigation(owner, "todos");
@@ -328,7 +328,7 @@ test("Slack selects the named Activity view and enables Unreads without toggling
         }
     });
     const env = vm.createContext({ObjC: {import() {}, unwrap: v => v, castRefToObject: v => v.ref}, $, Ref: () => ({}), Date: {now: () => now}});
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../mac_apps.js"), "utf8"), env);
+    for (const file of ["../mac_apps.js", "../serve.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), env);
     env.slackNavigation(owner, "unread-threads");
     env.slackNavigation(owner, "unread-threads");
     assert.deepEqual(presses, [activity, threads, filters[1]]);

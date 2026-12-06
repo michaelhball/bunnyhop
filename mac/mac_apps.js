@@ -37,8 +37,8 @@ const safariTabID = (windowID, index, url) => "s" + windowID + "-" + index + "-"
 const tabCount = count => count + (count === 1 ? " tab" : " tabs");
 // A heading for a window's tabs in the tab picker: its position, its given name or front tab's title, and its tab count.
 const windowHeading = (index, name, count) => ["Window " + (index + 1), name, tabCount(count)].filter(Boolean).join(" · ");
-// An error for a button whose tab or window no longer exists. The phone offers to pick the target again.
-const missing = message => Object.assign(Error(message), {missing: true});
+// Slack workspace and channel IDs in its web client's addresses.
+const SLACK_TEAM = "T[A-Z0-9]{2,31}", SLACK_CHANNEL = "[CG][A-Z0-9]{2,31}";
 
 const processStarts = new Map();
 // App instances that were asked to expose their page to accessibility.
@@ -268,9 +268,7 @@ function browserTabs(owner) {
             if (titles.length !== urls.length || confirmed.join("\n") !== urls.join("\n"))
                 throw Error("The tabs changed while loading. Refresh and try again.");
             const window = windowHeading(index, titles[browser.current(windowID) - 1], urls.length);
-            urls.forEach((url, i) => items.push({id: "tab_" + owner.instance + "_" + safariTabID(windowID, i + 1, url),
-                name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1),
-                window, windowID, address: addressHash(url), position: i + 1}));
+            urls.forEach((url, i) => items.push(tabItem(safariTabID(windowID, i + 1, url), i, titles[i], url, window)));
             return;
         }
         const ids = browser.tabIDs(windowID), titles = browser.titles(windowID), urls = browser.urls(windowID);
@@ -280,10 +278,14 @@ function browserTabs(owner) {
             throw Error("The tabs changed while loading. Refresh and try again.");
         const window = windowHeading(index, browser.givenName(windowID) || titles[ids.indexOf(browser.active(windowID))],
                                      ids.length);
+        ids.forEach((id, i) => items.push(tabItem(id, i, titles[i], urls[i], window)));
+
         // The bridge keeps each tab's address and position to find it again after the browser restarts.
-        ids.forEach((id, i) => items.push({id: "tab_" + owner.instance + "_" + id,
-            name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1),
-            window, windowID, address: addressHash(urls[i]), position: i + 1}));
+        function tabItem(key, i, title, url, heading) {
+            return {id: "tab_" + owner.instance + "_" + key, name: title || "Untitled tab",
+                    location: "Window " + (index + 1) + " · Tab " + (i + 1), window: heading, windowID,
+                    address: addressHash(url), position: i + 1};
+        }
     });
     return items;
 }
@@ -571,10 +573,11 @@ function slackNavigation(owner, target) {
         const web = findSlackElement(window, ["AXWebArea"], node => {
             const url = axObject(node, "AXURL");
             address = url && text(url.absoluteString);
-            return address && /^https:\/\/app\.slack\.com\/client\/T[A-Z0-9]{2,31}(?:\/|$)/.test(address);
+            return address && new RegExp("^https://app\\.slack\\.com/client/" + SLACK_TEAM + "(?:/|$)").test(address);
         });
         if (!web) throw Error("Open your workspace in the Mac Slack app first.");
-        const match = /^https:\/\/app\.slack\.com\/client\/(T[A-Z0-9]{2,31})(?:\/([CG][A-Z0-9]{2,31})(?:[/?#]|$))?/.exec(address);
+        const match = new RegExp("^https://app\\.slack\\.com/client/(" + SLACK_TEAM + ")(?:/(" + SLACK_CHANNEL +
+                                 ")(?:[/?#]|$))?").exec(address);
         const title = text(axObject(window, "AXTitle")).match(/^(.{1,100}) \(Channel\)/i);
         return {team: match[1], url: match[2] ? "slack://channel?team=" + match[1] + "&id=" + match[2] : "",
             name: match[2] && title ? title[1] : "Slack channel"};
@@ -650,7 +653,8 @@ function currentFocus(owner, details) {
                         if (match) result.chat = ["claude", match[1]];
                         else if (code) result.chat = ["claude-code", code[1]];
                     } else {
-                        const match = /^https:\/\/app\.slack\.com\/client\/(T[A-Z0-9]{2,31})\/([CG][A-Z0-9]{2,31})(?:[/?#]|$)/.exec(url || "");
+                        const match = new RegExp("^https://app\\.slack\\.com/client/(" + SLACK_TEAM + ")/(" + SLACK_CHANNEL +
+                                                 ")(?:[/?#]|$)").exec(url || "");
                         const view = match ? null : slackView(w);
                         if (match) result.routes.unshift("/slack/channel/" + match[1] + "/" + match[2]);
                         else if (view) result.routes.unshift("/slack/" + view);

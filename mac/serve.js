@@ -1,3 +1,6 @@
+// An error for a button whose tab, window, or session no longer exists. The phone offers to pick the target again.
+const missing = message => Object.assign(Error(message), {missing: true});
+
 function run(argv) {
     ObjC.import("Foundation");
     const input = $.NSFileHandle.fileHandleWithStandardInput;

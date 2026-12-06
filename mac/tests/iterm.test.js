@@ -17,7 +17,7 @@ function fixture(active, raisesWindow) {
         ObjC: {import() {}, bindFunction() {}, deepUnwrap: x => x},
         $: {CFRelease() {}, NSRunningApplication: {runningApplicationsWithBundleIdentifier: () => ({firstObject: {processIdentifier: 7}})},
             CGWindowListCopyWindowInfo: () => [{kCGWindowOwnerPID: 7, kCGWindowNumber: front, kCGWindowLayer: 0}]}});
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "../iterm.js"), "utf8"), env);
+    for (const file of ["../iterm.js", "../serve.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), env);
     return {calls, hop: () => env.accessTab(["target", 2, 0])};
 }
 
