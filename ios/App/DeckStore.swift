@@ -394,11 +394,10 @@ final class DeckStore: ObservableObject {
         var display = state
         display.focusRoutes = confirmedFocus(state.focusRoutes)
         if let i = next.pages.firstIndex(where: { $0.id == next.selected }), next.pages[i].live {
-            let activeKey = state.sessionKey ?? TmuxSource.sessionKey(from: state.windows.first { $0.active }?.pinRoute)
-            if next.pages[i].source.session == nil { next.pages[i].source.session = activeKey }
-            if let wanted = next.pages[i].source.session {
-                display.windows = state.windows.filter { $0.pinRoute == nil || TmuxSource.sessionKey(from: $0.pinRoute) == wanted }
-            }
+            // The Mac decides which tmux session a live page shows. After tmux or iTerm restarts it follows the page's
+            // session to its new key and to the iTerm tab that shows it, so the page keeps what it reports.
+            if let key = state.sessionKey { next.pages[i].source.session = key }
+            if let tab = state.sourceTab { next.pages[i].source.tab = tab }
         }
         if snapshot != display { snapshot = display }
         for i in next.pages.indices {

@@ -1788,16 +1788,12 @@ class DeckActivity : Activity() {
         val snapshot = list.toString() + (pinWindows?.toString() ?: "") + reportedKey
         if (previous != snapshot) {
             previous = snapshot
-            val reported = list.objects()
-            val activeKey = reportedKey.ifEmpty {
-                reported.firstOrNull { it.optBoolean("active") }?.let { sessionKey(it.string("pinRoute")) }.orEmpty()
-            }
-            if (deck.live(page) && source.sessionKey.isEmpty() && activeKey.isNotEmpty()) {
-                deck.setSource(page, source.copy(sessionKey = activeKey))
-            }
-            val wanted = source.sessionKey
-            val entries = if (wanted.isEmpty()) reported else reported.filter {
-                !it.has("pinRoute") || sessionKey(it.string("pinRoute")) == wanted
+            val entries = list.objects()
+            // The Mac decides which tmux session a live page shows. After tmux or iTerm restarts it follows the
+            // page's session to its new key and to the iTerm tab that shows it, so the page keeps what it reports.
+            if (deck.live(page)) {
+                deck.setSource(page, source.copy(tabId = data.string("sourceTab").ifEmpty { source.tabId },
+                                                 sessionKey = reportedKey.ifEmpty { source.sessionKey }))
             }
             val targets = entries.map { it.string("target") }
             val changed = windowTiles.keys.toList() != targets ||
@@ -1810,7 +1806,7 @@ class DeckActivity : Activity() {
                 windowTiles.clear(); tiles.associateByTo(windowTiles) { it.target }
                 if (deck.live(page)) layoutPageTiles()
             }
-            val metadata = pinWindows?.objects() ?: reported
+            val metadata = pinWindows?.objects() ?: entries
             pinState = metadata.associateBy { it.string("pinRoute") }
             if (deck.updateWindowNames(metadata)) renderPins()
         }

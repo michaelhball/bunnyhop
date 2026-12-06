@@ -159,6 +159,8 @@ struct DeckSnapshot: Decodable, Equatable {
     var needsTmuxClient: Bool?
     var dictationControl: Bool?
     var sessionKey: String?
+    /// The iTerm tab that shows the page's tmux session now, when it differs from the one the page sent.
+    var sourceTab: String?
     var macVersion: String?
 
     var focusPolling: Bool?

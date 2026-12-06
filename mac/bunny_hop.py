@@ -443,8 +443,11 @@ class Deck:
             live = self.remember_windows([LiveWindow(fields[5], fields[0], fields[2], fields[1], fields[3])
                                           for row in rows if row.startswith("window\t")
                                           and len(fields := row[7:].split("\t", 7)) >= 7])
-            # A page's tmux session and tab may date from before a restart.
+            # A page's tmux session and tab may date from before a restart. The page learns the ones that show it now.
+            requested = source
             session, source = self.current_session(session, live), self.current_tab(source)
+            if source and source != requested:
+                response["sourceTab"] = source
             clients = self.parse_clients(row[7:] for row in rows if row.startswith("client\t"))
             if tty_in_focus:
                 self.add_focused_tmux(response["focusRoutes"], clients.get(tty_in_focus))

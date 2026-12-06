@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -84,6 +85,19 @@ class FollowRestartTest(unittest.TestCase):
         self.assertEqual((path, session), ("/tmux/20-200/$4:@8/rename", "20-200/$4"))
         focused = self.deck.with_former_routes(["/tmux/20-200/$4:@7", "/apps/com.googlecode.iterm2"], after)
         self.assertEqual(focused, ["/tmux/20-200/$4:@7", before[0].route, "/apps/com.googlecode.iterm2"])
+
+    def test_a_live_page_learns_its_session_and_tab_after_a_restart(self):
+        old_tab, new_tab = "AAAAAAAA-0000-0000-0000-000000000001", "BBBBBBBB-0000-0000-0000-000000000001"
+        self.deck.remember_windows([bridge.LiveWindow("10-100", "$1:@1", "0", "work", "editor")])
+        self.deck.names.remember({"tab:" + old_tab.lower(): ("tmux", "work")})
+        self.deck.tabs = {new_tab: {"id": new_tab, "tty": "/dev/ttys011", "tabName": ("tmux", "work")}}
+        self.deck.tabs_read_at = time.monotonic()
+        rows = ("client\t/dev/ttys011\t$4:@7\t1/1\t20-200\n"
+                "window\t$4:@7\twork\t0\teditor\tzsh\t20-200\t%1=/dev/ttys011\t")
+        with patch.object(bridge, "run", return_value=rows), patch.object(self.deck.claude, "snapshot", return_value={}):
+            state = self.deck.state(source=old_tab, session="10-100/$1")
+        self.assertEqual((state["sessionKey"], state["sourceTab"]), ("20-200/$4", new_tab))
+        self.assertEqual([window["name"] for window in state["windows"]], ["editor"])
 
     def test_tab_buttons_follow_the_tab_with_the_same_tmux_session_or_title(self):
         old_tabs = [{"id": "AAAAAAAA-0000-0000-0000-000000000001", "tty": "/dev/ttys001", "name": "zsh", "title": "",

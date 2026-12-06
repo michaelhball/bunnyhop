@@ -135,6 +135,8 @@ class TmuxIntegrationTest(unittest.TestCase):
                     opened.append(start("logs", "editor"))
                     after = deck.state(session=key)
                     self.assertNotEqual(after["sessionKey"], key)
+                    # The page's old session key still shows that session's windows, now under the new key.
+                    self.assertEqual(sorted(window["name"] for window in after["windows"]), ["editor", "logs"])
                     pins = {pin["pinRoute"]: pin["name"] for pin in after["pinWindows"]}
                     self.assertEqual(pins[route], "logs")
                     path, source, session = deck.follow_restart(route, None, key)
