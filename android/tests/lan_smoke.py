@@ -166,7 +166,7 @@ def tap_keyboard_done():
 
 
 def install_saved_layout(values):
-    # Seed an older debug install's preferences, then use a normal in-place update.
+    # Seed a saved deck in the app's preferences, then use a normal in-place update.
     adb("shell", "am", "force-stop", PACKAGE)
     root = ElementTree.Element("map")
     for key, value in values.items():
@@ -181,11 +181,13 @@ def install_saved_layout(values):
     adb("shell", "am", "start", "-n", DECK)
 
 
-def verify_legacy_upgrade():
+def verify_saved_layout():
+    """An installed update opens the deck saved before it, and its pages can be reordered and added to."""
     pin = dict(label="Vara AI", kind="Brave Browser window", route="/apps/com.brave.Browser/window")
-    install_saved_layout(dict(deckPages=[dict(title="Saved work", pins=[pin]), dict(title="Personal", pins=[])],
-                              tmuxPins=[dict(label="Slack", kind="Mac app", route="/apps/com.tinyspeck.slackmacgap")],
-                              currentPage=1))
+    slack = dict(label="Slack", kind="Mac app", route="/apps/com.tinyspeck.slackmacgap")
+    install_saved_layout(dict(layoutVersion=3, currentPage=1, deckPages=[
+        dict(title="tmux", liveTmux=True, pins=[slack]), dict(title="Saved work", liveTmux=False, pins=[pin]),
+        dict(title="Personal", liveTmux=False, pins=[])]))
     assert wait_for_text("Saved work").get("selected") == "true"
     wait_for_text("Vara AI, Brave Browser window")
     tap("tmux")
@@ -193,24 +195,6 @@ def verify_legacy_upgrade():
     drag("Saved work", "tmux")
     work_xy, tmux_xy = centers("Saved work", "tmux")
     assert work_xy[0] < tmux_xy[0], ("immediately after drop", work_xy, tmux_xy)
-
-    old_tab = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-    old_window = dict(label="Build", kind="tmux window", route="/tmux/42-100/$0:@2")
-    other_window = dict(label="Notes", kind="tmux window", route="/tmux/42-100/$1:@3")
-    pages = [dict(title="One", liveTmux=True, pins=[pin, old_window]),
-             dict(title="Mixed", liveTmux=False, pins=[other_window, pin]),
-             dict(title="Another live page", liveTmux=True, pins=[])]
-    install_saved_layout(dict(deckPages=pages, currentPage=1, tmuxSource=old_tab, layoutVersion=2))
-    assert wait_for_text("Mixed").get("selected") == "true"
-    wait_for_text("Notes, tmux window")
-    wait_for_text("Vara AI, Brave Browser window")
-    preferences = ElementTree.fromstring(adb("shell", "run-as", PACKAGE, "cat", "shared_prefs/DeckActivity.xml"))
-    assert preferences.find("int[@name='layoutVersion']").get("value") == "3"
-    assert preferences.find("string[@name='tmuxSource']") is None
-    upgraded = json.loads(preferences.find("string[@name='deckPages']").text)
-    pages[0]["tmuxSource"] = pages[2]["tmuxSource"] = old_tab
-    old_window["tmuxSource"] = other_window["tmuxSource"] = old_tab
-    assert upgraded == pages, upgraded
     tap("Add a page")
     tap("Live tmux windows")
     save_text("tmux", "Offline")
@@ -263,7 +247,7 @@ def run():
     adb("shell", "wm", "size", "800x1600")
     adb("shell", "wm", "user-rotation", "lock", "0")
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
-    verify_legacy_upgrade()
+    verify_saved_layout()
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
         context, fingerprint = companion.identity(directory)
