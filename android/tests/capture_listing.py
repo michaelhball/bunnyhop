@@ -51,7 +51,7 @@ def tmux_windows():
     for index, (name, command, status) in enumerate(TMUX):
         target = f"$0:@{index}"
         row = dict(target=target, pinRoute=f"/tmux/{SERVER}/{target}", name=name,
-                   detail=f"atlas  ·  window {index}  ·  {command}", active=index == 0)
+                   detail=f"atlas · window {index} · {command}", active=index == 0)
         if status:
             row.update(agentStatus=status, agent="claude")
         rows.append(row)
@@ -154,7 +154,7 @@ def photograph(folder, rotation):
     capture(folder, rotation, "01-work", "Fix login redirect, Codex chat, Codex Working",
             "onboarding UI, tmux window, Claude Needs input")
     tap("tmux")
-    capture(folder, rotation, "02-tmux", "auth refactor, atlas  ·  window 1  ·  claude, Claude Working")
+    capture(folder, rotation, "02-tmux", "auth refactor, atlas · window 1 · claude, Claude Working")
     tap("Slack")
     capture(folder, rotation, "03-slack", "Unread activity")
     tap("Web")

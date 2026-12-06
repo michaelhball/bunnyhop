@@ -500,7 +500,7 @@ class Deck:
         for target, session, index, name, command, instance, terminal, title in rows:
             if sessions is not None and target.partition(":")[0] not in sessions:
                 continue
-            item = dict(target=target, name=window_name(name), detail=f"{session}  ·  window {index}  ·  {command}",
+            item = dict(target=target, name=window_name(name), detail=f"{session} · window {index} · {command}",
                         active=target == active)
             if INSTANCE.fullmatch(instance):
                 item["pinRoute"] = f"/tmux/{instance}/{target}"
