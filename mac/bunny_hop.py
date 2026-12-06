@@ -32,7 +32,9 @@ PINNED_RENAME = re.compile(PINNED_WINDOW.pattern + "/rename")
 ITERM_SCRIPT = str(Path(__file__).with_name("iterm.js"))
 # A browser tab or window button: its kind, the browser process it was pinned in, and the tab or window.
 BROWSER_ITEM = re.compile(r"(tab|browser)_([0-9]+_[0-9.]+)_([0-9A-Za-z.-]+)")
-SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+SESSION_ID = re.compile(conversations.UUID)
+# A Mac app's bundle ID, or a process key for an app without one.
+APP_ID = re.compile(r"[a-zA-Z0-9._-]{1,255}")
 SLACK = "com.tinyspeck.slackmacgap"
 CLIENT_IDENTITY = "#{client_pid}/#{client_created}"
 CLIENT_FORMAT = "#{client_tty}\t#{session_id}:#{window_id}\t" + CLIENT_IDENTITY + "\t" + TMUX_SERVER
@@ -556,7 +558,7 @@ class Deck:
             return self.mac_apps.call({"op": "apps"})
         if len(parts) not in (3, 4) or parts[:2] != ["", "apps"]:
             raise ValueError("Invalid app destination")
-        if not all(re.fullmatch(r"[a-zA-Z0-9._-]{1,255}", key) for key in parts[2:]):
+        if not all(APP_ID.fullmatch(key) for key in parts[2:]):
             raise ValueError("Invalid app destination")
         if listing and parts[3:] == ["tabs"]:
             return self.remember_browser(parts[2], self.mac_apps.call({"op": "browserTabs", "app": parts[2]}, timeout=45))
@@ -802,7 +804,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, state)
             elif self.path == "/apps" or self.path.startswith("/apps/"):
                 self.reply(200, self.server.deck.mac_target(self.path, listing=True))
-            elif (icon := re.fullmatch(r"/icons/([a-zA-Z0-9._-]{1,255})", self.path)):
+            elif (icon := re.fullmatch(r"/icons/(" + APP_ID.pattern + ")", self.path)):
                 self.reply(200, self.server.deck.mac_apps.call({"op": "icon", "app": icon[1]}))
             elif self.path in ("/slack/current", "/slack/clipboard"):
                 def current():

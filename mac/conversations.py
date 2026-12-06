@@ -7,7 +7,7 @@ from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
-UUID = r"[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}"
+UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 ROUTES = {
     "codex": ("com.openai.codex", "codex://threads/"),
     "claude": ("com.anthropic.claudefordesktop", "claude://claude.ai/chat/"),
