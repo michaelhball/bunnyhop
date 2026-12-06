@@ -1023,7 +1023,6 @@ class DeckActivity : Activity() {
             }
         }
     }
-    private var dictationControl = false
     private var recording: String? = null
     private val holdToDictate get() = prefs.getBoolean("holdToDictate", false)
     private val sendDictation get() = prefs.getBoolean("sendDictation", false)
@@ -1054,10 +1053,6 @@ class DeckActivity : Activity() {
     }
     private fun startDictation() {
         if (!connected || recording != null) return
-        if (!dictationControl) {
-            actionNotice = "Update bunnyhop on your Mac to use dictation settings."
-            notice(actionNotice); return
-        }
         val token = java.util.UUID.randomUUID().toString()
         recording = token; updateDictate()
         val verb = if (sendDictation) "start-send" else "start"
@@ -1081,9 +1076,7 @@ class DeckActivity : Activity() {
         commands.execute { runCatching { connection.request("/mic/$token/stop", true) } }
     }
     private fun dictateClick() {
-        if (recording != null) finishDictation(true)
-        else if (!dictationControl && !holdToDictate && !sendDictation) action("/mic")
-        else startDictation()
+        if (recording != null) finishDictation(true) else startDictation()
     }
     @Suppress("ClickableViewAccessibility")
     private fun configureDictate() {
@@ -1555,7 +1548,7 @@ class DeckActivity : Activity() {
     private fun useConnection(connection: MacConnection?, state: JSONObject? = null) {
         discovery.stop(); discoverAfter = 0
         if (connection?.fingerprint != mac?.fingerprint) { missedHop = false; networkChanged = false }
-        abandonDictation(); dictationControl = false
+        abandonDictation()
         generation++; discardPending()
         if (connection != null && layoutPreferences(connection.fingerprint) !== deckPrefs) {
             // Drop views, editors and callbacks tied to the old Mac together.
@@ -1770,7 +1763,6 @@ class DeckActivity : Activity() {
             discovery.stop(); discoverAfter = 0
             if (missedHop) { actionNotice = "Reconnected. Tap your button again."; missedHop = false }
         }
-        dictationControl = data.optBoolean("dictationControl")
         macNotice = if (MacVersion.isCurrent(data.string("macVersion"))) ""
             else "Update bunnyhop on your Mac to version ${MacVersion.REQUIRED} or later."
         tmuxNotice = data.string("notice")
