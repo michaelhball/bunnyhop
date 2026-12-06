@@ -48,13 +48,17 @@ function fixture(bundle, dictionary = "") {
         // Safari exposes each tab's address and position, but no tab ID.
         urls: id => get(id).tabs.map(n => (get(id).pages || {})[n] || "https://example.com/" + n),
         current: id => get(id).tabs.indexOf(get(id).active) + 1,
-        show: (id, index) => { get(id).active = get(id).tabs[index - 1]; }
+        show: (id, index) => { get(id).active = get(id).tabs[index - 1]; },
+        givenName: id => get(id).given || "",
+        activeURL: id => browser.urls(id)[get(id).tabs.indexOf(get(id).active)]
     };
     const env = vm.createContext({ObjC: {import() {}, unwrap: v => v}, $, Ref: () => ({})});
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../mac_apps.js"), "utf8"), env);
     env.browserEvents = () => browser;
     return {windows, leaveApp: () => { foreground = 99; }, quit: () => { owner.isTerminated = true; },
             duplicate: () => running.push({...owner, processIdentifier: 43}),
+            // The browser quits and starts again: a new process, which restores the same windows and tabs.
+            restart: () => { owner.processIdentifier = 77; owner.launchDate = {timeIntervalSince1970: 456}; foreground = 77; },
             request: env.handleRequest,
             call: (op, window) => env.handleRequest({op, window, app: bundle}),
             focused: () => focused, denyAX: () => { trusted = false; }};
@@ -102,12 +106,43 @@ test("browser tabs follow an ID across moves and reject a same-title replacement
     assert.equal(f.windows[1].active, 21);
 });
 
+test("Brave tab and window buttons find their tab and window again after a restart", () => {
+    const bundle = "com.brave.Browser";
+    const f = fixture(bundle);
+    const tabs = f.call("browserTabs").items, windows = f.call("windows").items;
+    assert.deepEqual([tabs[3].address.length, tabs[3].position], [8, 2]);
+    const remembered = item => item.address ? {kind: "tab", address: item.address, position: item.position}
+                                            : {kind: "window", given: item.given, addresses: item.addresses};
+    const focus = item => f.request({op: "focus", app: bundle, window: item.id, remembered: remembered(item)});
+    f.windows[1].tabs[1] = 77; // Tab 21 closes, and the same page opens again in a new tab.
+    f.windows[1].pages = {77: "https://example.com/21"};
+    focus(tabs[3]);
+    assert.deepEqual([f.focused(), f.windows[1].active], [2, 77]);
+    f.restart();
+    focus(tabs[0]);
+    assert.deepEqual([f.focused(), f.windows[0].active], [1, 10]);
+    // Without its remembered details, an old button still reports that its tab is gone.
+    assert.throws(() => f.call("focus", tabs[0].id), /no longer open/);
+    focus(windows[1]);
+    assert.equal(f.focused(), 2);
+    f.windows[0].given = "Research";
+    const named = f.call("windows").items[0];
+    f.windows.reverse(); // Window IDs and order change, and the tabs change, but the given name stays.
+    f.windows[1].tabs = [5];
+    focus(named);
+    assert.equal(f.focused(), 1);
+    // Two windows that share the same number of a window's tabs are ambiguous.
+    f.windows[0].tabs = [10, 20];
+    f.windows[1].tabs = [11, 21];
+    assert.throws(() => focus({...windows[0], given: ""}), /window has closed/);
+});
+
 test("a same-title replacement in the same Brave process needs its own pin", () => {
     const f = fixture("com.brave.Browser");
     const old = f.call("windows").items[1];
     f.call("focus", old.id);
     f.windows[1].alive = false;
-    f.windows.push({number: 3, title: old.name, alive: true});
+    f.windows.push({number: 3, title: old.name, alive: true, tabs: [30], active: 30});
 
     const replacement = f.call("windows").items[1];
     assert.equal(replacement.name, old.name);
@@ -164,6 +199,12 @@ test("Safari tabs follow their address across moves and keep their position afte
     assert.ok(!observe().includes("/apps/" + bundle + "/" + pin));
     f.windows[0].alive = false;
     assert.throws(() => f.call("focus", pin), /no longer open/);
+    f.windows[0].alive = true;
+    f.windows[0].pages = {};
+    f.windows[0].tabs = [11, 10];
+    f.restart(); // Safari restores the tab. Its address still finds it, though window IDs now mean nothing.
+    f.call("focus", pin);
+    assert.deepEqual([f.windows[0].active, f.focused()], [11, 1]);
 });
 
 test("the open-app list refreshes after quit and an existing pin reports closure", () => {

@@ -32,6 +32,8 @@ SESSION_KEY = re.compile(r"(" + INSTANCE.pattern + r")/(\$[0-9]+)")
 PINNED_WINDOW = re.compile(r"/tmux/(" + INSTANCE.pattern + ")/(" + TARGET.pattern + ")")
 PINNED_RENAME = re.compile(PINNED_WINDOW.pattern + "/rename")
 ITERM_SCRIPT = str(Path(__file__).with_name("iterm.js"))
+# A browser tab or window button: its kind, the browser process it was pinned in, and the tab or window.
+BROWSER_ITEM = re.compile(r"(tab|browser)_([0-9]+_[0-9.]+)_([0-9A-Za-z.-]+)")
 SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 APPS = {"slack": "com.tinyspeck.slackmacgap", "codex": "com.openai.codex"}
 CLIENT_IDENTITY = "#{client_pid}/#{client_created}"
@@ -378,7 +380,7 @@ class Deck:
             focus = self.focus_observer.call({"op": "currentFocus", "details": details}, timeout=1)
         except ValueError:
             return [], None
-        routes = focus.get("routes", [])
+        routes = self.with_former_browser_routes(focus.get("routes", []), focus)
         if instance := focus.get("axOwner"):
             try:
                 window = self.mac_apps.try_call({"op": "focusedAXWindow", "instance": instance})
@@ -594,12 +596,65 @@ class Deck:
         if not all(re.fullmatch(r"[a-zA-Z0-9._-]{1,255}", key) for key in parts[2:]):
             raise ValueError("Invalid app destination")
         if listing and parts[3:] == ["tabs"]:
-            return self.mac_apps.call({"op": "browserTabs", "app": parts[2]}, timeout=45)
+            return self.remember_browser(parts[2], self.mac_apps.call({"op": "browserTabs", "app": parts[2]}, timeout=45))
         if listing and len(parts) != 3:
             raise ValueError("Invalid window list")
-        return self.mac_apps.call({"op": "windows" if listing else "focus", "app": parts[2],
-                                   "window": parts[3] if len(parts) == 4 else None},
-                                  timeout=45 if listing else 4)
+        if listing:
+            return self.remember_browser(parts[2], self.mac_apps.call({"op": "windows", "app": parts[2], "window": None},
+                                                                      timeout=45))
+        request = {"op": "focus", "app": parts[2], "window": parts[3] if len(parts) == 4 else None}
+        if len(parts) == 4 and (remembered := self.remembered_browser(parts[2], parts[3])):
+            request["remembered"] = remembered
+        return self.mac_apps.call(request, timeout=4)
+
+    def remember_browser(self, app, result):
+        """Keep each listed browser tab's address and position, and each browser window's given name and tab
+        addresses, so their buttons find them again after the browser restarts. Phones get the list without them."""
+        names = {}
+        for item in result.get("items", []):
+            key = f"app:{app}/{item.get('id', '')}"
+            if "address" in item:
+                names[key] = ("tab", item.pop("address"), str(item.pop("position", 0)))
+            elif "addresses" in item:
+                names[key] = ("window", item.pop("given", ""), *item.pop("addresses")[:50])
+        self.names.remember(names)
+        return result
+
+    def remembered_browser(self, app, item):
+        parts = self.names.name(f"app:{app}/{item}")
+        if parts and parts[0] == "tab" and len(parts) == 3:
+            return {"kind": "tab", "address": parts[1], "position": int(parts[2] or 0)}
+        if parts and parts[0] == "window":
+            return {"kind": "window", "given": parts[1], "addresses": list(parts[2:])}
+        return None
+
+    def with_former_browser_routes(self, routes, focus):
+        """Follow the front browser tab and window with the routes of buttons from before the browser restarted
+        that lead to them now: a tab at the same address, or a window with the same given name. A front tab that
+        navigated keeps its remembered address current."""
+        address, given = focus.get("frontAddress"), focus.get("frontGiven")
+        result = []
+        for route in routes:
+            result.append(route)
+            parts = route.split("/")
+            live = BROWSER_ITEM.fullmatch(parts[3]) if len(parts) == 4 and parts[1] == "apps" else None
+            if not live:
+                continue
+            prefix = f"app:{parts[2]}/{live[1]}_"
+            key = f"app:{parts[2]}/{parts[3]}"
+            if live[1] == "tab" and address:
+                if (known := self.names.name(key)) and known[0] == "tab" and known[1] != address:
+                    self.names.remember({key: ("tab", address, known[2])})
+                wanted = ("tab", address)
+            elif live[1] == "browser" and given:
+                wanted = ("window", given)
+            else:
+                continue
+            for former, name in self.names.keys(prefix).items():
+                old = BROWSER_ITEM.fullmatch(former[len(f"app:{parts[2]}/"):])
+                if old and old[2] != live[2] and name[:2] == wanted:
+                    result.append("/apps/" + former[len("app:"):])
+        return result
 
     def window_client(self, target, source, expected_server=None, session=None):
         if session is not None:

@@ -113,6 +113,32 @@ class FollowRestartTest(unittest.TestCase):
         busy = {"status": "busy", "agent": "program", "program": "python3"}
         self.assertEqual(activity, {old.lower(): busy, new.lower(): busy})
 
+    def test_browser_buttons_keep_addresses_and_window_names_from_the_picker(self):
+        brave = "com.brave.Browser"
+        tab, window = "tab_42_123.000_7", "browser_42_123.000_3"
+        listed = {"items": [{"id": tab, "name": "Docs", "location": "Window 1 · Tab 2", "address": "0a0b0c0d",
+                             "position": 2}]}
+        windows = {"items": [{"id": window, "name": "Docs", "given": "Research", "addresses": ["0a0b0c0d", "1"]}]}
+        with patch.object(self.deck.mac_apps, "call", side_effect=[listed, windows, {}, {}]) as call:
+            self.assertEqual(self.deck.mac_target(f"/apps/{brave}/tabs", listing=True)["items"],
+                             [{"id": tab, "name": "Docs", "location": "Window 1 · Tab 2"}])
+            self.assertEqual(self.deck.mac_target(f"/apps/{brave}", listing=True)["items"],
+                             [{"id": window, "name": "Docs"}])
+            self.deck.mac_target(f"/apps/{brave}/{tab}")
+            self.deck.mac_target(f"/apps/{brave}/{window}")
+        self.assertEqual(call.call_args_list[2].args[0]["remembered"],
+                         {"kind": "tab", "address": "0a0b0c0d", "position": 2})
+        self.assertEqual(call.call_args_list[3].args[0]["remembered"],
+                         {"kind": "window", "given": "Research", "addresses": ["0a0b0c0d", "1"]})
+        # After the browser restarts, the front tab and window outline the buttons pinned before.
+        front = [f"/apps/{brave}/tab_77_456.000_9", f"/apps/{brave}/browser_77_456.000_1", f"/apps/{brave}"]
+        routes = self.deck.with_former_browser_routes(front, {"frontAddress": "0a0b0c0d", "frontGiven": "Research"})
+        self.assertEqual(routes, [front[0], f"/apps/{brave}/{tab}", front[1], f"/apps/{brave}/{window}", front[2]])
+        # A pinned tab that navigates keeps its new address, and buttons in the same browser run are left alone.
+        self.assertEqual(self.deck.with_former_browser_routes([f"/apps/{brave}/{tab}"], {"frontAddress": "99999999"}),
+                         [f"/apps/{brave}/{tab}"])
+        self.assertEqual(self.deck.remembered_browser(brave, tab)["address"], "99999999")
+
 
 if __name__ == "__main__":
     unittest.main()

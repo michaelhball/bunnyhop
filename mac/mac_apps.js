@@ -95,8 +95,10 @@ function readAX(element, key) {
 function windowList(owner) {
     if (scriptedTabs(owner.bundle)) {
         const browser = browserEvents(owner.pid, owner.bundle);
+        // The bridge keeps the given name and tab addresses to find the window again after the browser restarts.
         return browser.windowIDs().map(id => ({
-            id: "browser_" + owner.instance + "_" + id, name: browser.name(id) || "Untitled window"
+            id: "browser_" + owner.instance + "_" + id, name: browser.name(id) || "Untitled window",
+            given: browser.givenName(id), addresses: [...new Set(browser.urls(id).map(addressHash))]
         }));
     }
     if (!$.AXIsProcessTrusted()) {
@@ -212,6 +214,7 @@ function browserEvents(pid, bundle) {
     if (bundle === SAFARI) {
         const tab = (id, index) => object("bTab", "indx", ae.descriptorWithInt32(index), window(id));
         return Object.assign(windows, {
+            givenName: () => "",
             urls: id => list(get("pURL", all("bTab", window(id)))).map(url => url || ""),
             titles: id => list(get("pnam", all("bTab", window(id)))),
             current: id => Number(get("pidx", property("cTab", window(id))).int32Value),
@@ -221,7 +224,11 @@ function browserEvents(pid, bundle) {
     return Object.assign(windows, {
         tabIDs: id => list(get("ID  ", all("CrTb", window(id)))),
         titles: id => list(get("pnam", all("CrTb", window(id)))),
+        urls: id => list(get("URL ", all("CrTb", window(id)))).map(url => url || ""),
         active: id => string(get("ID  ", property("acTa", window(id)))),
+        activeURL: id => string(get("URL ", property("acTa", window(id)))) || "",
+        // The name a person gave the window with Window › Name Window…, which the browser restores after a restart.
+        givenName: id => string(get("GNam", window(id))) || "",
         select: (id, index) => set("acTI", window(id), ae.descriptorWithInt32(index))
     });
 }
@@ -235,14 +242,19 @@ function browserTabs(owner) {
             if (titles.length !== urls.length || confirmed.join("\n") !== urls.join("\n"))
                 throw Error("The tabs changed while loading. Refresh and try again.");
             urls.forEach((url, i) => items.push({id: "tab_" + owner.instance + "_" + safariTabID(windowID, i + 1, url),
-                name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1)}));
+                name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1),
+                address: addressHash(url), position: i + 1}));
             return;
         }
-        const ids = browser.tabIDs(windowID), titles = browser.titles(windowID), confirmed = browser.tabIDs(windowID);
-        if (titles.length !== ids.length || confirmed.length !== ids.length || !ids.every((id, i) => id === confirmed[i]))
+        const ids = browser.tabIDs(windowID), titles = browser.titles(windowID), urls = browser.urls(windowID);
+        const confirmed = browser.tabIDs(windowID);
+        if (titles.length !== ids.length || urls.length !== ids.length || confirmed.length !== ids.length ||
+            !ids.every((id, i) => id === confirmed[i]))
             throw Error("The tabs changed while loading. Refresh and try again.");
+        // The bridge keeps each tab's address and position to find it again after the browser restarts.
         ids.forEach((id, i) => items.push({id: "tab_" + owner.instance + "_" + id,
-            name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1)}));
+            name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1),
+            address: addressHash(urls[i]), position: i + 1}));
     });
     return items;
 }
@@ -260,11 +272,13 @@ function raiseBrowserWindow(owner, browser, windowID, tabID) {
     throw Error("macOS couldn’t bring that browser destination forward. Try the button again.");
 }
 
-function focusSafariTab(owner, browser, windows, match) {
+function focusSafariTab(owner, browser, windows, match, sameProcess) {
     const [windowID, index, hash] = [match[2], Number(match[3]), match[4]];
     // The pinned address wins, nearest the pinned position, first in the pinned window. A tab that has since
-    // navigated elsewhere is found by its position alone.
-    const order = windows.includes(windowID) ? [windowID, ...windows.filter(w => w !== windowID)] : windows;
+    // navigated elsewhere is found by its position alone. After Safari restarts its window IDs mean nothing, so
+    // only the address counts.
+    const pinned = sameProcess && windows.includes(windowID);
+    const order = pinned ? [windowID, ...windows.filter(w => w !== windowID)] : windows;
     let target;
     for (const w of order) {
         const found = browser.urls(w).map((url, i) => addressHash(url) === hash ? i + 1 : 0).filter(Boolean);
@@ -273,19 +287,57 @@ function focusSafariTab(owner, browser, windows, match) {
             break;
         }
     }
-    if (!target && windows.includes(windowID) && browser.urls(windowID).length >= index) target = {w: windowID, index};
+    if (!target && pinned && browser.urls(windowID).length >= index) target = {w: windowID, index};
     if (!target) throw Error("This Safari tab is no longer open. Pin the tab again.");
     browser.show(target.w, target.index);
     if (browser.current(target.w) !== target.index) throw Error("The tab moved. Try the button again.");
     return raiseBrowserWindow(owner, browser, target.w);
 }
 
-function focusWindow(owner, target) {
+// Find a browser tab or window whose ID is gone, after the browser restarted or the tab was closed and opened again.
+// A tab is found by its remembered address, nearest its remembered position. A window is found by the name a person
+// gave it, or else as the one window holding at least half of its remembered tab addresses and more than any other.
+function focusRemembered(owner, browser, windows, remembered) {
+    if (remembered.kind === "tab") {
+        let best;
+        for (const w of windows) {
+            browser.urls(w).forEach((url, i) => {
+                const distance = Math.abs(i + 1 - remembered.position);
+                if (addressHash(url) === remembered.address && (!best || distance < best.distance))
+                    best = {w, index: i + 1, distance};
+            });
+        }
+        if (!best) return false;
+        if (owner.bundle === SAFARI) {
+            browser.show(best.w, best.index);
+            raiseBrowserWindow(owner, browser, best.w);
+            return true;
+        }
+        browser.select(best.w, best.index);
+        raiseBrowserWindow(owner, browser, best.w, browser.active(best.w));
+        return true;
+    }
+    if (remembered.given) {
+        const named = windows.filter(w => browser.givenName(w) === remembered.given);
+        if (named.length === 1) { raiseBrowserWindow(owner, browser, named[0]); return true; }
+    }
+    const wanted = new Set(remembered.addresses || []);
+    if (!wanted.size) return false;
+    const shared = windows.map(w => ({w, count: new Set(browser.urls(w).map(addressHash).filter(a => wanted.has(a))).size}))
+        .sort((a, b) => b.count - a.count);
+    if (!shared.length || shared[0].count * 2 < wanted.size || (shared[1] && shared[1].count === shared[0].count))
+        return false;
+    raiseBrowserWindow(owner, browser, shared[0].w);
+    return true;
+}
+
+function focusWindow(owner, target, remembered) {
     if (scriptedTabs(owner.bundle)) {
         const browser = browserEvents(owner.pid, owner.bundle), windows = browser.windowIDs();
         const safari = /^tab_([0-9]+_[0-9.]+)_s([0-9]+)-([0-9]+)-([0-9a-f]{8})$/.exec(target);
-        if (owner.bundle === SAFARI && safari && safari[1] === owner.instance) {
-            return focusSafariTab(owner, browser, windows, safari);
+        // A Safari tab button holds its own address and position, so it also works after Safari restarts.
+        if (owner.bundle === SAFARI && safari) {
+            return focusSafariTab(owner, browser, windows, safari, safari[1] === owner.instance);
         }
         const match = /^(browser|tab)_([0-9]+_[0-9.]+)_([0-9]+)$/.exec(target);
         if (match && match[2] === owner.instance) {
@@ -301,6 +353,7 @@ function focusWindow(owner, target) {
                 }
             }
         }
+        if (remembered && focusRemembered(owner, browser, windows, remembered)) return;
         throw Error(target.startsWith("tab_") ? "This browser tab is no longer open. Pin the tab again."
                                              : "This browser window has closed. Pin its replacement in Settings.");
     }
@@ -509,11 +562,15 @@ function currentFocus(owner, details) {
             const browser = browserEvents(owner.pid, owner.bundle), w = browser.front();
             const prefix = owner.instance + "_";
             result.routes.unshift(base + "/browser_" + prefix + w);
+            // The front tab's address and the window's given name let buttons from before a restart get the outline.
             if (owner.bundle === SAFARI) {
-                const index = browser.current(w);
-                result.routes.unshift(base + "/tab_" + prefix + safariTabID(w, index, browser.urls(w)[index - 1]));
+                const index = browser.current(w), url = browser.urls(w)[index - 1];
+                result.routes.unshift(base + "/tab_" + prefix + safariTabID(w, index, url));
+                result.frontAddress = addressHash(url);
             } else {
                 result.routes.unshift(base + "/tab_" + prefix + browser.active(w));
+                result.frontAddress = addressHash(browser.activeURL(w));
+                result.frontGiven = browser.givenName(w);
             }
         } else if (owner.bundle === "com.googlecode.iterm2") {
             const session = Application(owner.pid).currentWindow.currentSession;
@@ -638,7 +695,7 @@ function handleRequest(request) {
     if (request.op === "windows") return {items: windowList(owner)};
     if (request.op === "browserTabs") return {items: browserTabs(owner)};
     if (request.op === "focus") {
-        if (request.window) focusWindow(owner, request.window);
+        if (request.window) focusWindow(owner, request.window, request.remembered);
         else activate(owner);
         return {};
     }
