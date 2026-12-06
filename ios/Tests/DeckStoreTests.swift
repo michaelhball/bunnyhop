@@ -111,5 +111,9 @@ final class DeckStoreTests: XCTestCase {
         XCTAssertEqual([replaced.id.uuidString, replaced.name, replaced.route], [tab.id.uuidString, "Docs", picked.route])
         XCTAssertFalse(store.replacePin(tab.id, on: page, with: other))
         XCTAssertEqual(store.page?.pins.map(\.route), [picked.route, other.route])
+        // A tmux window button shows its window's name, so it takes the picked window's name.
+        let window = DeckPin(name: "logs", kind: "tmux window", route: "/tmux/77-456/$4:@8")
+        XCTAssertTrue(store.replacePin(other.id, on: page, with: window))
+        XCTAssertEqual(store.page?.pins.last?.name, "logs")
     }
 }

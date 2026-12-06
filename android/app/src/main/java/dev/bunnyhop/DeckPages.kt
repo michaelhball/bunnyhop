@@ -150,12 +150,14 @@ class DeckPages(private val prefs: SharedPreferences) {
         if (pins(page).getJSONObject(index).optBoolean("firstHop")) firstHopPaused = null
         pins(page).remove(index); save()
     }
-    /** Point an existing button at a new target, keeping its name and place. Refuse a target another button has. */
-    fun replacePin(page: Int, index: Int, kind: String, route: String, tmuxSource: String): Boolean {
+    /** Point an existing button at a new target and keep its place. A tmux window button shows its window's name,
+     *  so it takes the new window's name. Other buttons keep theirs. Refuse a target another button has. */
+    fun replacePin(page: Int, index: Int, name: String, kind: String, route: String, tmuxSource: String): Boolean {
         val entries = pins(page)
         if (index !in 0 until entries.length()) return false
         if (entries.objects().withIndex().any { (i, entry) -> i != index && entry.string("route") == route }) return false
         val entry = entries.getJSONObject(index).put("kind", kind).put("route", route)
+        if (route.startsWith("/tmux/")) entry.put("label", name)
         if (tmuxSource.isNotEmpty()) entry.put("tmuxSource", tmuxSource) else entry.remove("tmuxSource")
         save(); return true
     }

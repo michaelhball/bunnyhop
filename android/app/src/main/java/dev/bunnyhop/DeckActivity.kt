@@ -1191,7 +1191,7 @@ class DeckActivity : Activity() {
         }
     }
 
-    /** Choose a new target for a button, from the same list it was pinned from. The button keeps its name and place. */
+    /** Choose a new target for a button, from the same list it was pinned from. The button keeps its place. */
     private fun pickAgain(index: Int) {
         if (mac == null) { pairingMenu(); return }
         val target = page
@@ -1440,7 +1440,7 @@ class DeckActivity : Activity() {
         }
         replacing = null
         if (replacement != null) {
-            if (!deck.replacePin(target, replacement.index, kind, route, tmuxSource)) {
+            if (!deck.replacePin(target, replacement.index, name, kind, route, tmuxSource)) {
                 message(replacement.label, "Another button on this page already opens that.")
             }
             showPage(target); return

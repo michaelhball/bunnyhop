@@ -91,7 +91,7 @@ struct SourcePicker: View {
 struct AddPinView: View {
     @ObservedObject var store: DeckStore
     let pageID: UUID
-    /// A button whose target is picked again. The choice replaces its target and keeps its name and place.
+    /// A button whose target is picked again. The choice replaces its target and keeps its place.
     var replacing: DeckPin? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var draft: DraftPin?

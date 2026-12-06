@@ -201,14 +201,16 @@ final class DeckStore: ObservableObject {
     func addPin(_ pin: DeckPin, to id: UUID) {
         changePage(id) { if !($0.pins.contains { $0.route == pin.route }) { $0.pins.append(pin) } }
     }
-    /// Point a button at a new target, keeping its name and place. Refuse a target another button on the page has.
+    /// Point a button at a new target and keep its place. A tmux window button shows its window's name, so it takes
+    /// the new window's name. Other buttons keep theirs. Refuse a target another button on the page has.
     func replacePin(_ pin: UUID, on page: UUID, with target: DeckPin) -> Bool {
         var replaced = false
         changePage(page) { value in
             guard let index = value.pins.firstIndex(where: { $0.id == pin }),
                   !value.pins.contains(where: { $0.id != pin && $0.route == target.route }) else { return }
             let old = value.pins[index]
-            value.pins[index] = DeckPin(id: old.id, name: old.name, kind: target.kind, route: target.route, source: target.source)
+            let name = target.route.hasPrefix("/tmux/") ? target.name : old.name
+            value.pins[index] = DeckPin(id: old.id, name: name, kind: target.kind, route: target.route, source: target.source)
             replaced = true
         }
         return replaced
