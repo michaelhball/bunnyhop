@@ -26,6 +26,6 @@ On the deck, a wine-colored outline follows the most specific visible button the
 | Android | Android 8 or later. Internal testers can install via Google Play. To build locally, use JDK 17 and Android SDK 36, then run `cd android && ./gradlew assembleDebug`. |
 | iPhone and iPad | iOS or iPadOS 15 or later. Open `ios/BunnyHop.xcodeproj` in Xcode and run the BunnyHop scheme. Select your development team for a physical device. |
 
-The companion uses local TLS with a certificate fingerprint from the pairing code. Window and app-specific controls may need macOS Accessibility or Automation permission. Dictation requires Superwhisper, and tmux destinations require an attached tmux client.
+The companion uses local TLS with a certificate fingerprint from the pairing code. Window and app-specific controls may need macOS Accessibility or Automation permission. Dictation requires Superwhisper, and tmux destinations require an attached tmux client. The companion restarts its bridge, the part that serves phones, if the bridge stops, and writes the bridge's errors to `~/Library/Logs/bunnyhop/companion.log`. After a stop, the bunny menu offers **Open Log…**.
 
 See the [device testing guide](TESTING.md) and [privacy policy](https://michaelhball.github.io/bunnyhop/privacy/).

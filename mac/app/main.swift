@@ -15,9 +15,16 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     private let disconnectItem = NSMenuItem(title: "Disconnect", action: nil, keyEquivalent: "")
     private var deviceItems = [NSMenuItem]()
     private var devices = [PairedDevice]()
-    private let input = Pipe()
-    private let output = Pipe()
-    private let bridge = Process()
+    private let logItem = NSMenuItem(title: "Open Log…", action: #selector(Companion.openLog), keyEquivalent: "")
+    private let log = CompanionLog()
+    private var input = Pipe()
+    private var output = Pipe()
+    private var errors = Pipe()
+    private var bridge: Process?
+    private var bridgeStarted = Date.distantPast
+    private var restartDelay: TimeInterval = 1
+    private var restartTimer: Timer?
+    private var terminating = false
     private var buffer = Data()
     private var panel: NSWindow?
     private var settingsWindow: SettingsWindow?
@@ -45,36 +52,88 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         menu.addItem(disconnectItem)
         updateConnection()
         entry("Settings…", #selector(settings), key: ",")
+        // The log is offered once the bridge has stopped, when there is something to read in it.
+        logItem.target = self
+        logItem.isHidden = true
+        menu.addItem(logItem)
         menu.addItem(.separator())
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         menu.addItem(withTitle: "Version " + version, action: nil, keyEquivalent: "")
         entry("Quit bunnyhop", #selector(quit))
         item.menu = menu
+        startBridge()
+    }
+
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+
+    /// Start the Python bridge, which serves the phones. Its error output goes to the log.
+    private func startBridge() {
         let resources = Bundle.main.resourceURL!
-        bridge.executableURL = resources.appendingPathComponent("runtime/bin/python3")
-        bridge.arguments = ["-E", "-s", "-B", "-u", resources.appendingPathComponent("bridge/companion.py").path]
-        bridge.environment = ["HOME": NSHomeDirectory(), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-                              "LANG": "en_US.UTF-8"]
-        bridge.standardInput = input
-        bridge.standardOutput = output
+        let process = Process()
+        input = Pipe(); output = Pipe(); errors = Pipe(); buffer = Data()
+        process.executableURL = resources.appendingPathComponent("runtime/bin/python3")
+        process.arguments = ["-E", "-s", "-B", "-u", resources.appendingPathComponent("bridge/companion.py").path]
+        process.environment = ["HOME": NSHomeDirectory(), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+                               "LANG": "en_US.UTF-8"]
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = errors
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let bytes = handle.availableData
             if bytes.isEmpty { handle.readabilityHandler = nil; return }
             DispatchQueue.main.async { self?.receive(bytes) }
         }
-        bridge.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.service?.stop()
-                self?.state.image = nil
-                self?.state.title = "Bridge stopped · quit and reopen bunnyhop"
-                self?.state.isHidden = false
-                self?.deviceItems.forEach { $0.isHidden = true }
-                self?.pairItem.action = nil
-                self?.disconnectItem.isHidden = true
-            }
+        let log = self.log
+        errors.fileHandleForReading.readabilityHandler = { handle in
+            let bytes = handle.availableData
+            if bytes.isEmpty { handle.readabilityHandler = nil; return }
+            log.write(bytes)
         }
-        do { try bridge.run() } catch { state.title = error.localizedDescription }
+        process.terminationHandler = { [weak self] stopped in
+            DispatchQueue.main.async { self?.bridgeStopped(stopped) }
+        }
+        do {
+            try process.run()
+            bridge = process
+            bridgeStarted = Date()
+            log.note("Bridge started in companion " + version)
+        } catch {
+            log.note("Bridge could not start: " + error.localizedDescription)
+            state.title = "Bridge could not start · restarting…"
+            state.isHidden = false
+            logItem.isHidden = false
+            scheduleRestart()
+        }
     }
+
+    private func bridgeStopped(_ process: Process) {
+        guard process === bridge, !terminating else { return }
+        let how = process.terminationReason == .uncaughtSignal ? "signal" : "exit status"
+        log.note("Bridge stopped with \(how) \(process.terminationStatus)")
+        service?.stop()
+        service = nil
+        panel?.close()
+        pairingRequested = false
+        showDevices([])
+        pairItem.action = nil
+        logItem.isHidden = false
+        state.title = "Bridge stopped · restarting…"
+        // A bridge that ran for a minute restarts at once. One that keeps stopping waits longer each time, up to a minute.
+        if Date().timeIntervalSince(bridgeStarted) > 60 { restartDelay = 1 }
+        scheduleRestart()
+    }
+
+    private func scheduleRestart() {
+        let delay = restartDelay
+        restartDelay = min(restartDelay * 2, 60)
+        restartTimer?.invalidate()
+        restartTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self, !self.terminating else { return }
+            self.pairItem.action = #selector(Companion.pair)
+            self.startBridge()
+        }
+    }
+
+    @objc func openLog() { NSWorkspace.shared.open(log.url) }
 
     private func entry(_ title: String, _ action: Selector, key: String = "") {
         let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
@@ -89,7 +148,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     }
     func menuDidClose(_ menu: NSMenu) { menuStatusTimer?.invalidate(); menuStatusTimer = nil }
     private func send(_ line: String) {
-        guard bridge.isRunning else { return }
+        guard let bridge, bridge.isRunning else { return }
         try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
     }
     private func receive(_ data: Data) {
@@ -183,7 +242,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             panel.makeKeyAndOrderFront(nil)
             return
         }
-        guard bridge.isRunning, !pairingRequested else { return }
+        guard bridge?.isRunning == true, !pairingRequested else { return }
         pairingRequested = true
         send("pair")
     }
@@ -276,6 +335,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
     }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
+        terminating = true
+        restartTimer?.invalidate()
+        log.note("Companion quit")
         service?.stop()
         output.fileHandleForReading.readabilityHandler = nil
         try? input.fileHandleForWriting.close()
