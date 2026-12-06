@@ -107,6 +107,32 @@ class TmuxClient(NamedTuple):
         return f"{self.instance}/{self.session_id}"
 
 
+class WindowRow(NamedTuple):
+    """One window from the state query's list-windows rows: WINDOW_FORMAT, the server, the active pane, its title."""
+    target: str
+    session: str
+    index: str
+    name: str
+    command: str
+    instance: str
+    terminal: str
+    title: str
+
+    @classmethod
+    def parse(cls, rows):
+        windows = []
+        for row in rows:
+            if not row.startswith("window\t"):
+                continue
+            # The active pane's title comes last because a program can put a tab in it.
+            fields = row[len("window\t"):].split("\t", 7)
+            if len(fields) == 7:
+                fields.append("")
+            if len(fields) == 8:
+                windows.append(cls(*fields))
+        return windows
+
+
 class LiveWindow(NamedTuple):
     instance: str
     target: str
@@ -419,9 +445,9 @@ class Deck:
             rows = run("tmux", "list-clients", "-F", "client\t" + CLIENT_FORMAT, ";",
                        "list-windows", "-a", "-F", "\t".join(("window", WINDOW_FORMAT, TMUX_SERVER,
                                                                 ACTIVE_TERMINAL, "#{pane_title}"))).split("\n")
-            live = self.remember_windows([LiveWindow(fields[5], fields[0], fields[2], fields[1], fields[3])
-                                          for row in rows if row.startswith("window\t")
-                                          and len(fields := row[7:].split("\t", 7)) >= 7])
+            window_rows = WindowRow.parse(rows)
+            live = self.remember_windows([LiveWindow(row.instance, row.target, row.index, row.session, row.name)
+                                          for row in window_rows])
             # A page's tmux session and tab may date from before a restart. The page learns the ones that show it now.
             requested = source
             session, source = self.current_session(session, live), self.current_tab(source)
@@ -436,7 +462,7 @@ class Deck:
             except ValueError as exc:
                 response.update(notice=str(exc), needsTmuxClient=True)
             sessions = {c.session_id for c in clients.values() if SESSION_KEY.fullmatch(c.session_key)}
-            windows = self.read_windows(rows, selected.target if selected else None, sessions)
+            windows = self.read_windows(window_rows, selected.target if selected else None, sessions)
             response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "agentStatus", "agent", "program") if k in w}
                                       for w in windows if "pinRoute" in w]
             # Buttons pinned before a tmux restart show the window that has their names now.
@@ -469,16 +495,7 @@ class Deck:
 
     def read_windows(self, rows, active, sessions):
         windows, terminals, window_panes, window_ttys, codex, openers = [], {}, {}, {}, {}, {}
-        for row in rows:
-            if not row.startswith("window\t"):
-                continue
-            # The active pane's title comes last because a program can put a tab in it.
-            fields = row[7:].split("\t", 7)
-            if len(fields) == 7:
-                fields.append("")
-            if len(fields) != 8:
-                continue
-            target, session, index, name, command, instance, terminal, title = fields
+        for target, session, index, name, command, instance, terminal, title in rows:
             if sessions is not None and target.partition(":")[0] not in sessions:
                 continue
             item = dict(target=target, name=window_name(name), detail=f"{session}  ·  window {index}  ·  {command}",
