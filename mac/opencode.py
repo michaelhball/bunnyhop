@@ -13,6 +13,8 @@ SESSION_ID = re.compile(r"ses_[0-9A-Za-z]{26}")
 REGISTRATION = Path.home() / ".local" / "state" / "opencode" / "service.json"
 # The terminal interface titles its terminal "OC | <session title>", and "OpenCode" before a session starts.
 TERMINAL_TITLE = re.compile(r"OC \| (.+)")
+# The OpenCode app titles its window "<session title> · OpenCode" while a session is open.
+APP_TITLE = re.compile(r"(.+) · OpenCode")
 LIMIT = 500
 
 
@@ -111,6 +113,15 @@ class OpenCodeActivity:
         with self.lock:
             self._read()
             return {k: v for k, v in self.states.items() if wanted is None or k in wanted}
+
+    def shown_in_app(self, title):
+        """Return the ID of the session an OpenCode app window title names, or None."""
+        match = APP_TITLE.fullmatch(title.strip())
+        if not match:
+            return None
+        with self.lock:
+            self._read()
+            return self.titles.get(match[1])
 
     def by_title(self, title):
         """Return the status of the session an OpenCode terminal shows, or None for a terminal running something else."""

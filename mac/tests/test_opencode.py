@@ -53,6 +53,14 @@ class OpenCodeTest(unittest.TestCase):
                           ("OC | Fix login", "OC | Docs (opencode)", "OpenCode", "OC | Gone", "vim notes")],
                          ["busy", "waiting", "idle", "idle", None])
 
+    @patch.object(opencode, "endpoint", return_value=("http://127.0.0.1:1", "Basic x"))
+    @patch.object(opencode, "get", side_effect=lambda endpoint, path: service(path))
+    def test_an_app_window_title_names_the_most_recent_session_with_that_title(self, get, endpoint):
+        activity = opencode.OpenCodeActivity()
+        self.assertEqual([activity.shown_in_app(title) for title in
+                          ("Fix login · OpenCode", "Docs · OpenCode ", "Gone · OpenCode", "OpenCode", "Fix login")],
+                         [FIX, DOCS, None, None, None])
+
     @patch.object(opencode, "endpoint", return_value=None)
     def test_a_stopped_service_reports_nothing(self, endpoint):
         self.assertEqual(opencode.recent(), [])

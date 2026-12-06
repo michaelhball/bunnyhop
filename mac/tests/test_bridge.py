@@ -145,6 +145,17 @@ class BridgeTest(unittest.TestCase):
                 routes, _ = deck.foreground(["com.anthropic.claudefordesktop"])
             self.assertEqual(routes[0] if route else routes, route or ["/apps/com.anthropic.claudefordesktop"])
 
+    def test_focused_opencode_session_outlines_its_button(self):
+        session = "ses_" + "Op3nC0de" * 3 + "Ab"
+        deck = self.server.deck
+        for title, shown, route in (("Fix login · OpenCode", session, "/chat/opencode/" + session),
+                                    ("Gone · OpenCode", None, None), ("OpenCode", None, None)):
+            focus = {"routes": ["/apps/ai.opencode.desktop"], "openCodeTitle": title}
+            with patch.object(deck.focus_observer, "call", return_value=focus), \
+                 patch.object(deck.opencode, "shown_in_app", return_value=shown):
+                routes, _ = deck.foreground(["ai.opencode.desktop"])
+            self.assertEqual(routes, ([route] if route else []) + ["/apps/ai.opencode.desktop"])
+
     def test_action_rechecks_pairing_when_it_reaches_the_front_of_the_queue(self):
         with patch.object(bridge.Handler, "authorized", side_effect=[True, False]), \
              patch.object(self.server.deck, "action") as action:

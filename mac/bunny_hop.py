@@ -227,6 +227,8 @@ class Deck:
         chat = focus.get("chat")
         if not chat and focus.get("codexTitle"):
             chat = ("codex", conversations.focused_codex_chat(focus["codexTitle"]))
+        if not chat and isinstance(focus.get("openCodeTitle"), str):
+            chat = ("opencode", self.opencode.shown_in_app(focus["openCodeTitle"]))
         if chat and chat[0] == "opencode" and chat[1] and opencode.SESSION_ID.fullmatch(chat[1]):
             routes.insert(0, f"/chat/opencode/{chat[1]}")
         elif chat and chat[0] in conversations.ROUTES and chat[1] and SESSION_ID.fullmatch(chat[1]):

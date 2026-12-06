@@ -521,7 +521,8 @@ function currentFocus(owner, details) {
             result.tty = session.tty();
         } else {
             result.axOwner = owner.instance;
-            if ($.AXIsProcessTrusted() && ["com.openai.codex", "com.anthropic.claudefordesktop", "com.tinyspeck.slackmacgap"].includes(owner.bundle)) {
+            if ($.AXIsProcessTrusted() && ["com.openai.codex", "com.anthropic.claudefordesktop", "com.tinyspeck.slackmacgap",
+                "ai.opencode.desktop"].includes(owner.bundle)) {
                 const app = $.AXUIElementCreateApplication(owner.pid);
                 $.AXUIElementSetMessagingTimeout(app, 0.25);
                 if (owner.bundle === "com.anthropic.claudefordesktop" && !pageExposed.has(owner.instance)) {
@@ -532,6 +533,11 @@ function currentFocus(owner, details) {
                 const w = slackAttribute(app, "AXFocusedWindow");
                 if (w) {
                     if (owner.bundle === "com.openai.codex") result.codexTitle = text(slackAttribute(w, "AXTitle"));
+                    // The OpenCode app keeps its page out of accessibility. Its window title names the open session.
+                    if (owner.bundle === "ai.opencode.desktop") {
+                        result.openCodeTitle = text(slackAttribute(w, "AXTitle"));
+                        return frontmost(owner, result);
+                    }
                     const doc = slackAttribute(w, "AXDocument");
                     const address = value => value && (typeof ObjC.unwrap(value) === "string" ? text(value) : text(value.absoluteString));
                     let url = address(doc);
@@ -558,6 +564,11 @@ function currentFocus(owner, details) {
             }
         }
     } catch (_) { /* Missing permissions or a closing window leave the app match available. */ }
+    return frontmost(owner, result);
+}
+
+// Return the focus only while its app is still in front.
+function frontmost(owner, result) {
     $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0, false);
     return Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) === Number(owner.pid) ? result : {routes: []};
 }
