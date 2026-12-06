@@ -3,9 +3,11 @@ import json
 import os
 import re
 import sqlite3
+import time
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 ROUTES = {
@@ -276,12 +278,32 @@ def recent_claude_code():
     return [session for _, _, session in rows[:2000]]
 
 
+class _SessionEngines:
+    """Map each Claude app session to the Claude Code process session that runs it, reading the app's session
+    records at most once a second. Phones ask several times a second, and the records change only when a session
+    opens or closes."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.root, self.read_at, self.engines = None, float("-inf"), {}
+
+    def get(self):
+        with self.lock:
+            now = time.monotonic()
+            if self.root != CLAUDE_APP or now - self.read_at >= 1:
+                self.engines = {key: record["cliSessionId"].lower() for key, record in _claude_code_records()
+                                if isinstance(record.get("cliSessionId"), str)}
+                self.root, self.read_at = CLAUDE_APP, now
+            return self.engines
+
+
+_session_engines = _SessionEngines()
+
+
 def claude_code_activity(wanted, states):
     """Map Claude app session IDs to the status of the Claude Code process that runs each session.
     The app starts that process when a session opens, and it reports to Claude Code's session list."""
-    activity = {}
-    for key, record in _claude_code_records():
-        engine = record.get("cliSessionId")
-        if (wanted is None or key in wanted) and isinstance(engine, str) and (status := states.get(engine.lower())):
-            activity[key] = status
-    return activity
+    if not states:
+        return {}  # No Claude Code process runs, so no session can have a status.
+    return {key: status for key, engine in _session_engines.get().items()
+            if (wanted is None or key in wanted) and (status := states.get(engine))}
