@@ -291,7 +291,7 @@ def run():
                 selected = attached[source].get("sessionKey")
             if not selected and len(tabs) == 1:
                 selected = tabs[0].get("sessionKey")
-            pins = [{k: row[k] for k in ("pinRoute", "name", "claudeStatus") if k in row} for row in [*windows, play]]
+            pins = [{k: row[k] for k in ("pinRoute", "name", "agentStatus", "agent") if k in row} for row in [*windows, play]]
             if selected not in keys or not selected:
                 return {"focusRoutes": list(foreground) if focus else [], "windows": [], "pinWindows": pins, "needsTmuxClient": True, "notice": "Choose a tmux session."}
             return {"focusRoutes": list(foreground) if focus else [], "dictationControl": True, "windows": windows if selected == work_key else [play], "pinWindows": pins,
@@ -469,17 +469,18 @@ def run():
                 verify_columns(1)
                 adb("shell", "wm", "density", "320")
                 verify_columns(2)
-                windows[0]["claudeStatus"] = "busy"
-                windows[1]["claudeStatus"] = "waiting"
+                windows[0].update(agentStatus="busy", agent="claude")
+                windows[1].update(agentStatus="waiting", agent="claude")
                 wait_for_text("First, work · window 0, Claude Working")
                 wait_for_text("Second, work · window 1, Claude Needs input")
                 screenshot("claude-window-status")
-                windows[0].pop("claudeStatus")
-                windows[1]["claudeStatus"] = "idle"
+                for key in ("agentStatus", "agent"):
+                    windows[0].pop(key)
+                windows[1].update(agentStatus="idle", agent="claude")
                 wait_for_text("Second, work · window 1, Claude Ready")
                 windows[1].update(agentStatus="waiting", agent="codex")
                 wait_for_text("Second, work · window 1, Codex Needs input")
-                for key in ("claudeStatus", "agentStatus", "agent"):
+                for key in ("agentStatus", "agent"):
                     windows[1].pop(key)
                 tap("Second, work · window 1", hold=True)
                 wait_for_text("Second", editable=True)
@@ -535,9 +536,10 @@ def run():
                 save_text("Research", "Analysis")
                 wait_for_text("Analysis, tmux window")
                 deck.rename_window.assert_called_with("$0:@1", "Analysis", work_tab["id"], "42-100", work_key)
-                windows[1]["claudeStatus"] = "waiting"
+                windows[1].update(agentStatus="waiting", agent="claude")
                 wait_for_text("Analysis, tmux window, Claude Needs input")
-                windows[1].pop("claudeStatus")
+                for key in ("agentStatus", "agent"):
+                    windows[1].pop(key)
                 # A button whose window is gone offers to pick its window again from the same list.
                 gone = "No tmux window called “Analysis” is open in the session “work”."
                 deck.action.side_effect = MissingTarget(gone)
@@ -607,10 +609,11 @@ def run():
                 pin_tmux_window("Review · play · window 0", "QA play · Window 2 · Tab 3")
                 verify_grid_add("Notes, Mac app", "Review, tmux window", "First, work · window 0")
                 tap("Review, tmux window")
-                play["claudeStatus"] = "busy"
+                play.update(agentStatus="busy", agent="claude")
                 wait_for_text("Review, tmux window, Claude Working")
                 deck.action.assert_any_call(play["pinRoute"], play_tab["id"], play_key)
-                del play["claudeStatus"]
+                for key in ("agentStatus", "agent"):
+                    del play[key]
                 tap("Review, tmux window", hold=True)
                 tap("Rename tmux window")
                 save_text("Review", "Shipped")

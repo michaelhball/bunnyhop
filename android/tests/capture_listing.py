@@ -53,7 +53,7 @@ def tmux_windows():
         row = dict(target=target, pinRoute=f"/tmux/{SERVER}/{target}", name=name,
                    detail=f"atlas  ·  window {index}  ·  {command}", active=index == 0)
         if status:
-            row["claudeStatus"] = status
+            row.update(agentStatus=status, agent="claude")
         rows.append(row)
     return rows
 

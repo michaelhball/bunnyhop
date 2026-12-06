@@ -558,7 +558,7 @@ class DeckActivity : Activity() {
         var pinRoute = ""
             private set
         private var name = ""
-        fun route() = pinRoute.ifEmpty { "/window/$target" }
+        fun route() = pinRoute
         init {
             setOnClickListener { action(route()) }
             reorderable(this, { DragItem.Hop(page, route()) }) { renameWindow(route(), name) }
@@ -664,9 +664,7 @@ class DeckActivity : Activity() {
         }
     }
 
-    // A Mac that predates the agent field reports only Claude Code's status, as claudeStatus.
-    private fun agentStatus(window: JSONObject?) =
-        AgentStatus.parse(window?.string("agentStatus").orEmpty().ifEmpty { window?.string("claudeStatus").orEmpty() })
+    private fun agentStatus(window: JSONObject?) = AgentStatus.parse(window?.string("agentStatus").orEmpty())
     // A program other than an agent is named by its command, such as python3.
     private fun agentName(window: JSONObject?) = when (window?.string("agent")) {
         "codex" -> "Codex"
@@ -1228,9 +1226,7 @@ class DeckActivity : Activity() {
             val labels = windows.map { it.string("name") + " · " + it.string("detail") }
             menu("Choose tmux window", labels) { index ->
                 val window = windows[index]
-                val route = window.string("pinRoute")
-                if (route.isEmpty()) message("Update bunnyhop on your Mac", "Update the Mac companion to pin individual tmux windows.")
-                else add(target, window.string("name"), "tmux window", route, selected.tabId)
+                add(target, window.string("name"), "tmux window", window.string("pinRoute"), selected.tabId)
             }
         }
     }
@@ -1658,8 +1654,7 @@ class DeckActivity : Activity() {
             }
             return
         }
-        val scoped = if (route.startsWith("/tmux/")) targetSource.copy(sessionKey = sessionKey(route))
-            else if (route.startsWith("/window/")) targetSource else TmuxSource()
+        val scoped = if (route.startsWith("/tmux/")) targetSource.copy(sessionKey = sessionKey(route)) else TmuxSource()
         pending.addLast(Command(route, scoped, name, finished)); revision++; ui.removeCallbacks(refresh); sendNext()
     }
     private fun sendNext() {
@@ -1759,9 +1754,9 @@ class DeckActivity : Activity() {
         macNotice = if (MacVersion.isCurrent(data.string("macVersion"))) ""
             else "Update bunnyhop on your Mac to version ${MacVersion.REQUIRED} or later."
         tmuxNotice = data.string("notice")
-        needsClient = data.optBoolean("needsTmuxClient") || tmuxNotice.startsWith("Multiple tmux clients are attached.")
+        needsClient = data.optBoolean("needsTmuxClient")
         val list = data.getJSONArray("windows")
-        val pinWindows = data.optJSONArray("pinWindows")
+        val pinWindows = data.getJSONArray("pinWindows")
         val reportedKey = data.string("sessionKey")
         val focus = data.optJSONArray("focusRoutes")
         focusRoutes = if (focus == null) emptyList() else (0 until focus.length()).map(focus::optString)
@@ -1770,7 +1765,7 @@ class DeckActivity : Activity() {
         sessionStates = data.optJSONObject("claudeCodeActivity")
         tabStates = data.optJSONObject("tabActivity")
         openCodeStates = data.optJSONObject("openCodeActivity")
-        val snapshot = list.toString() + (pinWindows?.toString() ?: "") + reportedKey
+        val snapshot = list.toString() + pinWindows.toString() + reportedKey
         if (previous != snapshot) {
             previous = snapshot
             val entries = list.objects()
@@ -1791,7 +1786,7 @@ class DeckActivity : Activity() {
                 windowTiles.clear(); tiles.associateByTo(windowTiles) { it.target }
                 if (deck.live(page)) layoutPageTiles()
             }
-            val metadata = pinWindows?.objects() ?: entries
+            val metadata = pinWindows.objects()
             pinState = metadata.associateBy { it.string("pinRoute") }
             if (deck.updateWindowNames(metadata)) renderPins()
         }
