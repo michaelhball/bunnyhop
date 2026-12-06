@@ -541,22 +541,49 @@ function slackUnread(owner, app, threads) {
 
 // Name the pinnable Slack view the window shows: unread threads, unread activity, or To-dos. These views read the
 // same selected states that opening them confirms.
+// Which saved view Slack shows: unread threads or unread activity with the unread filter on, or To-dos. One
+// breadth-first walk of the window notes the first element of each kind the answer needs. A walk from the window
+// meets a container's elements in the same order as a walk from the container, so each element is the one a search
+// of its own container would find: the Threads and All tabs in the first Activity tab group, and each unread filter
+// in the first toolbar named after its view.
 function slackView(window) {
-    const named = (root, roles, label) => root && findSlackElement(root, roles, node => slackLabel(node) === label);
-    const activity = named(window, slackTabRoles, "Activity");
-    if (activity && slackState(activity) === true) {
-        const group = named(window, ["AXTabGroup"], "Activity");
+    if (!window) return null;
+    const first = {};
+    const queue = [[window, false, []]];
+    for (let i = 0; i < queue.length && i < 1400; i++) {
+        const [node, inGroup, toolbars] = queue[i], role = text(axObject(node, "AXRole"));
+        if (slackContent.has(role)) continue;
+        let group = inGroup, within = toolbars;
+        const note = key => { if (!(key in first)) first[key] = node; return first[key] === node; };
+        if (slackTabRoles.includes(role)) {
+            const label = slackLabel(node);
+            if (label === "Activity") note("activity");
+            if (/^to[-‑ ]?dos$/i.test(label)) note("todos");
+            if (inGroup && (label === "Threads" || label === "All")) note("tab " + label);
+        } else if (role === "AXTabGroup") {
+            if (slackLabel(node) === "Activity" && note("group")) group = true;
+        } else if (role === "AXToolbar") {
+            const label = slackLabel(node);
+            if (note("toolbar " + label)) within = [...toolbars, label];
+        } else if ((role === "AXCheckBox" || role === "AXSwitch") && slackLabel(node) === "Filter unread messages") {
+            for (const label of toolbars) note("filter " + label);
+        }
+        const children = axObject(node, "AXChildren");
+        if (children) for (let j = 0; j < children.count && queue.length < 1800; j++) {
+            queue.push([children.objectAtIndex(j), group, within]);
+        }
+    }
+    if (first.activity && slackState(first.activity) === true) {
         for (const [view, route] of [["Threads", "unread-threads"], ["All", "unread-activity"]]) {
-            const tab = named(group, slackTabRoles, view);
+            const tab = first["tab " + view];
             if (tab && slackState(tab) === true) {
-                const filter = named(named(window, ["AXToolbar"], view), ["AXCheckBox", "AXSwitch"], "Filter unread messages");
+                const filter = first["filter " + view];
                 return filter && slackState(filter) === true ? route : null;
             }
         }
         return null;
     }
-    const todos = findSlackElement(window, slackTabRoles, node => /^to[-‑ ]?dos$/i.test(slackLabel(node)));
-    return todos && slackState(todos) === true ? "todos" : null;
+    return first.todos && slackState(first.todos) === true ? "todos" : null;
 }
 
 function slackNavigation(owner, target) {

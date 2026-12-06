@@ -329,11 +329,26 @@ test("Slack selects the named Activity view and enables Unreads without toggling
     });
     const env = vm.createContext({ObjC: {import() {}, unwrap: v => v, castRefToObject: v => v.ref}, $, Ref: () => ({}), Date: {now: () => now}});
     for (const file of ["../mac_apps.js", "../serve.js"]) vm.runInContext(fs.readFileSync(path.join(__dirname, file), "utf8"), env);
+    assert.equal(env.slackView(window), null);
     env.slackNavigation(owner, "unread-threads");
+    // The outline check names the view, ignoring the Threads tab and filter inside a message list.
+    assert.equal(env.slackView(window), "unread-threads");
     env.slackNavigation(owner, "unread-threads");
     assert.deepEqual(presses, [activity, threads, filters[1]]);
     env.slackNavigation(owner, "unread-activity");
     assert.deepEqual(presses.slice(3), [all, filters[0]]);
+    assert.equal(env.slackView(window), "unread-activity");
+    filters[0].AXValue = 0;
+    assert.equal(env.slackView(window), null);
+    filters[0].AXValue = 1;
+    activity.AXValue = 0;
+    const todos = node("AXRadioButton", "To-dos", 1);
+    window.AXChildren.push(todos);
+    assert.equal(env.slackView(window), "todos");
+    todos.AXValue = 0;
+    assert.equal(env.slackView(window), null);
+    window.AXChildren.pop();
+    activity.AXValue = 1;
     delete filters[0].AXValue;
     filters[0].AXSelected = false;  // A checkbox with an unknown value must never be toggled.
     assert.throws(() => env.slackNavigation(owner, "unread-activity"), /unread filter is unavailable/);
