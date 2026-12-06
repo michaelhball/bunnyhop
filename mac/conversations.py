@@ -47,8 +47,20 @@ def _index_names(root, wanted=None):
     return names
 
 
-def _read_only(path):
+def read_only(path):
     return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25)
+
+
+def codex_home():
+    """Return Codex's data folder: CODEX_HOME when set, otherwise ~/.codex."""
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+
+
+# The chats a person sees in Codex: root chats from the app or the command line, not archived and not started by an agent.
+def user_threads(columns):
+    """Return the SQL condition on Codex's threads table that keeps only the chats a person sees."""
+    human = " AND (thread_source IS NULL OR thread_source = 'user')" if "thread_source" in columns else ""
+    return "archived = 0 AND source IN ('cli', 'vscode')" + human
 
 
 SIDEBAR_KEYS = ("pinned-thread-ids", "pinned-project-ids", "local-projects", "thread-project-assignments",
@@ -65,7 +77,7 @@ def _sidebar(root):
             settings = {}
         return settings, []
     values, orders = {}, []
-    with closing(_read_only(database)) as db:
+    with closing(read_only(database)) as db:
         keys = ",".join("?" for _ in SIDEBAR_KEYS)
         rows = db.execute(f"""SELECT scope, key, value FROM settings
             WHERE (scope = 'global' AND key IN ({keys}))
@@ -162,7 +174,7 @@ def focused_codex_chat(title):
     """Match window metadata only. Unrelated chats can share the same title."""
     if not title or len(title) >= 240:
         return None
-    root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+    root = codex_home()
     try:
         index = (root / "session_index.jsonl").stat()
         matches = _focus_titles(root, (index.st_ino, index.st_mtime_ns, index.st_size)).get(title, set())
@@ -174,7 +186,7 @@ def focused_codex_chat(title):
         # Attached agents can inherit the root chat's title. Require every
         # matching ID to resolve to the same explicitly named root.
         roots = set()
-        with closing(_read_only(database)) as db:
+        with closing(read_only(database)) as db:
             for current in matches:
                 visited = set()
                 while current not in visited and len(visited) < 32:
@@ -196,22 +208,20 @@ def focused_codex_chat(title):
 
 
 def recent_codex():
-    root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+    root = codex_home()
     database = latest_database(root, "state")
     try:
         sidebar, orders = _sidebar(root)
         if database:
-            with closing(_read_only(database)) as db:
+            with closing(read_only(database)) as db:
                 columns = {row[1] for row in db.execute("PRAGMA table_info(threads)")}
                 recency = next((key for key in ("recency_at_ms", "updated_at_ms", "updated_at") if key in columns), "0")
                 name = "name" if "name" in columns else "NULL"
                 flagged = "is_pinned" if "is_pinned" in columns else "0"
                 project = "project_id" if "project_id" in columns else "NULL"
-                human = " AND (thread_source IS NULL OR thread_source = 'user')" if "thread_source" in columns else ""
                 # Only display metadata for root interactive chats. No rollout files or message columns.
                 rows = db.execute(f"""SELECT id, {name}, cwd, {flagged}, {project} FROM threads
-                    WHERE archived = 0 AND source IN ('cli', 'vscode'){human}
-                    ORDER BY {recency} DESC, id""").fetchall()
+                    WHERE {user_threads(columns)} ORDER BY {recency} DESC, id""").fetchall()
             missing = {key for key, name, _, _, _ in rows if not name}
             index = _index_names(root, missing) if missing else {}
         else:

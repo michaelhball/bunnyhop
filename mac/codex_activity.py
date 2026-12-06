@@ -1,5 +1,4 @@
 """Read Codex turn status for desktop chats and terminal sessions without reading any chat content."""
-import os
 import plistlib
 import re
 import sqlite3
@@ -105,17 +104,15 @@ def read_activity(wanted):
     workers = desktop_workers()
     if not workers:
         return {}
-    root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+    root = conversations.codex_home()
     catalog = conversations.latest_database(root, "state")
     history = conversations.latest_database(root, "thread_history")
     if not catalog or not history:
         return {}
     states, running = {}, {}
-    with closing(conversations._read_only(catalog)) as catalog_db, closing(conversations._read_only(history)) as turns:
+    with closing(conversations.read_only(catalog)) as catalog_db, closing(conversations.read_only(history)) as turns:
         columns = {row[1] for row in catalog_db.execute("PRAGMA table_info(threads)")}
-        query = "SELECT id, rollout_path FROM threads WHERE archived = 0 AND source IN ('cli', 'vscode')"
-        if "thread_source" in columns:
-            query += " AND (thread_source IS NULL OR thread_source = 'user')"
+        query = "SELECT id, rollout_path FROM threads WHERE " + conversations.user_threads(columns)
         if wanted is not None:
             query += " AND id IN (" + ",".join("?" for _ in wanted) + ")"
         for key, path in catalog_db.execute(query, tuple(wanted or ())):
