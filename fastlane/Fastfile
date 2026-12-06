@@ -31,7 +31,7 @@ platform :android do
     UI.success("android-v#{version} (version code #{code}) is ready to publish.")
   end
 
-  desc "Publish a signed bundle to internal testing with the release notes for its version code"
+  desc "Publish a signed bundle to internal testing with its release notes and the store listing in fastlane/metadata"
   lane :internal do |options|
     version, code = release_version(options.fetch(:tag))
     published = google_play_track_version_codes(track: "internal").map(&:to_i)
@@ -40,15 +40,10 @@ platform :android do
       UI.success("android-v#{version} is already available on internal testing.")
       next
     end
+    # The listing's text, icon, feature graphic, and screenshots go up in the same Play edit as the bundle,
+    # so a listing that Play rejects also stops the release. Images upload only when they changed.
     upload_to_play_store(track: "internal", release_status: "completed",
                          aab: File.expand_path(options.fetch(:bundle), ROOT),
-                         skip_upload_apk: true, skip_upload_metadata: true,
-                         skip_upload_images: true, skip_upload_screenshots: true)
-  end
-
-  desc "Replace the store listing's text, icon, feature graphic, and screenshots with the files in fastlane/metadata"
-  lane :listing do |options|
-    upload_to_play_store(skip_upload_apk: true, skip_upload_aab: true, skip_upload_changelogs: true,
-                         sync_image_upload: true, validate_only: options[:validate_only].to_s == "true")
+                         skip_upload_apk: true, sync_image_upload: true)
   end
 end

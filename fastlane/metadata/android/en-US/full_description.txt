@@ -1,10 +1,10 @@
 Your project notes are in one window, your browser preview is in another, and a build is running in tmux. Give each one a button on your Android phone. Tap the one you want and bunnyhop brings it forward on your Mac.
 
-Make a page for each project, or keep separate pages for work and home. Pin an open Mac app, a particular browser window, an iTerm tab or an individual tmux window. Drag buttons and page tabs into the order you use them.
+Make a page for each project, or keep separate pages for work and home. Pin an open Mac app, a particular window, a tab in Safari, Chrome, Brave, Edge, or another Chromium browser, an iTerm tab, or an individual tmux window. Drag buttons and page tabs into the order you use them. A wine-colored outline marks the button for whatever is in front on your Mac.
 
-A live tmux page follows the windows in a session as you open, close or rename them. You can rename a window from your phone. Activity dots show when a supported Claude Code session is working, ready or waiting for your input.
+A live tmux page follows the windows in a session as you open, close, or rename them. You can rename a window from your phone. A terminal button shows Working while a build, a script, or any other program runs in it.
 
-Pin a Codex chat to jump back into a conversation and see whether it’s working or ready. Slack buttons can open a channel, your To-dos or unread threads.
+Pin Claude Code sessions from the Claude app, Codex chats, and OpenCode sessions, and see whether each one is working, needs your input, or is ready. Terminals that run Claude Code, Codex, or OpenCode show the same status. Slack buttons can open a channel, your To-dos, unread activity, or unread threads.
 
 If you use Superwhisper, the Dictate button starts recording on your Mac and puts the text wherever your cursor is. Tap to start and finish, or hold the button while you speak. You can also choose to send Return after dictation.
 
