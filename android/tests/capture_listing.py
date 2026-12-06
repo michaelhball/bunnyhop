@@ -1,5 +1,7 @@
 """Photograph the real Android UI with sample destinations on a disposable emulator.
 
+The screenshots replace the ones in fastlane/metadata/android/en-US/images, which fastlane uploads to the listing.
+
 On a Mac, the script reads app icons through the companion's icon reader and stops the ADB
 server when it exits. Start a disposable emulator first, then run from the repository root:
 ANDROID_SERIAL=emulator-5554 python3 -m android.tests.capture_listing
@@ -133,7 +135,7 @@ def capture(folder, rotation, name, *visible):
     for label in visible:
         wait_for_text(label)
     time.sleep(1)  # Let the window transition finish and the app icons arrive before taking the framebuffer.
-    dest = Path("android/app/build/play-screenshots") / folder
+    dest = Path("fastlane/metadata/android/en-US/images") / folder
     dest.mkdir(parents=True, exist_ok=True)
     remote = "/data/local/tmp/bunnyhop-listing.png"
     adb("shell", "screencap", "-p", remote)
@@ -203,8 +205,8 @@ def run():
             try:
                 # The framebuffer and logical density change on-device, so Android reflows
                 # the controls for each size. A screenshot is never enlarged into a tablet.
-                for folder, density, rotation in [("phone", "420", "0"), ("tablet-7", "280", "0"),
-                                                  ("tablet-10", "208", "1")]:
+                for folder, density, rotation in [("phoneScreenshots", "420", "0"), ("sevenInchScreenshots", "280", "0"),
+                                                  ("tenInchScreenshots", "208", "1")]:
                     adb("shell", "pm", "clear", PACKAGE)
                     adb("shell", "wm", "size", "1080x1920")
                     adb("shell", "wm", "density", density)

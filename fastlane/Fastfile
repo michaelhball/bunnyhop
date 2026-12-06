@@ -1,0 +1,54 @@
+# Google Play credentials come from Application Default Credentials. In CI, google-github-actions/auth
+# writes a Workload Identity Federation file and points GOOGLE_APPLICATION_CREDENTIALS at it.
+default_platform(:android)
+opt_out_usage
+skip_docs
+
+ROOT = File.expand_path("..", __dir__)
+LISTING = File.join(ROOT, "fastlane/metadata/android/en-US")
+
+# Return the version name and code in android/app/build.gradle after checking that the tag and the
+# tester-facing release notes for that version code match them.
+def release_version(tag)
+  config = File.read(File.join(ROOT, "android/app/build.gradle"))
+  version = config[/versionName '([^']+)'/, 1]
+  code = config[/versionCode (\d+)/, 1].to_i
+  unless version&.match?(/\A0\.0\.\d+\z/) && tag == "android-v#{version}"
+    UI.user_error!("Android release tag must match android-v#{version}.")
+  end
+  notes_path = File.join(LISTING, "changelogs/#{code}.txt")
+  notes = File.exist?(notes_path) ? File.read(notes_path).strip : ""
+  unless notes.length.between?(1, 500)
+    UI.user_error!("Provide 1 to 500 characters of tester-facing release notes in #{notes_path.delete_prefix(ROOT + '/')}.")
+  end
+  [version, code]
+end
+
+platform :android do
+  desc "Check that a release tag matches the app version and has release notes"
+  lane :check_release do |options|
+    version, code = release_version(options.fetch(:tag))
+    UI.success("android-v#{version} (version code #{code}) is ready to publish.")
+  end
+
+  desc "Publish a signed bundle to internal testing with the release notes for its version code"
+  lane :internal do |options|
+    version, code = release_version(options.fetch(:tag))
+    published = google_play_track_version_codes(track: "internal").map(&:to_i)
+    UI.user_error!("A newer Android version is already on internal testing.") if published.any? { |other| other > code }
+    if published.include?(code)
+      UI.success("android-v#{version} is already available on internal testing.")
+      next
+    end
+    upload_to_play_store(track: "internal", release_status: "completed",
+                         aab: File.expand_path(options.fetch(:bundle), ROOT),
+                         skip_upload_apk: true, skip_upload_metadata: true,
+                         skip_upload_images: true, skip_upload_screenshots: true)
+  end
+
+  desc "Replace the store listing's text, icon, feature graphic, and screenshots with the files in fastlane/metadata"
+  lane :listing do |options|
+    upload_to_play_store(skip_upload_apk: true, skip_upload_aab: true, skip_upload_changelogs: true,
+                         sync_image_upload: true, validate_only: options[:validate_only].to_s == "true")
+  end
+end

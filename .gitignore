@@ -12,3 +12,9 @@ DerivedData/
 *.jks
 *.keystore
 *.aab
+
+# Ruby gems for fastlane, and the files fastlane writes on each run
+.bundle/
+vendor/bundle/
+fastlane/README.md
+fastlane/report.xml

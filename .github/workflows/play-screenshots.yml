@@ -62,6 +62,6 @@ jobs:
         if: always()
         with:
           name: play-screenshots
-          path: android/app/build/play-screenshots/
+          path: fastlane/metadata/android/en-US/images/*Screenshots/
           if-no-files-found: error
           retention-days: 7

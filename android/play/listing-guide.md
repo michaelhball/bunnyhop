@@ -1,13 +1,13 @@
 # bunnyhop on Google Play · English (United States)
 
-Paste the contents of `short-description.txt` and `full-description.txt` into their corresponding listing fields. Use `bunnyhop` for the app name.
+fastlane uploads the listing from `fastlane/metadata/android/en-US`: the name in `title.txt`, the descriptions in `short_description.txt` and `full_description.txt`, and the images in `images`. This guide gives suggested alt text for each image.
 
 | Play Console field | File | Suggested alt text |
 | --- | --- | --- |
-| App icon | `app-icon.png` | Cream rabbit leaping across a raspberry background. |
-| Feature graphic | `feature-graphic.png` | A cream rabbit leaps from a dotted trail beside the name bunnyhop and the lines “hop between mac windows.” and “dictate into any app.” |
+| App icon | `images/icon.png` | Cream rabbit leaping across a raspberry background. |
+| Feature graphic | `images/featureGraphic.png` | A cream rabbit leaps from a dotted trail beside the name bunnyhop and the lines “hop between mac windows.” and “dictate into any app.” |
 
-Upload the files from `phone`, `tablet-7` and `tablet-10` in the matching screenshot slots, in numerical order. Each set shows the same features at that display size.
+`images/phoneScreenshots`, `images/sevenInchScreenshots`, and `images/tenInchScreenshots` hold the screenshots for each display size, in file name order. Each set shows the same features at that size.
 
 | Screenshot | Suggested alt text |
 | --- | --- |

@@ -3,9 +3,9 @@ on:
   push:
     branches: [main]
     tags: ['android-v*']
-    paths: ['android/**', 'mac/companion.py', 'mac/bunny_hop.py', 'mac/dictation.py', 'mac/codex_activity.py', '.github/workflows/android.yml']
+    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/companion.py', 'mac/bunny_hop.py', 'mac/dictation.py', 'mac/codex_activity.py', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', 'mac/companion.py', 'mac/bunny_hop.py', 'mac/dictation.py', 'mac/codex_activity.py', '.github/workflows/android.yml']
+    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/companion.py', 'mac/bunny_hop.py', 'mac/dictation.py', 'mac/codex_activity.py', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,10 +24,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - run: ./gradlew --no-daemon assembleDebug lintDebug testDebugUnitTest
         working-directory: android
-      - run: python3 -m unittest android.tests.test_emulator_guard android.tests.test_internal_release
+      - run: python3 -m unittest android.tests.test_emulator_guard
+      - if: github.ref_type == 'tag'
+        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
       - name: Validate tagged version and release notes
         if: github.ref_type == 'tag'
-        run: python3 android/play/internal_release.py "$GITHUB_REF_NAME"
+        run: bundle exec fastlane android check_release tag:"$GITHUB_REF_NAME"
       - name: Build release bundle
         if: github.ref_type == 'tag'
         run: ./gradlew --no-daemon bundleRelease
@@ -84,6 +89,10 @@ jobs:
           persist-credentials: false
       - name: Check that the release is on main
         run: git merge-base --is-ancestor HEAD origin/main
+      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: unsigned-play-bundle
@@ -105,10 +114,8 @@ jobs:
         with:
           workload_identity_provider: projects/149908990359/locations/global/workloadIdentityPools/github/providers/main
           service_account: play-internal@bunnyhop-play-1481543996.iam.gserviceaccount.com
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
-          create_credentials_file: false
+          # The file holds a federated identity, not a private key. fastlane reads it through
+          # GOOGLE_APPLICATION_CREDENTIALS, which this step sets.
+          create_credentials_file: true
       - name: Publish to internal testing with release notes
-        env:
-          PLAY_ACCESS_TOKEN: ${{ steps.google.outputs.access_token }}
-        run: python3 android/play/internal_release.py "$GITHUB_REF_NAME" --bundle bundle/signed.aab
+        run: bundle exec fastlane android internal tag:"$GITHUB_REF_NAME" bundle:bundle/signed.aab

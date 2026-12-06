@@ -215,7 +215,9 @@ let picture = image(rendered)
 let opaque = CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8, bytesPerRow: 0,
                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
 opaque.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
-let destination = CGImageDestinationCreateWithURL(listing.appendingPathComponent("feature-graphic.png") as CFURL,
+let images = root.appendingPathComponent("fastlane/metadata/android/en-US/images")
+try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+let destination = CGImageDestinationCreateWithURL(images.appendingPathComponent("featureGraphic.png") as CFURL,
                                                   UTType.png.identifier as CFString, 1, nil)!
 CGImageDestinationAddImage(destination, opaque.makeImage()!, nil)
 guard CGImageDestinationFinalize(destination) else { fatalError("Could not write the feature graphic") }
