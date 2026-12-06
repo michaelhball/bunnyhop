@@ -305,6 +305,7 @@ test("Slack selects the named Activity view and enables Unreads without toggling
     const $ = Object.assign(x => x, {
         AXIsProcessTrusted: () => true, AXUIElementCreateApplication: () => app, AXUIElementSetMessagingTimeout() {},
         NSWorkspace: {sharedWorkspace: {frontmostApplication: {processIdentifier: 42}}},
+        CFRunLoopRunInMode() {}, kCFRunLoopDefaultMode: "default",
         NSDate: {dateWithTimeIntervalSinceNow() {}},
         NSRunLoop: {currentRunLoop: {runUntilDate() { now += 45; if (pending) { pending(); pending = null; } }}},
         AXUIElementCopyAttributeValue(n, key, out) {

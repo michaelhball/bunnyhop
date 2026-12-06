@@ -97,6 +97,25 @@ function readAX(element, key) {
     return result[0];
 }
 
+// An accessibility attribute that holds an element or a list, as an object, or null.
+function axObject(node, key) {
+    const value = readAX(node, key);
+    return value ? ObjC.castRefToObject(value) : null;
+}
+
+// An app's accessibility element. Each request to it gives up after timeout seconds.
+function axApp(pid, timeout) {
+    const app = $.AXUIElementCreateApplication(pid);
+    $.AXUIElementSetMessagingTimeout(app, timeout);
+    return app;
+}
+
+// Whether the app is in front. The run loop advances first, so the answer includes the latest switch.
+function isFrontmost(owner) {
+    $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0, false);
+    return Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) === Number(owner.pid);
+}
+
 function windowList(owner) {
     if (scriptedTabs(owner.bundle)) {
         const browser = browserEvents(owner.pid, owner.bundle);
@@ -112,8 +131,7 @@ function windowList(owner) {
     if (!$.AXIsProcessTrusted()) {
         throw Error("To choose individual windows, allow the app running the Mac bridge in System Settings → Privacy & Security → Accessibility, then reopen the picker. You can already pin the whole app.");
     }
-    const element = $.AXUIElementCreateApplication(owner.pid);
-    $.AXUIElementSetMessagingTimeout(element, 1);
+    const element = axApp(owner.pid, 1);
     const result = Ref();
     const status = Number($.AXUIElementCopyAttributeValue(element, $("AXWindows"), result));
     if (status === -25212 || status === -25205) return []; // No value or unsupported.
@@ -275,9 +293,7 @@ function raiseBrowserWindow(owner, browser, windowID, tabID) {
     if (browser.minimized(windowID)) browser.restore(windowID);
     browser.raise(windowID);
     for (let i = 0; i < 24; i++) {
-        $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0, false);
-        if (Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) === Number(owner.pid) &&
-            browser.front() === windowID && (tabID === undefined || browser.active(windowID) === tabID)) return;
+        if (isFrontmost(owner) && browser.front() === windowID && (tabID === undefined || browser.active(windowID) === tabID)) return;
         delay(0.035);
     }
     throw Error("macOS couldn’t bring that browser destination forward. Try the button again.");
@@ -346,13 +362,11 @@ function focusRemembered(owner, browser, windows, remembered) {
 // window had takes over that ID, so the button and its outline follow it.
 function adoptTitledWindow(owner, target, title) {
     if (!title || !$.AXIsProcessTrusted()) return null;
-    const element = $.AXUIElementCreateApplication(owner.pid);
-    $.AXUIElementSetMessagingTimeout(element, 1);
-    const result = Ref();
-    if (Number($.AXUIElementCopyAttributeValue(element, $("AXWindows"), result)) !== 0) return null;
+    const windows = readAX(axApp(owner.pid, 1), "AXWindows");
+    if (!windows) return null;
     const matches = [];
-    for (let i = 0; i < result[0].count; i++) {
-        const window = result[0].objectAtIndex(i);
+    for (let i = 0; i < windows.count; i++) {
+        const window = windows.objectAtIndex(i);
         if (text(readAX(window, "AXTitle")) === title) matches.push(window);
     }
     if (matches.length !== 1) return null;
@@ -417,8 +431,7 @@ function sendTarget() {
     }
     $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0, false);
     const front = $.NSWorkspace.sharedWorkspace.frontmostApplication;
-    const app = front.processIdentifier ? $.AXUIElementCreateApplication(front.processIdentifier) : null;
-    if (app) $.AXUIElementSetMessagingTimeout(app, 0.6);
+    const app = front.processIdentifier ? axApp(front.processIdentifier, 0.6) : null;
     const window = app && readAX(app, "AXFocusedWindow");
     const field = app && readAX(app, "AXFocusedUIElement");
     if (!window) throw Error("Focus the Mac window where you want to send your dictation.");
@@ -454,11 +467,6 @@ function dictationShortcut(op) {
     return {};
 }
 
-function slackAttribute(node, key) {
-    const value = readAX(node, key);
-    return value ? ObjC.castRefToObject(value) : null;
-}
-
 // Slack's message bodies and lists are never needed to resolve a navigation control.
 const slackContent = new Set(["AXTextArea", "AXTextField", "AXSecureTextField", "AXStaticText", "AXList",
     "AXTable", "AXRow", "AXCell", "AXOutline"]);
@@ -468,24 +476,24 @@ function findSlackElement(root, roles, matches) {
     if (!root) return null;
     const queue = [root];
     for (let i = 0; i < queue.length && i < 1400; i++) {
-        const node = queue[i], role = text(slackAttribute(node, "AXRole"));
+        const node = queue[i], role = text(axObject(node, "AXRole"));
         if (slackContent.has(role)) continue;
         if (roles.includes(role) && matches(node)) return node;
-        const children = slackAttribute(node, "AXChildren");
+        const children = axObject(node, "AXChildren");
         if (children) for (let j = 0; j < children.count && queue.length < 1800; j++) queue.push(children.objectAtIndex(j));
     }
     return null;
 }
 
 function slackLabel(node) {
-    const title = text(slackAttribute(node, "AXTitle")) || text(slackAttribute(node, "AXDescription"));
+    const title = text(axObject(node, "AXTitle")) || text(axObject(node, "AXDescription"));
     return title.replace(/,\s*\d[\d,]*\+? unread(?: (?:notifications?|messages?|items?))?$/i, "").trim();
 }
 
 function slackState(node) {
-    const checked = slackAttribute(node, "AXValue");
-    const value = checked === null && text(slackAttribute(node, "AXRole")) === "AXTab"
-        ? slackAttribute(node, "AXSelected") : checked;
+    const checked = axObject(node, "AXValue");
+    const value = checked === null && text(axObject(node, "AXRole")) === "AXTab"
+        ? axObject(node, "AXSelected") : checked;
     if (value === null) return null;
     const state = ObjC.unwrap(value);
     if (state === true || state === 1 || state === "1") return true;
@@ -506,8 +514,8 @@ function slackUnread(owner, app, threads) {
     }
     activate(owner);
     const window = waitFor(() => {
-        if (Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) !== Number(owner.pid)) return null;
-        return slackAttribute(app, "AXFocusedWindow") || slackAttribute(app, "AXMainWindow");
+        if (!isFrontmost(owner)) return null;
+        return axObject(app, "AXFocusedWindow") || axObject(app, "AXMainWindow");
     }, "Open a Slack workspace window first.");
     function select(find, error) {
         const node = waitFor(find, error);
@@ -551,24 +559,23 @@ function slackView(window) {
 
 function slackNavigation(owner, target) {
     if (!$.AXIsProcessTrusted()) throw Error("Allow bunnyhop in Mac Accessibility settings to use Slack navigation.");
-    const app = $.AXUIElementCreateApplication(owner.pid);
-    $.AXUIElementSetMessagingTimeout(app, 0.6);
+    const app = axApp(owner.pid, 0.6);
     if (target === "unread-activity" || target === "unread-threads") {
         slackUnread(owner, app, target === "unread-threads");
         return {};
     }
-    const window = slackAttribute(app, "AXFocusedWindow") || slackAttribute(app, "AXMainWindow");
+    const window = axObject(app, "AXFocusedWindow") || axObject(app, "AXMainWindow");
     if (!window) throw Error("Open a Slack workspace window first.");
     if (target === "location") {
         let address;
         const web = findSlackElement(window, ["AXWebArea"], node => {
-            const url = slackAttribute(node, "AXURL");
+            const url = axObject(node, "AXURL");
             address = url && text(url.absoluteString);
             return address && /^https:\/\/app\.slack\.com\/client\/T[A-Z0-9]{2,31}(?:\/|$)/.test(address);
         });
         if (!web) throw Error("Open your workspace in the Mac Slack app first.");
         const match = /^https:\/\/app\.slack\.com\/client\/(T[A-Z0-9]{2,31})(?:\/([CG][A-Z0-9]{2,31})(?:[/?#]|$))?/.exec(address);
-        const title = text(slackAttribute(window, "AXTitle")).match(/^(.{1,100}) \(Channel\)/i);
+        const title = text(axObject(window, "AXTitle")).match(/^(.{1,100}) \(Channel\)/i);
         return {team: match[1], url: match[2] ? "slack://channel?team=" + match[1] + "&id=" + match[2] : "",
             name: match[2] && title ? title[1] : "Slack channel"};
     }
@@ -612,26 +619,25 @@ function currentFocus(owner, details) {
             result.axOwner = owner.instance;
             if ($.AXIsProcessTrusted() && ["com.openai.codex", "com.anthropic.claudefordesktop", "com.tinyspeck.slackmacgap",
                 "ai.opencode.desktop"].includes(owner.bundle)) {
-                const app = $.AXUIElementCreateApplication(owner.pid);
-                $.AXUIElementSetMessagingTimeout(app, 0.25);
+                const app = axApp(owner.pid, 0.25);
                 if (owner.bundle === "com.anthropic.claudefordesktop" && !pageExposed.has(owner.instance)) {
                     // Electron apps build their page's accessibility tree only for a program that asks for it.
                     $.AXUIElementSetAttributeValue(app, $("AXManualAccessibility"), $.kCFBooleanTrue);
                     pageExposed.add(owner.instance);
                 }
-                const w = slackAttribute(app, "AXFocusedWindow");
+                const w = axObject(app, "AXFocusedWindow");
                 if (w) {
-                    if (owner.bundle === "com.openai.codex") result.codexTitle = text(slackAttribute(w, "AXTitle"));
+                    if (owner.bundle === "com.openai.codex") result.codexTitle = text(axObject(w, "AXTitle"));
                     // The OpenCode app keeps its page out of accessibility. Its window title names the open session.
                     if (owner.bundle === "ai.opencode.desktop") {
-                        result.openCodeTitle = text(slackAttribute(w, "AXTitle"));
+                        result.openCodeTitle = text(axObject(w, "AXTitle"));
                         return frontmost(owner, result);
                     }
-                    const doc = slackAttribute(w, "AXDocument");
+                    const doc = axObject(w, "AXDocument");
                     const address = value => value && (typeof ObjC.unwrap(value) === "string" ? text(value) : text(value.absoluteString));
                     let url = address(doc);
                     if (!url && !result.codexTitle) findSlackElement(w, ["AXWebArea"], node => {
-                        url = address(slackAttribute(node, "AXURL"));
+                        url = address(axObject(node, "AXURL"));
                         return true;
                     });
                     if (owner.bundle === "com.openai.codex") {
@@ -658,8 +664,7 @@ function currentFocus(owner, details) {
 
 // Return the focus only while its app is still in front.
 function frontmost(owner, result) {
-    $.CFRunLoopRunInMode($.kCFRunLoopDefaultMode, 0, false);
-    return Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) === Number(owner.pid) ? result : {routes: []};
+    return isFrontmost(owner) ? result : {routes: []};
 }
 
 function handleRequest(request) {
@@ -689,8 +694,7 @@ function handleRequest(request) {
         }
         const known = owner && owner.instance === request.instance && axWindows.get(owner.instance);
         if (!known || !known.length || !$.AXIsProcessTrusted()) return {};
-        const app = $.AXUIElementCreateApplication(pid);
-        $.AXUIElementSetMessagingTimeout(app, 0.25);
+        const app = axApp(pid, 0.25);
         const w = readAX(app, "AXFocusedWindow");
         const match = w && known.find(entry => $.CFEqual(entry.window, w));
         return match ? {route: "/apps/" + owner.id + "/" + match.id} : {};
