@@ -1681,7 +1681,8 @@ class DeckActivity : Activity() {
                         findMac(connection)
                     }
                 }
-                schedule(1500)
+                // Buttons on screen show the Mac's focus outline and activity, so they follow it closely.
+                schedule(if (result.isSuccess && (deck.live(page) || visibleRoutes.isNotEmpty())) 350 else 1500)
             }
         }
     }

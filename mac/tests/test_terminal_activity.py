@@ -59,14 +59,17 @@ class ForegroundProgramsTest(unittest.TestCase):
 
     @patch.object(activity.time, "monotonic", return_value=10)
     @patch.object(activity, "foreground_programs", return_value={"/dev/ttys004": "python3"})
-    def test_snapshot_reads_once_a_second_unless_a_new_terminal_is_requested(self, read, clock):
+    def test_snapshot_reads_at_most_every_third_of_a_second_unless_a_new_terminal_is_requested(self, read, clock):
         cache = activity.TerminalActivity()
         self.assertEqual(cache.snapshot(["/dev/ttys004", "/dev/ttys001"]), {"/dev/ttys004": "python3"})
         self.assertEqual(cache.snapshot(["/dev/ttys004"]), {"/dev/ttys004": "python3"})
         self.assertEqual(read.call_count, 1)
         cache.snapshot(["/dev/ttys009"])
         self.assertEqual(read.call_count, 2)
-        clock.return_value += 1
+        clock.return_value += 0.2
+        cache.snapshot(["/dev/ttys009"])
+        self.assertEqual(read.call_count, 2)
+        clock.return_value += 0.1
         read.side_effect = subprocess.TimeoutExpired("ps", 2)
         self.assertEqual(cache.snapshot(["/dev/ttys009"]), {})
 

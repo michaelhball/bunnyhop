@@ -79,7 +79,10 @@ def foreground_programs(ttys):
 
 
 class TerminalActivity:
-    """Cache foreground programs for one second, so frequent phone polls run ps at most once a second."""
+    """Cache foreground programs briefly, so several phone polls in quick succession share one ps read."""
+
+    # A read takes about 12 ms, so phone polls a third of a second apart each see fresh programs.
+    FRESH_FOR = 0.3
 
     def __init__(self):
         self.lock = Lock()
@@ -91,7 +94,7 @@ class TerminalActivity:
         ttys = frozenset(ttys)
         with self.lock:
             now = time.monotonic()
-            if now - self.read_at >= 1 or not ttys <= self.ttys:
+            if now - self.read_at >= self.FRESH_FOR or not ttys <= self.ttys:
                 self.ttys = ttys
                 try:
                     self.programs = foreground_programs(ttys)

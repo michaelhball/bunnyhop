@@ -355,7 +355,9 @@ class Deck:
         # Claude Code and Codex report their status to iTerm. iTerm keeps a status after the agent quits, so it
         # counts only while the agent runs in front.
         agents = {tty for tty, program in programs.items() if program in ("claude", "codex")}
-        reported = self.session_status.snapshot([sessions[ttys[tty]] for tty in agents])
+        reported = self.session_status.snapshot({sessions[ttys[tty]]: (tabs[ttys[tty]].get("windowId"),
+                                                                      tabs[ttys[tty]].get("tabIndex"))
+                                                 for tty in agents})
         activity = {}
         for tty, key in ttys.items():
             program, session = programs.get(tty), sessions[key]

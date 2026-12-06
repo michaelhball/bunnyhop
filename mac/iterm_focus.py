@@ -74,44 +74,59 @@ class ScriptWorker:
 
 
 class SessionStatus:
-    """Read iTerm's own status of the requested sessions in the background, at most once a second, so tab buttons
-    never wait for iTerm."""
+    """Keep iTerm's own status of the requested sessions fresh in the background while a phone asks for it, so tab
+    buttons never wait for iTerm. Each read costs iTerm about 2 ms of work per session."""
+
+    INTERVAL = 0.25
+    # Phones ask several times a second while a page with tab buttons is open.
+    WATCH_FOR = 3
 
     def __init__(self, script):
         self.worker = ScriptWorker(script)
         self.lock = Lock()
-        self.reading = False
-        self.read_at = float("-inf")
-        self.ids = frozenset()
+        self.watching = False
+        self.asked_at = self.read_at = float("-inf")
+        self.places = {}
         self.statuses = {}
 
-    def snapshot(self, ids):
-        """Return the deck status of each requested session that iTerm reports a status for."""
-        ids = frozenset(ids)
-        if not ids:
+    def snapshot(self, places):
+        """Return the deck status of each requested session that iTerm reports a status for.
+
+        places maps each session ID to the window ID and tab position where the session was last seen."""
+        if not places:
             return {}
         with self.lock:
-            age = time.monotonic() - self.read_at
-            if not self.reading and (age >= 1 or not ids <= self.ids):
-                self.reading = True
-                Thread(target=self._read, args=(ids,), daemon=True).start()
-            if age > 4:
+            self.places, self.asked_at = dict(places), time.monotonic()
+            if not self.watching:
+                self.watching = True
+                Thread(target=self._watch, daemon=True).start()
+            if self.asked_at - self.read_at > 4:
                 return {}
-            return {key: status for key, status in self.statuses.items() if key in ids}
+            return {key: status for key, status in self.statuses.items() if key in places}
 
-    def _read(self, ids):
-        statuses = {}
-        try:
-            found = self.worker.call({"op": "statuses", "ids": sorted(ids)}, timeout=2).get("statuses")
-            if isinstance(found, dict):
-                statuses = {key: ITERM_STATUS[value] for key, value in found.items() if value in ITERM_STATUS}
-        except ValueError:
-            pass  # iTerm is closed, slow, or older than its session status feature.
-        finally:
+    def _watch(self):
+        while True:
             with self.lock:
-                self.statuses, self.ids = statuses, ids
-                self.read_at = time.monotonic()
-                self.reading = False
+                if time.monotonic() - self.asked_at > self.WATCH_FOR:
+                    self.watching = False
+                    self.worker.close()
+                    return
+                places = self.places
+            started = time.monotonic()
+            statuses = self._read(places)
+            with self.lock:
+                self.statuses, self.read_at = statuses, time.monotonic()
+            time.sleep(max(0, self.INTERVAL - (time.monotonic() - started)))
+
+    def _read(self, places):
+        request = {"op": "statuses", "places": [[key, *place] for key, place in sorted(places.items())]}
+        try:
+            found = self.worker.call(request, timeout=2).get("statuses")
+        except ValueError:
+            return {}  # iTerm is closed, slow, or older than its session status feature.
+        if not isinstance(found, dict):
+            return {}
+        return {key: ITERM_STATUS[value] for key, value in found.items() if value in ITERM_STATUS}
 
 
 class ItermFocus(ScriptWorker):

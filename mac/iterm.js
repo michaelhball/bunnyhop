@@ -95,25 +95,30 @@ function accessTab(argv) {
 }
 
 // Read iTerm's own session status for the requested sessions. Coding agents such as Claude Code and Codex set it:
-// working, waiting, done, error, background, or idle. Sessions without a status are left out.
-function sessionStatuses(ids) {
+// working, waiting, done, error, background, or idle. Sessions without a status are left out. Each session is read
+// at its last known window and tab, which takes one message to iTerm. Sessions that moved are found by listing all.
+function sessionStatuses(places) {
     const app = Application("com.googlecode.iterm2");
     if (!app.running()) return {};
-    const wanted = new Set(ids);
+    const statuses = {}, moved = new Set();
+    const read = (windowId, tab, id) => {
+        const status = app.windows.byId(windowId).tabs[tab].sessions.byId(id).variable({named: "status"});
+        if (typeof status === "string" && status) statuses[id] = status;
+    };
+    for (const [id, windowId, tab] of places) {
+        try { read(windowId, tab, id); } catch (_) { moved.add(id); }
+    }
+    if (!moved.size) return statuses;
     const windows = app.windows.id();
-    const statuses = {};
     app.windows.tabs.sessions.id().forEach((tabs, w) => tabs.forEach((sessions, t) => sessions.forEach(id => {
-        if (!wanted.has(id)) return;
-        try {
-            const status = app.windows.byId(windows[w]).tabs[t].sessions.byId(id).variable({named: "status"});
-            if (typeof status === "string" && status) statuses[id] = status;
-        } catch (_) { /* The tab closed or moved while it was read. */ }
+        if (!moved.has(id)) return;
+        try { read(windows[w], t, id); } catch (_) { /* The tab closed while it was read. */ }
     })));
     return statuses;
 }
 
 function handleRequest(request) {
-    if (request && request.op === "statuses") return {statuses: sessionStatuses(request.ids)};
+    if (request && request.op === "statuses") return {statuses: sessionStatuses(request.places)};
     return {tty: accessTab(request)};
 }
 
