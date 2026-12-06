@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Local Mac bridge for the bunnyhop Android remote."""
-import hmac
 import json
 import plistlib
 import re
@@ -805,8 +804,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def authorized(self):
-        return hmac.compare_digest(self.headers.get("Authorization", "").encode(),
-                                   self.server.authorization)
+        """Whether the request carries a paired device's token. The companion's LAN handler checks it."""
+        raise NotImplementedError
 
     def handle_api(self, post):
         if not self.authorized():

@@ -1,6 +1,7 @@
 import http.client
 import json
 import plistlib
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -8,19 +9,26 @@ from contextlib import closing
 from pathlib import Path
 
 from mac import bunny_hop as bridge
+from mac import companion
 
 
 class BridgeTest(unittest.TestCase):
     def setUp(self):
-        self.server = bridge.ThreadingHTTPServer(("127.0.0.1", 0), bridge.Handler)
-        self.server.authorization = b"Bearer test"
+        # The companion's own handler checks each request against a device paired with a real invite.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.server = bridge.ThreadingHTTPServer(("127.0.0.1", 0), companion.LANHandler)
+        self.server.devices = companion.Devices(Path(folder.name, "devices.json"))
+        self.server.on_pair = None
+        self.token = self.server.devices.redeem(self.server.devices.issue().encode(), "Test phone")
         self.server.deck = bridge.Deck(None, "Terminal", None)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
-    def send(self, method, route, token="test", body=None, headers=None):
+    def send(self, method, route, token=None, body=None, headers=None):
+        token = self.token if token is None else token
         with closing(http.client.HTTPConnection(*self.server.server_address, timeout=3)) as conn:
             conn.request(method, route, body=body, headers={"Authorization": "Bearer " + token, **(headers or {})})
             resp = conn.getresponse()
@@ -173,7 +181,7 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(routes, ([route] if route else []) + ["/apps/ai.opencode.desktop"])
 
     def test_action_rechecks_pairing_when_it_reaches_the_front_of_the_queue(self):
-        with patch.object(bridge.Handler, "authorized", side_effect=[True, False]), \
+        with patch.object(companion.LANHandler, "authorized", side_effect=[True, False]), \
              patch.object(self.server.deck, "action") as action:
             self.assertEqual(self.send("POST", "/mic")[0], 401)
             action.assert_not_called()
