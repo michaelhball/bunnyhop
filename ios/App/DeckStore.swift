@@ -13,6 +13,7 @@ final class DeckStore: ObservableObject {
     @Published private(set) var connectionID = 0
     @Published private(set) var connectionNotice = ""
     @Published var actionNotice = ""
+    @Published private(set) var macNotice = ""
 
     @Published var holdToDictate: Bool {
         didSet { defaults.set(holdToDictate, forKey: "holdToDictate"); abandonDictation() }
@@ -263,7 +264,7 @@ final class DeckStore: ObservableObject {
         clearQueue()
         for load in iconLoads.values { load.cancel() }
         iconLoads.removeAll(); icons.removeAllObjects(); snapshot = DeckSnapshot()
-        connected = false; connectionNotice = ""; actionNotice = ""; nextDiscovery = .distantPast
+        connected = false; connectionNotice = ""; actionNotice = ""; macNotice = ""; nextDiscovery = .distantPast
         restartPoll()
     }
     private func revoked() {
@@ -365,6 +366,8 @@ final class DeckStore: ObservableObject {
     }
     private func apply(_ state: DeckSnapshot) {
         dictationControl = state.dictationControl == true
+        let update = MacVersion.isCurrent(state.macVersion) ? "" : "Update bunnyhop on your Mac to version \(MacVersion.required) or later."
+        if macNotice != update { macNotice = update }
         if !connected { connected = true }
         if !connectionNotice.isEmpty { connectionNotice = "" }
         let names = state.pinWindows?.map { ($0.pinRoute, $0.name) } ?? state.windows.compactMap { w in w.pinRoute.map { ($0, w.name) } }

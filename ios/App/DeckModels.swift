@@ -159,6 +159,7 @@ struct DeckSnapshot: Decodable, Equatable {
     var needsTmuxClient: Bool?
     var dictationControl: Bool?
     var sessionKey: String?
+    var macVersion: String?
 
     var focusPolling: Bool?
     var focusRoutes: [String]?

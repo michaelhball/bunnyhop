@@ -73,6 +73,7 @@ class DeckActivity : Activity() {
     private var previous = ""
     private var actionNotice = ""
     private var tmuxNotice = ""
+    private var macNotice = ""
     private var needsClient = false
     private lateinit var clientPrompt: LinearLayout
     private lateinit var clientMessage: TextView
@@ -438,7 +439,7 @@ class DeckActivity : Activity() {
     }
 
     private fun resetPageState() {
-        revision++; previous = ""; tmuxNotice = ""; actionNotice = ""; needsClient = false
+        revision++; previous = ""; tmuxNotice = ""; actionNotice = ""; macNotice = ""; needsClient = false
         focusRoutes = emptyList()
         windowTiles.clear()
     }
@@ -1699,6 +1700,8 @@ class DeckActivity : Activity() {
             if (missedHop) { actionNotice = "Reconnected. Tap your button again."; missedHop = false }
         }
         dictationControl = data.optBoolean("dictationControl")
+        macNotice = if (MacVersion.isCurrent(data.string("macVersion"))) ""
+            else "Update bunnyhop on your Mac to version ${MacVersion.REQUIRED} or later."
         tmuxNotice = data.string("notice")
         needsClient = data.optBoolean("needsTmuxClient") || tmuxNotice.startsWith("Multiple tmux clients are attached.")
         val list = data.getJSONArray("windows")
@@ -1756,7 +1759,8 @@ class DeckActivity : Activity() {
         retry.visibility = if (retryable) View.VISIBLE else View.GONE
         retry.isEnabled = retryable
     }
-    private fun pageNotice() = actionNotice.ifEmpty { if (deck.live(page) && !needsClient) tmuxNotice else "" }
+    private fun pageNotice() =
+        actionNotice.ifEmpty { if (deck.live(page) && !needsClient) tmuxNotice else "" }.ifEmpty { macNotice }
     private fun controls(enabled: Boolean) {
         if (!enabled) { focusRoutes = emptyList(); updateFocus() }
         val changed = connected != enabled

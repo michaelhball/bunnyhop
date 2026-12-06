@@ -64,6 +64,28 @@ private final class PairingVault {
     }
 }
 
+/// Compares the companion version a Mac reports with the oldest one this app's features need.
+enum MacVersion {
+    // Raise this when a phone feature needs newer Mac companion behaviour. A Mac that reports no version is older.
+    static let required = "0.0.23"
+
+    static func isCurrent(_ reported: String?) -> Bool {
+        guard let have = parse(reported), let need = parse(required) else { return false }
+        for index in 0..<max(have.count, need.count) {
+            let part = index < have.count ? have[index] : 0
+            let needed = index < need.count ? need[index] : 0
+            if part != needed { return part > needed }
+        }
+        return true
+    }
+
+    private static func parse(_ version: String?) -> [Int]? {
+        guard let version, !version.isEmpty else { return nil }
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+        return parts.contains(nil) ? nil : parts.compactMap { $0 }
+    }
+}
+
 final class MacConnection {
     private let record: Credentials
     private let generation: UUID

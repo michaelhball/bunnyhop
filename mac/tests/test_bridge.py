@@ -1,9 +1,11 @@
 import http.client
 import json
+import plistlib
 import threading
 import unittest
 from unittest.mock import patch
 from contextlib import closing
+from pathlib import Path
 
 from mac import bunny_hop as bridge
 
@@ -59,6 +61,13 @@ class BridgeTest(unittest.TestCase):
             worker.reset_mock()
             self.assertEqual(self.send("POST", "/slack/other")[0], 400)
             worker.assert_not_called()
+
+    def test_state_reports_the_companion_version_from_its_info_plist(self):
+        with open(Path(bridge.__file__).with_name("app") / "Info.plist", "rb") as file:
+            version = plistlib.load(file)["CFBundleShortVersionString"]
+        with patch.object(self.server.deck, "state", side_effect=lambda *args, **kwargs: {"windows": []}):
+            self.assertEqual(self.send("GET", "/state")[1]["macVersion"], version)
+        self.assertRegex(version, r"^0\.0\.[0-9]+$")
 
     def test_codex_status_requires_authentication_and_explicit_page_interest(self):
         chat = "abcdefab-0123-4567-89ab-cdef12345678"

@@ -2,9 +2,9 @@ name: Mac CI
 on:
   push:
     branches: ['**']
-    paths: ['mac/**', '.github/workflows/mac.yml']
+    paths: ['mac/**', 'android/app/src/main/java/dev/bunnyhop/MacConnection.kt', 'ios/Connection/MacConnection.swift', '.github/workflows/mac.yml']
   pull_request:
-    paths: ['mac/**', '.github/workflows/mac.yml']
+    paths: ['mac/**', 'android/app/src/main/java/dev/bunnyhop/MacConnection.kt', 'ios/Connection/MacConnection.swift', '.github/workflows/mac.yml']
   workflow_dispatch:
 permissions:
   contents: read

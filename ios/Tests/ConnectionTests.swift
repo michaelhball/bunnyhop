@@ -27,6 +27,15 @@ final class ConnectionTests: XCTestCase {
         }
     }
 
+    func testMacVersionCheckAcceptsTheRequiredVersionAndNewerOnly() {
+        for current in [MacVersion.required, "0.0.100", "0.1", "1.0.0"] {
+            XCTAssertTrue(MacVersion.isCurrent(current), current)
+        }
+        for outdated in ["0.0.22", "0.0.9", "", "0.0.x", "0..23", nil] as [String?] {
+            XCTAssertFalse(MacVersion.isCurrent(outdated), outdated ?? "nil")
+        }
+    }
+
     func testTrustRequiresExactLeafAndCurrentValidity() async throws {
         let der = try XCTUnwrap(Data(base64Encoded: certificate, options: .ignoreUnknownCharacters))
         let cert = try XCTUnwrap(SecCertificateCreateWithData(nil, der as CFData))

@@ -9,3 +9,7 @@ Run automated browser-window closure tests in a separate browser process with a 
 # Pre-release versions
 
 Starting at 0.0.6, advance the last component independently on each platform being released (0.0.7, 0.0.8, 0.0.9 and so on) until the first release. Increase Android’s versionCode and the Mac’s CFBundleVersion for each respective build.
+
+# Mac companion version for phone features
+
+When a phone feature needs newer Mac companion behaviour, raise the Mac version the phones require to the companion version that ships it: `MacVersion.REQUIRED` in `android/app/src/main/java/dev/bunnyhop/MacConnection.kt` and `MacVersion.required` in `ios/Connection/MacConnection.swift`. While the paired Mac reports an older version, or none, the phone asks the user to update bunnyhop on the Mac. Mac CI fails when a phone requires a version newer than the one in `mac/app/Info.plist`.

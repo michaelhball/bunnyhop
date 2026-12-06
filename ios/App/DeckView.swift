@@ -257,10 +257,11 @@ struct DeckView: View {
     }
 
     @ViewBuilder private var notice: some View {
-        if !store.connectionNotice.isEmpty || !store.actionNotice.isEmpty {
+        if !store.connectionNotice.isEmpty || !store.actionNotice.isEmpty || !store.macNotice.isEmpty {
             let canRetry = store.paired && !store.connected
             HStack(alignment: .center, spacing: 8) {
-                Text(store.actionNotice.isEmpty ? store.connectionNotice : store.actionNotice)
+                Text(!store.actionNotice.isEmpty ? store.actionNotice
+                     : !store.connectionNotice.isEmpty ? store.connectionNotice : store.macNotice)
                     .font(HopFont.text(.footnote)).foregroundColor(HopColor.cream)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 12)

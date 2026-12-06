@@ -30,6 +30,28 @@ import javax.net.ssl.X509TrustManager
 
 class MacError(message: String, val status: Int) : IOException(message)
 
+/** Compares the companion version a Mac reports with the oldest one this app's features need. */
+object MacVersion {
+    // Raise this when a phone feature needs newer Mac companion behaviour. A Mac that reports no version is older.
+    const val REQUIRED = "0.0.23"
+
+    fun isCurrent(reported: String): Boolean {
+        val have = parse(reported) ?: return false
+        val need = parse(REQUIRED) ?: return false
+        for (i in 0 until maxOf(have.size, need.size)) {
+            val part = have.getOrElse(i) { 0 }
+            val needed = need.getOrElse(i) { 0 }
+            if (part != needed) return part > needed
+        }
+        return true
+    }
+
+    private fun parse(version: String): List<Int>? {
+        if (version.isEmpty()) return null
+        return version.split('.').map { it.toIntOrNull() ?: return null }
+    }
+}
+
 data class Pairing(val host: String, val port: Int, val fingerprint: String, val invite: String) {
     companion object {
         fun isLanHost(host: String): Boolean {

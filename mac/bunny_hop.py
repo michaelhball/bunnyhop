@@ -2,6 +2,7 @@
 """Local Mac bridge for the bunnyhop Android remote."""
 import hmac
 import json
+import plistlib
 import re
 import shlex
 import subprocess
@@ -35,6 +36,19 @@ CLIENT_IDENTITY = "#{client_pid}/#{client_created}"
 CLIENT_FORMAT = "#{client_tty}\t#{session_id}:#{window_id}\t" + CLIENT_IDENTITY + "\t" + TMUX_SERVER
 WINDOW_FORMAT = "#{session_id}:#{window_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_current_command}"
 ACTIVE_TERMINAL = "#{pane_id}=#{pane_tty}"
+
+
+def companion_version():
+    """Return the version in the companion's Info.plist: in mac/app beside this file, or in the app's Contents."""
+    here = Path(__file__).resolve().parent
+    for plist in (here / "app/Info.plist", here.parent.parent / "Info.plist"):
+        if plist.is_file():
+            with plist.open("rb") as file:
+                return plistlib.load(file).get("CFBundleShortVersionString", "")
+    return ""
+
+
+MAC_VERSION = companion_version()
 
 
 def run(*args):
@@ -606,6 +620,8 @@ class Handler(BaseHTTPRequestHandler):
                     state["focusPolling"] = True
                 else:
                     state = self.server.deck.state(source, session)
+                # Phones compare this with the companion version they need and ask for an update when it is older.
+                state["macVersion"] = MAC_VERSION
                 if wanted is None or wanted:
                     state["codexActivity"] = self.server.deck.codex.snapshot(wanted)
                 if sessions is None or sessions:
