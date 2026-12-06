@@ -75,15 +75,16 @@ def window_name(value):
     return re.sub(r"\\\$(?=[a-zA-Z_{])", "$", value.replace("\\\\", "\\"))
 
 
-def opencode_ids(headers):
-    """Read the OpenCode session buttons a phone shows. OpenCode session IDs are case-sensitive."""
+def watch_ids(headers, pattern, lower=True):
+    """Read the IDs of the buttons a phone shows from one comma-separated header: none, "all", or up to 96 IDs.
+    Chat, session, and tab IDs are compared in lowercase. OpenCode session IDs are case-sensitive."""
     if not headers:
         return frozenset()
     if headers == ["all"]:
         return None
-    ids = headers[0].split(",")
-    if len(headers) != 1 or len(ids) > 96 or not all(opencode.SESSION_ID.fullmatch(s) for s in ids):
-        raise ValueError("Invalid OpenCode session selection")
+    ids = (headers[0].lower() if lower else headers[0]).split(",")
+    if len(headers) != 1 or len(ids) > 96 or not all(pattern.fullmatch(s) for s in ids):
+        raise ValueError("Invalid button selection")
     return frozenset(ids)
 
 
@@ -783,10 +784,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Invalid focus request")
                 if self.path == "/focus":
                     return self.reply(200, {"focusRoutes": self.server.deck.focus_routes(details.split(","))})
-                wanted = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Codex", []))
-                sessions = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Claude-Code", []))
-                tabs = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Tabs", []))
-                openers = opencode_ids(self.headers.get_all("X-Bunny-Hop-OpenCode", []))
+                wanted = watch_ids(self.headers.get_all("X-Bunny-Hop-Codex", []), SESSION_ID)
+                sessions = watch_ids(self.headers.get_all("X-Bunny-Hop-Claude-Code", []), SESSION_ID)
+                tabs = watch_ids(self.headers.get_all("X-Bunny-Hop-Tabs", []), SESSION_ID)
+                openers = watch_ids(self.headers.get_all("X-Bunny-Hop-OpenCode", []), opencode.SESSION_ID, lower=False)
                 if details:
                     state = self.server.deck.state(source, session or "auto", focus=details.split(","))
                 else:

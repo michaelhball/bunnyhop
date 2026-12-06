@@ -84,6 +84,17 @@ class BridgeTest(unittest.TestCase):
         with patch.object(self.server.deck, "action", side_effect=ValueError("Open iTerm and try again.")):
             self.assertEqual(self.send("POST", tab), (400, {"error": "Open iTerm and try again."}))
 
+    def test_button_headers_are_bounded_and_lowercase_ids_unless_case_sensitive(self):
+        chat, other = "abcdefab-0123-4567-89ab-cdef12345678", "12345678-0123-4567-89ab-cdef12345678"
+        self.assertEqual(bridge.watch_ids([], bridge.SESSION_ID), frozenset())
+        self.assertIsNone(bridge.watch_ids(["all"], bridge.SESSION_ID))
+        self.assertEqual(bridge.watch_ids([chat.upper() + "," + other], bridge.SESSION_ID), {chat, other})
+        session = "ses_" + "Ab3" * 8 + "Cd"
+        self.assertEqual(bridge.watch_ids([session], bridge.opencode.SESSION_ID, lower=False), {session})
+        for headers in ([chat, other], ["../file"], [""], [",".join([chat] * 97)]):
+            with self.assertRaises(ValueError):
+                bridge.watch_ids(headers, bridge.SESSION_ID)
+
     def test_codex_status_requires_authentication_and_explicit_page_interest(self):
         chat = "abcdefab-0123-4567-89ab-cdef12345678"
         headers = {"X-Bunny-Hop-Codex": chat.upper()}

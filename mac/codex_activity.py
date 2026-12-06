@@ -28,18 +28,6 @@ def terminal_status(command, title):
     return "busy" if WORKING_TITLE.match(title) else "idle"
 
 
-def watch_ids(headers):
-    """Clients normally request just the chat buttons on their visible page."""
-    if not headers:
-        return frozenset()
-    if headers == ["all"]:
-        return None
-    ids = headers[0].lower().split(",")
-    if len(headers) != 1 or len(ids) > 96 or not all(re.fullmatch(conversations.UUID, s, re.ASCII) for s in ids):
-        raise ValueError("Invalid chat selection")
-    return frozenset(ids)
-
-
 def elapsed_seconds(value):
     days, _, clock = value.rpartition("-")
     seconds = 0

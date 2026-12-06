@@ -80,14 +80,6 @@ class CodexActivityTest(unittest.TestCase):
             command.return_value.stdout = "p13\nn/a\np12\nn/b\nn/unrelated\n"
             self.assertEqual(activity.open_turn_files({12: 140}, {"/a", "/b"}), {"/b": 140})
 
-    def test_header_is_bounded_and_normalizes_pinned_ids(self):
-        self.assertEqual(activity.watch_ids([]), frozenset())
-        self.assertIsNone(activity.watch_ids(["all"]))
-        self.assertEqual(activity.watch_ids([self.a + "," + self.b]), {self.a, self.b})
-        for headers in ([self.a, self.b], ["../file"], [""], [",".join([self.a] * 97)]):
-            with self.assertRaises(ValueError):
-                activity.watch_ids(headers)
-
     def test_slow_or_unavailable_metadata_does_not_block_or_leave_a_stale_dot(self):
         cache = activity.CodexActivity()
         began, finish = threading.Event(), threading.Event()
