@@ -22,7 +22,7 @@ On the deck, a wine-colored outline follows the most specific visible button the
 
 | Component | Requirements and build |
 | --- | --- |
-| Mac companion | macOS 13 or later with Xcode command-line tools. Run `bash mac/build.sh`, then open `mac/build/bunnyhop.app`. The app bundles its Python runtime. |
+| Mac companion | macOS 13 or later with Xcode command-line tools. Run `bash mac/build.sh`, then open `mac/build/bunnyhop.app`. The app bundles its Python runtime. Turn on Open at login in its Settings to start it when you log in. |
 | Android | Android 8 or later. Internal testers can install via Google Play. To build locally, use JDK 17 and Android SDK 36, then run `cd android && ./gradlew assembleDebug`. |
 | iPhone and iPad | iOS or iPadOS 15 or later. Open `ios/BunnyHop.xcodeproj` in Xcode and run the BunnyHop scheme. Select your development team for a physical device. |
 
