@@ -100,26 +100,24 @@ struct FirstHop: Codable, Equatable {
 
 struct LiveWindow: Decodable, Equatable, Identifiable {
     let target: String
-    let pinRoute: String?
+    let pinRoute: String
     let name: String
     let detail: String
     let active: Bool
-    let claudeStatus: String?
     let agentStatus: String?
     let agent: String?
     let program: String?
-    var id: String { pinRoute ?? "/window/" + target }
-    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus ?? claudeStatus, program: program) }
+    var id: String { pinRoute }
+    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus, program: program) }
 }
 
 struct PinWindow: Decodable, Equatable {
     let pinRoute: String
     let name: String
-    let claudeStatus: String?
     let agentStatus: String?
     let agent: String?
     let program: String?
-    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus ?? claudeStatus, program: program) }
+    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus, program: program) }
 }
 
 /// An iTerm tab's status: Claude Code's, or busy while another program runs in front.
@@ -130,9 +128,8 @@ struct TabActivity: Decodable, Equatable {
     var activity: AgentActivity? { AgentActivity(agent: agent, status: status, program: program) }
 }
 
-/// A coding agent's state, or a running program's, in a terminal or a chat. A Mac that predates the agent
-/// field reports only Claude Code's status, as claudeStatus. A program other than an agent is named by its
-/// command, such as python3.
+/// A coding agent's state, or a running program's, in a terminal or a chat. A program other than an agent is
+/// named by its command, such as python3.
 struct AgentActivity: Equatable {
     let agent: String
     let status: String
@@ -174,7 +171,7 @@ struct DeckSnapshot: Decodable, Equatable {
     }
 
     var chooseSource: Bool {
-        needsTmuxClient == true || notice?.hasPrefix("Multiple tmux clients are attached.") == true
+        needsTmuxClient == true
     }
 }
 

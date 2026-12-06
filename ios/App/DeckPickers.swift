@@ -404,18 +404,17 @@ private struct TmuxPinPicker: View {
         RemoteList(title: "Choose tmux window", empty: "No windows are available in this session.", load: {
             let state = try await store.loadWindows(source)
             if state.windows.isEmpty, let notice = state.notice, !notice.isEmpty { throw DeckFailure(notice) }
-            guard let wanted = source.session else { return state.windows }
-            return state.windows.filter { $0.pinRoute == nil || TmuxSource.sessionKey(from: $0.pinRoute) == wanted }
+            return state.windows
         }, item: { window in
             Button {
-                guard let route = window.pinRoute, let session = TmuxSource.sessionKey(from: route) else { return }
-                add(DeckPin(name: window.name, kind: "tmux window", route: route, source: TmuxSource(tab: source.tab, session: session)))
+                add(DeckPin(name: window.name, kind: "tmux window", route: window.pinRoute,
+                            source: TmuxSource(tab: source.tab, session: TmuxSource.sessionKey(from: window.pinRoute))))
             } label: {
                 VStack(alignment: .leading) {
                     Text(window.name)
-                    Text(window.pinRoute == nil ? "Update bunnyhop on your Mac to pin this window." : window.detail).font(HopFont.text(.footnote)).foregroundColor(.secondary)
+                    Text(window.detail).font(HopFont.text(.footnote)).foregroundColor(.secondary)
                 }
-            }.disabled(TmuxSource.sessionKey(from: window.pinRoute) == nil)
+            }
         }, extra: { Button("Choose another tmux session") { choosing = true } })
         .id(source)
         .sheet(isPresented: $choosing) {

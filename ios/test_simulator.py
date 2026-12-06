@@ -108,7 +108,7 @@ class FixtureDeck:
                         if selected else []),
             "focusRoutes": self.focus_routes(focus),
             "dictationControl": True,
-            "pinWindows": [{"pinRoute": TARGET, "name": self.window_name, "claudeStatus": "waiting"}],
+            "pinWindows": [{"pinRoute": TARGET, "name": self.window_name, "agentStatus": "waiting", "agent": "claude"}],
             "sessionKey": selected[1] if selected else None,
             "notice": COMPLETE if done else "",
         }

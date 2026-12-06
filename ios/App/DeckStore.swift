@@ -383,7 +383,7 @@ final class DeckStore: ObservableObject {
         if macNotice != update { macNotice = update }
         if !connected { connected = true }
         if !connectionNotice.isEmpty { connectionNotice = "" }
-        let names = state.pinWindows?.map { ($0.pinRoute, $0.name) } ?? state.windows.compactMap { w in w.pinRoute.map { ($0, w.name) } }
+        let names = (state.pinWindows ?? []).map { ($0.pinRoute, $0.name) }
         let byRoute = Dictionary(names, uniquingKeysWith: { first, _ in first })
         var next = layout
         var display = state
@@ -419,8 +419,7 @@ final class DeckStore: ObservableObject {
             return snapshot.tabActivity?[id.uuidString.lowercased()]?.activity
         }
         guard pin.isTmux else { return nil }
-        return snapshot.pinWindows?.first { $0.pinRoute == pin.route }?.activity ??
-            snapshot.windows.first { $0.pinRoute == pin.route }?.activity
+        return snapshot.pinWindows?.first { $0.pinRoute == pin.route }?.activity
     }
     func request(_ path: String, source: TmuxSource? = nil) async throws -> [String: Any] {
         guard let connection = mac else { throw DeckFailure("Pair your Mac to continue.") }
