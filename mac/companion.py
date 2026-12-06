@@ -275,7 +275,7 @@ def main():
                     emit(error=str(exc))
         finally:
             server.shutdown()
-            deck.names.save(force=True)
+            deck.names.close()
             deck.dictation.close()
             deck.focus.close()
             deck.mac_apps.close()

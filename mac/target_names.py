@@ -8,7 +8,7 @@ is gone finds the target that has the same names now.
 import json
 import time
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock, Thread
 
 if __package__:
     from .files import atomic_write
@@ -25,6 +25,8 @@ EARLIER_SERVERS = 3
 
 
 class TargetNames:
+    """Names behind IDs, saved to disk by a background thread every few seconds so requests never wait on a write."""
+
     def __init__(self, path=None, clock=time.time):
         self.path = Path(path) if path else None
         self.clock = clock
@@ -33,6 +35,8 @@ class TargetNames:
         self.servers = {}
         self.dirty = False
         self.saved_at = 0
+        self.saver = None
+        self.stopped = Event()
         if self.path and self.path.exists():
             try:
                 saved = json.loads(self.path.read_text())
@@ -55,7 +59,7 @@ class TargetNames:
             if server and now - self.servers.get(server, 0) > REFRESH_AFTER:
                 self.servers[server] = now
                 self.dirty = True
-        self.save()
+            self._start_saver()
 
     def name(self, key):
         """Return the remembered name parts for an ID, or None. Looking a name up keeps it from being forgotten."""
@@ -67,9 +71,23 @@ class TargetNames:
             if now - entry[-1] > REFRESH_AFTER:
                 entry[-1] = now
                 self.dirty = True
-            parts = tuple(entry[:-1])
-        self.save()
-        return parts
+                self._start_saver()
+            return tuple(entry[:-1])
+
+    def _start_saver(self):
+        # Callers hold the lock. The first change starts the thread that saves changes every SAVE_EVERY seconds.
+        if self.path and self.saver is None:
+            self.saver = Thread(target=self._save_periodically, daemon=True)
+            self.saver.start()
+
+    def _save_periodically(self):
+        while not self.stopped.wait(SAVE_EVERY):
+            self.save()
+
+    def close(self):
+        """Stop the background saver and save what changed since its last save."""
+        self.stopped.set()
+        self.save(force=True)
 
     def keys(self, prefix):
         """Return {ID: name parts} for every remembered ID that starts with prefix."""

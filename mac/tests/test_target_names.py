@@ -24,6 +24,9 @@ class TargetNamesTest(unittest.TestCase):
             path, clock = Path(folder, "names.json"), Clock()
             names = TargetNames(path, clock)
             names.remember({"window:1-1/$1:@1": ("work", "editor", "0")}, server="1-1")
+            # A background thread saves changes. Requests never write the file themselves.
+            self.assertFalse(path.exists())
+            names.save()
             self.assertEqual(TargetNames(path, clock).name("window:1-1/$1:@1"), ("work", "editor", "0"))
             clock.now += 1
             names.remember({"window:1-1/$1:@2": ("work", "logs", "1")})
@@ -35,7 +38,7 @@ class TargetNamesTest(unittest.TestCase):
             clock.now += target_names.KEEP_FOR - 10
             self.assertEqual(names.name("window:1-1/$1:@1"), ("work", "editor", "0"))
             clock.now += 20
-            names.save(force=True)
+            names.close()
             saved = json.loads(path.read_text())["names"]
             self.assertEqual(sorted(saved), ["window:1-1/$1:@1"])
 
