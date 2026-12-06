@@ -161,7 +161,8 @@ class StandIn:
         deck.opencode = SimpleNamespace(by_session=lambda wanted: {k: v for k, v in self.opencode.items()
                                                                      if wanted is None or k in wanted},
                                         by_title=lambda title: None, shown_in_app=lambda title: None)
-        deck.dictation = Dictation(self.recordings.append, lambda op: {})
+        # Superwhisper's record steps and its keyboard shortcuts both land in recordings, in order.
+        deck.dictation = Dictation(self.recordings.append, self.recordings.append)
         # Tests check the taps and renames that reach the Deck. Setting a side effect makes the next ones fail.
         deck.action = Mock(wraps=deck.action)
         deck.rename_window = Mock(wraps=deck.rename_window)

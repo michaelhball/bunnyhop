@@ -16,7 +16,7 @@ from uuid import UUID
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from mac import companion
-from mac.dictation import Dictation
+from mac.tests.stand_in import Client, StandIn, Window
 
 WORK = ("11111111-1111-4111-8111-111111111111", "741-900/$0", "$0:@1", "Work")
 PERSONAL = ("22222222-2222-4222-8222-222222222222", "741-900/$1", "$1:@2", "Personal")
@@ -31,94 +31,75 @@ OPENCODE = "ses_" + "Op3nC0de" * 3 + "Ab"
 MIC = re.compile(r"/mic/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(start|start-send|keep|stop|finish)")
 
 
-class FixtureDeck:
-    @staticmethod
-    def follow_restart(path, source, session):
-        # The fixture's buttons never date from before a restart.
-        return path, source, session
+def tab(tab_id, tty, index):
+    return {"id": tab_id, "tty": tty, "name": "zsh", "title": "", "windowId": 1, "tabIndex": index,
+            "location": f"Window 1 · Tab {index + 1}"}
+
+
+class SimulatorMac(StandIn):
+    """The stand-in Mac in the state the simulator tests expect, with the checks and switches their scenarios use.
+    The real Deck answers every request, so the replies have the shape the real Mac sends."""
 
     def __init__(self):
-        self.lock = threading.Lock()
-        self.action_lock = threading.Lock()
-        self.actions = []
-        self.selections = set()
-        self.app_taps = 0
+        super().__init__("iTerm")
+        self.tmux.server = "741-900"
+        self.tmux.sessions = {"$0": "Work", "$1": "Personal"}
+        self.tmux.windows = [Window("$0", "@1", 0, "Work window", tty="/dev/ttys901"),
+                             Window("$1", "@2", 0, "Other window", tty="/dev/ttys902")]
+        self.tmux.clients = [Client("/dev/ttys801", "$0", "@1", "801/1"), Client("/dev/ttys802", "$1", "@2", "802/1")]
+        self.tabs = [tab(WORK[0], "/dev/ttys801", 0), tab(PERSONAL[0], "/dev/ttys802", 1), tab(TAB, "/dev/ttys803", 2)]
+        self.programs["/dev/ttys803"] = "python3"
+        self.window_status["@2"] = "waiting"
+        self.sessions[SESSION] = "waiting"
+        self.opencode[OPENCODE] = "busy"
+        self.apps = [{"id": "org.example.Notes", "name": "Notes", "running": True},
+                     {"id": "org.example.Closed", "name": "Closed app", "running": False},
+                     {"id": "com.openai.codex", "name": "Codex", "running": True}]
+        self.actions, self.selections = [], set()
+        self.app_taps = self.chat_taps = self.old_focus_samples = self.renames = 0
         # Whether a recording started after the window hop, as an immediate Dictate tap must.
         self.dictated_after_hop = False
-        self.chat_taps = 0
-        self.old_focus_samples = 0
-        self.record_events = []
-        self.dictation = Dictation(self.record_events.append, self.record_events.append)
-        self.window_name = "Other window"
-        self.offline = False
-        self.stale_window = False
-        self.renames = 0
-        self.codex = SimpleNamespace(snapshot=self.chat_states)
-        self.opencode = SimpleNamespace(by_session=self.opencode_states)
+        self.offline = self.stale_window = False
+        deck = self.deck
+        deck.focus_observer = SimpleNamespace(call=self.front, close=lambda: None)
+        deck.codex.snapshot = self.chat_states
+        self.real_state, deck.state = deck.state, self.state
+        deck.action.side_effect = self.action
+        self.real_rename = deck.rename_window._mock_wraps
+        deck.rename_window.side_effect = self.rename
 
     def chat_states(self, wanted):
         assert wanted == {CHAT}
         with self.lock:
             return {CHAT: "idle" if self.actions or self.chat_taps else "busy"}
 
-    def claude_code_activity(self, wanted):
-        assert wanted == {SESSION}
-        return {SESSION: "waiting"}
-
-    def opencode_states(self, wanted):
-        assert wanted == {OPENCODE}
-        return {OPENCODE: "busy"}
-
-    def tab_activity(self, wanted):
-        assert wanted == {TAB}
-        return {TAB: {"status": "busy", "agent": "program", "program": "python3"}}
-
-    def mac_target(self, path, listing=False):
-        assert path == "/apps" and listing
-        return {"items": [{"id": "org.example.Notes", "name": "Notes", "running": True},
-                          {"id": "org.example.Closed", "name": "Closed app", "running": False},
-                          {"id": "com.openai.codex", "name": "Codex", "running": True}]}
-
-    def discover_tabs(self):
-        return {"tabs": [
-            {"id": tab, "name": label, "location": "Fixture", "sessionName": label,
-             "sessionKey": session, "tmux": True}
-            for tab, session, _, label in (WORK, PERSONAL)
-        ]}
-
-    def focus_routes(self, details):
+    def front(self, request, timeout=None):
+        """The Mac's front window: iTerm showing the Personal session, or the Codex chat once its old focus is gone."""
         with self.lock:
             if self.chat_taps and self.old_focus_samples == 0:
-                return [CHAT_ROUTE]
+                return {"routes": [CHAT_ROUTE]}
             if self.old_focus_samples:
                 self.old_focus_samples -= 1
-        return [TARGET] if details and "com.googlecode.iterm2" in details else []
+        return {"routes": [], "tty": "/dev/ttys802"} if "com.googlecode.iterm2" in request["details"] else {"routes": []}
 
-    def state(self, source, session, focus=None):
-        selected = next((item for item in (WORK, PERSONAL) if (source, session) == item[:2]), None)
+    def state(self, source=None, session="auto", focus=None):
         with self.lock:
             self.selections.add((source, session))
             done = self.actions == [(TARGET, *PERSONAL[:2])] and self.dictated_after_hop
-        if selected is None and (source, session) not in ((None, "auto"), (None, None)):
+        if (source, session) not in (WORK[:2], PERSONAL[:2], (None, "auto")):
             raise ValueError("Unexpected session headers in fixture.")
-        return {
-            "windows": ([{"target": selected[2], "pinRoute": "/tmux/741-900/" + selected[2],
-                          "name": selected[3] + " window", "detail": "Fixture window", "active": True}]
-                        if selected else []),
-            "focusRoutes": self.focus_routes(focus),
-            "pinWindows": [{"pinRoute": TARGET, "name": self.window_name, "agentStatus": "waiting", "agent": "claude"}],
-            "sessionKey": selected[1] if selected else None,
-            "notice": COMPLETE if done else "",
-        }
+        state = self.real_state(source, session, focus)
+        if done:
+            state["notice"] = COMPLETE
+        return state
 
-    def rename_window(self, target, name, source, server, session):
+    def rename(self, target, name, source, server, session):
         assert (target, source, server, session) == (PERSONAL[2], PERSONAL[0], "741-900", PERSONAL[1])
         with self.lock:
             self.renames += 1
             if self.stale_window:
                 raise ValueError("This window has closed.")
-            self.window_name = name
-            return name
+        return self.real_rename(target, name, source, server, session)
 
     def action(self, path, source, session):
         with self.lock:
@@ -126,22 +107,20 @@ class FixtureDeck:
                 assert (source, session) == (None, None)
                 self.chat_taps += 1
                 self.old_focus_samples = 2
-                return
-            if match := MIC.fullmatch(path):
+            elif match := MIC.fullmatch(path):
                 assert (source, session) == (None, None)
                 if match[2] in ("start", "start-send"):
                     self.dictated_after_hop = self.actions == [(TARGET, *PERSONAL[:2])]
-                self.dictation.command(match[1], match[2])
-                return
-            if path == FIRST_APP:
+            elif path == FIRST_APP:
                 assert (source, session) == (None, None)
                 self.app_taps += 1
                 if self.app_taps == 1:
                     raise ValueError("Open Notes on your Mac and try again.")
-                return
-            self.actions.append((path, source, session))
-            if self.actions != [(TARGET, *PERSONAL[:2])][:len(self.actions)]:
-                raise ValueError("Unexpected action order or source headers in the simulator fixture.")
+            else:
+                self.actions.append((path, source, session))
+                if self.actions != [(TARGET, *PERSONAL[:2])][:len(self.actions)]:
+                    raise ValueError("Unexpected action order or source headers in the simulator fixture.")
+        return self.deck.action._mock_wraps(path, source, session)
 
 
 class LocalHandler(companion.LANHandler):
@@ -152,9 +131,9 @@ class LocalHandler(companion.LANHandler):
                 return self.reply(401, {"error": "Connect the test phone."})
             if self.path == "/chats/codex":
                 return self.reply(200, {"items": [{"id": CHAT, "name": "Design review", "pinned": True, "project": "QA"}]})
-            with self.server.deck.lock:
-                return self.reply(200, {"recording": list(self.server.deck.record_events), "renames": self.server.deck.renames})
-        if self.path in {"/state", "/focus"} and self.server.deck.offline:
+            with self.server.mac.lock:
+                return self.reply(200, {"recording": list(self.server.mac.recordings), "renames": self.server.mac.renames})
+        if self.path in {"/state", "/focus"} and self.server.mac.offline:
             return self.reply(503, {"error": "Test connection unavailable."})
         if self.path not in {"/state", "/focus", "/tabs", "/apps"}:
             self.close_connection = True
@@ -169,9 +148,9 @@ class LocalHandler(companion.LANHandler):
                 self.server.devices.revoke()
                 return self.reply(200, {"invite": self.server.devices.issue()})
             if self.path in {"/fixture/stale", "/fixture/restore"}:
-                self.server.deck.stale_window = self.path.endswith("/stale")
+                self.server.mac.stale_window = self.path.endswith("/stale")
             else:
-                self.server.deck.offline = self.path.endswith("/offline")
+                self.server.mac.offline = self.path.endswith("/offline")
             return self.reply(200, {})
         if self.path not in {"/pair", TARGET, TARGET + "/rename", FIRST_APP, CHAT_ROUTE} and not MIC.fullmatch(self.path):
             self.close_connection = True
@@ -185,8 +164,9 @@ class LocalHandler(companion.LANHandler):
 
 
 class LocalServer(companion.LANServer):
-    def __init__(self, address, context, devices, deck, expected_model):
-        super().__init__(address, context, devices, deck)
+    def __init__(self, address, context, devices, mac, expected_model):
+        super().__init__(address, context, devices, mac.deck)
+        self.mac = mac
         self.expected_model = expected_model
         self.RequestHandlerClass = LocalHandler
         self.pair_attempts = []
@@ -211,7 +191,7 @@ def temporary_companion(address, expected_model):
         ctx, fingerprint = companion.identity(root)
         devices = companion.Devices(root / "phones.json")
         invite = devices.issue()
-        with LocalServer((address, 0), ctx, devices, FixtureDeck(), expected_model) as server:
+        with SimulatorMac() as mac, LocalServer((address, 0), ctx, devices, mac, expected_model) as server:
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
@@ -219,7 +199,6 @@ def temporary_companion(address, expected_model):
             finally:
                 server.shutdown()
                 worker.join()
-                server.deck.dictation.close()
 
 
 def run(device, derived, skip_build):
@@ -249,15 +228,15 @@ def run(device, derived, skip_build):
         subprocess.run(args + ["test-without-building"], env=env, check=True)
         if model.pair_attempts != [True, True] or not model.devices.status()["devices"]:
             raise RuntimeError("Expected one pairing and one replayed-invite rejection after checking the wrong certificate.")
-        if model.deck.actions != [(TARGET, *PERSONAL[:2])] or not model.deck.dictated_after_hop:
+        if model.mac.actions != [(TARGET, *PERSONAL[:2])] or not model.mac.dictated_after_hop:
             raise RuntimeError("The simulator did not send the expected authenticated hop and microphone commands.")
-        if not {WORK[:2], PERSONAL[:2]} <= model.deck.selections:
+        if not {WORK[:2], PERSONAL[:2]} <= model.mac.selections:
             raise RuntimeError("The simulator did not verify both page and pin session headers.")
-        if recovery.pair_attempts != [True, True] or recovery.deck.renames != 2 or recovery.deck.actions:
+        if recovery.pair_attempts != [True, True] or recovery.mac.renames != 2 or recovery.mac.actions:
             raise RuntimeError("The offline, stale-window and re-pair checks did not exercise the expected requests.")
-        if ui.deck.record_events != ["start", "stop", "prepareSend", "start", "dictationSend"]:
-            raise RuntimeError(f"Unexpected Mac recording actions for tap and hold: {ui.deck.record_events!r}")
-        if ui.pair_attempts != [True] or ui.deck.app_taps != 2 or ui.deck.chat_taps != 1 or ui.deck.actions:
+        if ui.mac.recordings != ["start", "stop", "prepareSend", "start", "dictationSend"]:
+            raise RuntimeError(f"Unexpected Mac recording actions for tap and hold: {ui.mac.recordings!r}")
+        if ui.pair_attempts != [True] or ui.mac.app_taps != 2 or ui.mac.chat_taps != 1 or ui.mac.actions:
             raise RuntimeError("Expected one UI pairing, one rejected first hop, and one successful retry.")
     print("Verified first-hop onboarding, pinned TLS, Keychain restore, independent sessions, and ordered hop/dictate.")
 
