@@ -488,7 +488,6 @@ final class DeckStore: ObservableObject {
     }
     func renameWindow(_ route: String, to name: String, source: TmuxSource) async throws {
         guard !name.isEmpty, name.unicodeScalars.count <= 128 else { throw DeckFailure("Use between 1 and 128 characters.") }
-        guard TmuxSource.sessionKey(from: route) != nil else { throw DeckFailure("Update bunnyhop on your Mac to confirm which window you’re renaming.") }
         guard active, connected else { throw DeckFailure("Reconnect to your Mac and try again.") }
         try await withCheckedThrowingContinuation { (end: CheckedContinuation<Void, Error>) in
             enqueue(route + "/rename", source: source, name: name) { end.resume(with: $0) }
@@ -522,14 +521,9 @@ final class DeckStore: ObservableObject {
                 let reply = try await connection.request(command.route, post: true, source: command.source?.tab,
                                                          session: command.source?.wireSession, body: command.name.map { ["name": $0] })
                 guard epoch == commandEpoch, active else { throw DeckFailure("The connection changed during the request.") }
-                if let expected = command.name {
-                    let route = String(command.route.dropLast("/rename".count))
-                    var observed = reply["name"] as? String
-                    if observed == nil {
-                        let confirmed = try await readState(connection, command.source ?? TmuxSource())
-                        observed = confirmed.windows.first { $0.id == route }?.name ?? confirmed.pinWindows?.first { $0.pinRoute == route }?.name
-                    }
-                    guard epoch == commandEpoch, observed == expected else { throw DeckFailure("Couldn’t confirm the window name. Try again.") }
+                // The Mac replies to a rename with the name tmux kept.
+                if let expected = command.name, reply["name"] as? String != expected {
+                    throw DeckFailure("Couldn’t confirm the window name. Try again.")
                 }
                 if awaitingFocus == DeckSnapshot.focusKey(command.route) {
                     focusDeadline = ProcessInfo.processInfo.systemUptime + 1.2
