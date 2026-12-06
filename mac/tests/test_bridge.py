@@ -270,27 +270,41 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(status["pinWindows"][3], {"pinRoute": "/tmux/41-100/$1:@4", "name": "shell",
                                                    "agentStatus": "busy", "agent": "program", "program": "python3"})
 
-    def test_iterm_tabs_report_claude_code_or_a_running_program_for_requested_buttons(self):
+    def test_iterm_tabs_report_an_agent_or_a_running_program_for_requested_buttons(self):
         deck = self.server.deck
-        claude_tab, program_tab, idle_tab, new_tab = (f"{n}BCDEFAB-0123-4567-89AB-CDEF12345678" for n in "ABCD")
-        deck.tabs = {claude_tab: {"tty": "/dev/ttys1"}, program_tab: {"tty": "/dev/ttys2"},
-                     idle_tab: {"tty": "/dev/ttys3"}}
+        claude_tab, program_tab, idle_tab, new_tab, codex_tab, quiet_codex_tab, reported_claude_tab = (
+            f"{n}BCDEFAB-0123-4567-89AB-CDEF12345678" for n in "ABCDEF0")
+        deck.tabs = {claude_tab: {"id": claude_tab, "tty": "/dev/ttys1"}, program_tab: {"id": program_tab, "tty": "/dev/ttys2"},
+                     idle_tab: {"id": idle_tab, "tty": "/dev/ttys3"}, codex_tab: {"id": codex_tab, "tty": "/dev/ttys5"},
+                     quiet_codex_tab: {"id": quiet_codex_tab, "tty": "/dev/ttys6"},
+                     reported_claude_tab: {"id": reported_claude_tab, "tty": "/dev/ttys7"}}
         deck.tabs_read_at = bridge.time.monotonic()
         def only(found):
-            return lambda ttys: {tty: value for tty, value in found.items() if tty in set(ttys)}
+            def read(keys):
+                keys = set(keys)
+                return {key: value for key, value in found.items() if key in keys}
+            return read
+        # iTerm reports Codex and Claude Code status. A stale status for a tab whose agent quit is ignored.
+        iterm = {codex_tab: "busy", reported_claude_tab: "waiting", program_tab: "idle"}
+        programs_found = {"/dev/ttys1": "claude", "/dev/ttys2": "python3", "/dev/ttys5": "codex", "/dev/ttys6": "codex",
+                          "/dev/ttys7": "claude"}
         with patch.object(deck, "state", side_effect=lambda *args: {"windows": []}), \
-             patch.object(deck.claude, "by_terminal", side_effect=only({"/dev/ttys1": "waiting"})) as claude, \
-             patch.object(deck.programs, "snapshot", side_effect=only({"/dev/ttys2": "python3"})) as programs, \
+             patch.object(deck.claude, "by_terminal", side_effect=only({"/dev/ttys1": "waiting", "/dev/ttys7": "busy"})) as claude, \
+             patch.object(deck.programs, "snapshot", side_effect=only(programs_found)) as programs, \
+             patch.object(deck.session_status, "snapshot", side_effect=only(iterm)) as reported, \
              patch.object(bridge, "Thread") as reader:
             self.assertNotIn("tabActivity", self.send("GET", "/state")[1])
             self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": "invalid"})[0], 400)
             reader.assert_not_called()
-            ids = ",".join((claude_tab, program_tab, idle_tab))
+            ids = ",".join((claude_tab, program_tab, idle_tab, codex_tab, quiet_codex_tab, reported_claude_tab))
             state = self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": ids})[1]
             self.assertEqual(state["tabActivity"], {
                 claude_tab.lower(): {"status": "waiting", "agent": "claude"},
-                program_tab.lower(): {"status": "busy", "agent": "program", "program": "python3"}})
-            self.assertEqual(claude.call_args.args[0].keys(), {"/dev/ttys1", "/dev/ttys2", "/dev/ttys3"})
+                program_tab.lower(): {"status": "busy", "agent": "program", "program": "python3"},
+                codex_tab.lower(): {"status": "busy", "agent": "codex"},
+                reported_claude_tab.lower(): {"status": "waiting", "agent": "claude"}})
+            self.assertEqual(claude.call_args.args[0].keys(), {f"/dev/ttys{n}" for n in (1, 2, 3, 5, 6, 7)})
+            self.assertEqual(set(reported.call_args.args[0]), {claude_tab, codex_tab, quiet_codex_tab, reported_claude_tab})
             self.assertEqual(programs.call_count, 1)
             reader.assert_not_called()
             # An unknown tab triggers at most one iTerm read every 15 seconds.

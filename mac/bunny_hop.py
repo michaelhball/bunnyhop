@@ -15,11 +15,11 @@ from typing import NamedTuple
 if __package__:
     from . import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
     from .dictation import Dictation
-    from .iterm_focus import ItermFocus, ScriptWorker
+    from .iterm_focus import ItermFocus, ScriptWorker, SessionStatus
 else:
     import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
     from dictation import Dictation
-    from iterm_focus import ItermFocus, ScriptWorker
+    from iterm_focus import ItermFocus, ScriptWorker, SessionStatus
 
 TARGET = re.compile(r"\$[0-9]+:@[0-9]+")
 RENAME = re.compile(r"/window/(" + TARGET.pattern + r")/rename")
@@ -98,6 +98,7 @@ class Deck:
         self.tabs_read_at = 0
         self.reading_tabs = Lock()
         self.focus = ItermFocus(ITERM_SCRIPT)
+        self.session_status = SessionStatus(ITERM_SCRIPT)
         self.mac_apps = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
         self.focus_observer = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
         self.claude = claude_activity.ClaudeActivity()
@@ -338,9 +339,10 @@ class Deck:
         return windows
 
     def tab_activity(self, ids):
-        """Return the status of each requested iTerm tab, by lowercase tab ID: Claude Code's or OpenCode's, or busy
+        """Return the status of each requested iTerm tab, by lowercase tab ID: the coding agent's status, or busy
         while another program runs."""
         tabs = {key.lower(): tab for key, tab in (self.tabs or {}).items()}
+        sessions = {key.lower(): key for key in self.tabs or {}}
         now = time.monotonic()
         stale = now - self.tabs_read_at > (15 if any(i not in tabs for i in ids) else 60)
         if stale and not self.reading_tabs.locked():
@@ -349,15 +351,24 @@ class Deck:
             Thread(target=self.read_tabs, daemon=True).start()
         ttys = {tabs[i]["tty"]: i for i in ids if i in tabs}
         claude = self.claude.by_terminal(ttys)
-        programs = self.programs.snapshot(tty for tty in ttys if tty not in claude)
-        activity = {ttys[tty]: {"status": status, "agent": "claude"} for tty, status in claude.items()}
-        for tty, program in programs.items():
-            if program == "opencode":
+        programs = self.programs.snapshot(ttys)
+        # Claude Code and Codex report their status to iTerm. iTerm keeps a status after the agent quits, so it
+        # counts only while the agent runs in front.
+        agents = {tty for tty, program in programs.items() if program in ("claude", "codex")}
+        reported = self.session_status.snapshot([sessions[ttys[tty]] for tty in agents])
+        activity = {}
+        for tty, key in ttys.items():
+            program, session = programs.get(tty), sessions[key]
+            if tty in agents and session in reported:
+                activity[key] = {"status": reported[session], "agent": program}
+            elif tty in claude:
+                activity[key] = {"status": claude[tty], "agent": "claude"}
+            elif program == "opencode":
                 # OpenCode names its session in the terminal title, which iTerm reports as the tab's name.
-                status = self.opencode.by_title(tabs[ttys[tty]].get("name", "")) or "idle"
-                activity[ttys[tty]] = {"status": status, "agent": "opencode"}
-            elif program not in terminal_activity.OWN_STATUS:
-                activity[ttys[tty]] = {"status": "busy", "agent": "program", "program": program}
+                activity[key] = {"status": self.opencode.by_title(tabs[key].get("name", "")) or "idle",
+                                 "agent": "opencode"}
+            elif program and program not in terminal_activity.OWN_STATUS:
+                activity[key] = {"status": "busy", "agent": "program", "program": program}
         return activity
 
     def read_tabs(self):

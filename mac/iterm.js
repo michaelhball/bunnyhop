@@ -94,7 +94,26 @@ function accessTab(argv) {
     return JSON.stringify(tabs);
 }
 
+// Read iTerm's own session status for the requested sessions. Coding agents such as Claude Code and Codex set it:
+// working, waiting, done, error, background, or idle. Sessions without a status are left out.
+function sessionStatuses(ids) {
+    const app = Application("com.googlecode.iterm2");
+    if (!app.running()) return {};
+    const wanted = new Set(ids);
+    const windows = app.windows.id();
+    const statuses = {};
+    app.windows.tabs.sessions.id().forEach((tabs, w) => tabs.forEach((sessions, t) => sessions.forEach(id => {
+        if (!wanted.has(id)) return;
+        try {
+            const status = app.windows.byId(windows[w]).tabs[t].sessions.byId(id).variable({named: "status"});
+            if (typeof status === "string" && status) statuses[id] = status;
+        } catch (_) { /* The tab closed or moved while it was read. */ }
+    })));
+    return statuses;
+}
+
 function handleRequest(request) {
+    if (request && request.op === "statuses") return {statuses: sessionStatuses(request.ids)};
     return {tty: accessTab(request)};
 }
 

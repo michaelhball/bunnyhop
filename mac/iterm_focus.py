@@ -3,7 +3,13 @@ import json
 from pathlib import Path
 import select
 import subprocess
-from threading import RLock
+import time
+from threading import Lock, RLock, Thread
+
+# iTerm's session status, as the deck shows it. "background" means the agent's turn ended while work it started
+# still runs. "done" and "error" stay until someone looks at the session.
+ITERM_STATUS = {"working": "busy", "background": "busy", "waiting": "waiting", "error": "waiting",
+                "done": "idle", "idle": "idle"}
 
 
 class ScriptWorker:
@@ -65,6 +71,47 @@ class ScriptWorker:
         if "error" in result:
             raise ValueError(result["error"])
         return result
+
+
+class SessionStatus:
+    """Read iTerm's own status of the requested sessions in the background, at most once a second, so tab buttons
+    never wait for iTerm."""
+
+    def __init__(self, script):
+        self.worker = ScriptWorker(script)
+        self.lock = Lock()
+        self.reading = False
+        self.read_at = float("-inf")
+        self.ids = frozenset()
+        self.statuses = {}
+
+    def snapshot(self, ids):
+        """Return the deck status of each requested session that iTerm reports a status for."""
+        ids = frozenset(ids)
+        if not ids:
+            return {}
+        with self.lock:
+            age = time.monotonic() - self.read_at
+            if not self.reading and (age >= 1 or not ids <= self.ids):
+                self.reading = True
+                Thread(target=self._read, args=(ids,), daemon=True).start()
+            if age > 4:
+                return {}
+            return {key: status for key, status in self.statuses.items() if key in ids}
+
+    def _read(self, ids):
+        statuses = {}
+        try:
+            found = self.worker.call({"op": "statuses", "ids": sorted(ids)}, timeout=2).get("statuses")
+            if isinstance(found, dict):
+                statuses = {key: ITERM_STATUS[value] for key, value in found.items() if value in ITERM_STATUS}
+        except ValueError:
+            pass  # iTerm is closed, slow, or older than its session status feature.
+        finally:
+            with self.lock:
+                self.statuses, self.ids = statuses, ids
+                self.read_at = time.monotonic()
+                self.reading = False
 
 
 class ItermFocus(ScriptWorker):
