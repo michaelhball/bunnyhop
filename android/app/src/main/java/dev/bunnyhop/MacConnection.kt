@@ -122,7 +122,8 @@ class MacConnection private constructor(private val url: String, private val tok
     }
 
     fun request(path: String, post: Boolean = false, source: String = "", body: JSONObject? = null,
-                tmuxSession: String = "", codexIDs: List<String> = emptyList(), focusApps: List<String> = emptyList()): JSONObject {
+                tmuxSession: String = "", codexIDs: List<String> = emptyList(), claudeCodeIDs: List<String> = emptyList(),
+                focusApps: List<String> = emptyList()): JSONObject {
         require(Pairing.canContactOnLan(host)) { "Connect to the Mac’s local network and retry." }
         require(path.length <= 1024 && path.startsWith("/") && !path.contains("//") &&
             !path.contains("..") && path.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "/-.@\$_:" }) {
@@ -151,6 +152,10 @@ class MacConnection private constructor(private val url: String, private val tok
             }
             if (path == "/state" && codexIDs.isNotEmpty()) {
                 conn.setRequestProperty("X-Bunny-Hop-Codex", if (codexIDs.size > 96) "all" else codexIDs.joinToString(","))
+            }
+            if (path == "/state" && claudeCodeIDs.isNotEmpty()) {
+                conn.setRequestProperty("X-Bunny-Hop-Claude-Code",
+                    if (claudeCodeIDs.size > 96) "all" else claudeCodeIDs.joinToString(","))
             }
             if (source.isNotEmpty()) conn.setRequestProperty("X-Bunny-Hop-Source", source)
             if (tmuxSession.isNotEmpty()) conn.setRequestProperty("X-Bunny-Hop-Session", tmuxSession)

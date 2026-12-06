@@ -19,8 +19,9 @@ struct DeckPin: Codable, Identifiable, Equatable {
     let route: String
     var source: TmuxSource?
 
-    var codexChatID: UUID? {
-        let prefix = "/chat/codex/"
+    var codexChatID: UUID? { routeID("/chat/codex/") }
+    var claudeCodeSessionID: UUID? { routeID("/chat/claude-code/") }
+    private func routeID(_ prefix: String) -> UUID? {
         guard route.hasPrefix(prefix) else { return nil }
         return UUID(uuidString: String(route.dropFirst(prefix.count)))
     }
@@ -121,6 +122,7 @@ struct DeckSnapshot: Decodable, Equatable {
     var windows: [LiveWindow] = []
     var pinWindows: [PinWindow]?
     var codexActivity: [String: String]?
+    var claudeCodeActivity: [String: String]?
     var notice: String?
     var needsTmuxClient: Bool?
     var dictationControl: Bool?

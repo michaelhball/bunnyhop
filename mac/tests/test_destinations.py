@@ -57,6 +57,34 @@ class DestinationsTest(unittest.TestCase):
             self.assertEqual(rows[1]["project"], "Bunny project")
             self.assertEqual(rows[2]["name"], "Guardian review")  # a real user's chosen title
 
+    def test_claude_code_sessions_follow_the_app_sidebar_and_report_their_engine_status(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(conversations, "CLAUDE_APP", Path(temp)):
+            app = Path(temp)
+            ids = [str(UUID(int=n)) for n in range(1, 6)]
+            recent, older, untitled, archived, other_account = ids
+            def session(account, key, **record):
+                folder = app / "claude-code-sessions" / account / "org"
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / f"local_{key}.json").write_text(json.dumps({"sessionId": "local_" + key, **record}))
+            session("me", recent, title="Fix login", cwd="/w/.claude/worktrees/x", originCwd="/w/atlas",
+                    lastActivityAt=30, cliSessionId="ENGINE-1")
+            session("me", older, title="Docs", cwd="/w/docs", lastActivityAt=10, cliSessionId="engine-2")
+            session("me", untitled, title=" ", cwd="/w/api", lastActivityAt=20, cliSessionId="engine-3")
+            session("me", archived, title="Old", cwd="/w/old", lastActivityAt=40, isArchived=True, cliSessionId="engine-4")
+            session("someone", other_account, title="Theirs", cwd="/w/x", lastActivityAt=50, cliSessionId="engine-5")
+            (app / "claude-code-sessions" / "me" / "org" / "local_not-a-session.json").write_text("{}")
+            (app / "claude-code-sessions" / "me" / "org" / f"local_{UUID(int=9)}.json").write_text("not json")
+            (app / "config.json").write_text(json.dumps({"lastKnownAccountUuid": "me"}))
+            self.assertEqual(conversations.recent_claude_code(), [
+                {"id": recent, "name": "Fix login", "project": "atlas"},
+                {"id": untitled, "name": "Untitled session", "project": "api"},
+                {"id": older, "name": "Docs", "project": "docs"}])
+            (app / "config.json").write_text("{}")
+            self.assertEqual(len(conversations.recent_claude_code()), 4)
+            states = {"engine-1": "busy", "engine-2": "waiting", "engine-4": "busy", "engine-9": "idle"}
+            self.assertEqual(conversations.claude_code_activity(None, states), {recent: "busy", older: "waiting"})
+            self.assertEqual(conversations.claude_code_activity({older, untitled}, states), {older: "waiting"})
+
     def test_slack_only_accepts_channel_targets(self):
         team = lambda: "T111"
         for link in ["https://app.slack.com/client/T111/C222", "slack://channel?team=T111&id=C222",

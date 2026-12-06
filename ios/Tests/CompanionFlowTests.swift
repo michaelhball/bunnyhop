@@ -64,6 +64,9 @@ final class CompanionFlowTests: XCTestCase {
         store.addPin(pin, to: page)
         let chat = DeckPin(name: "Design review", kind: "Codex chat", route: "/chat/codex/CAFECAFE-1111-4111-8111-0123456789AB")
         store.addPin(chat, to: page)
+        let session = DeckPin(name: "Release notes", kind: "Claude Code session",
+                              route: "/chat/claude-code/C0DEC0DE-2222-4222-8222-0123456789AB")
+        store.addPin(session, to: page)
         // A fresh store uses both the Keychain credentials and the saved mixed page.
         let reopened = DeckStore(defaults: defaults)
         XCTAssertEqual(reopened.page?.source, work)
@@ -76,6 +79,8 @@ final class CompanionFlowTests: XCTestCase {
         XCTAssertEqual(reopened.activity(for: pin), AgentActivity(agent: "claude", status: "waiting"))
         XCTAssertEqual(reopened.activity(for: chat), AgentActivity(agent: "codex", status: "busy"))
         XCTAssertEqual(chat.appID, "com.openai.codex")
+        XCTAssertEqual(reopened.activity(for: session), AgentActivity(agent: "claude", status: "waiting"))
+        XCTAssertEqual(session.appID, "com.anthropic.claudefordesktop")
         reopened.tap(pin.route, source: pin.source)
         reopened.tap("/mic")
         try await waitUntil { reopened.snapshot.notice == "Fixture hop then dictate complete." }

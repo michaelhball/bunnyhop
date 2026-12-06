@@ -11,7 +11,10 @@ UUID = r"[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}"
 ROUTES = {
     "codex": ("com.openai.codex", "codex://threads/"),
     "claude": ("com.anthropic.claudefordesktop", "claude://claude.ai/chat/"),
+    # The Claude app opens one of its own Claude Code sessions from this link, as its Dock menu does.
+    "claude-code": ("com.anthropic.claudefordesktop", "claude://code/continue?session=local_"),
 }
+CLAUDE_APP = Path.home() / "Library" / "Application Support" / "Claude"
 
 
 def chat_target(link):
@@ -217,3 +220,56 @@ def recent_codex():
     except (OSError, ValueError, sqlite3.Error) as error:
         raise ValueError("Codex chat metadata is unavailable. Reopen Codex and refresh the list.") from error
     return _ordered_chats(rows, index, sidebar, orders, root)
+
+
+@lru_cache(maxsize=4096)
+def _claude_code_record(path, stamp):
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _claude_code_records(account=None):
+    """Yield (ID, record) for the Claude app's local Claude Code sessions. The records hold titles,
+    folders and IDs. The transcripts live elsewhere and are never opened."""
+    root = CLAUDE_APP / "claude-code-sessions"
+    folders = [root / account] if account and (root / account).is_dir() else [root]
+    for folder in folders:
+        for path in folder.glob("**/local_*.json"):
+            match = re.fullmatch("local_(" + UUID + r")\.json", path.name, re.ASCII)
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            record = match and _claude_code_record(path, (info.st_mtime_ns, info.st_size))
+            if record and record.get("isArchived") is not True:
+                yield match[1].lower(), record
+
+
+def recent_claude_code():
+    """List the Claude app's Claude Code sessions in the order of its default sidebar: latest activity first."""
+    try:
+        account = json.loads((CLAUDE_APP / "config.json").read_text()).get("lastKnownAccountUuid")
+    except (OSError, ValueError, AttributeError):
+        account = None
+    rows = []
+    for key, record in _claude_code_records(account if isinstance(account, str) else None):
+        title, folder, activity = record.get("title"), record.get("originCwd") or record.get("cwd"), record.get("lastActivityAt")
+        rows.append((activity if type(activity) in (int, float) else 0, key, {
+            "id": key, "name": title.strip()[:240] if isinstance(title, str) and title.strip() else "Untitled session",
+            "project": Path(folder).name[:128] if isinstance(folder, str) else ""}))
+    rows.sort(key=lambda row: (-row[0], row[1]))
+    return [session for _, _, session in rows[:2000]]
+
+
+def claude_code_activity(wanted, states):
+    """Map Claude app session IDs to the status of the Claude Code process that runs each session.
+    The app starts that process when a session opens, and it reports to Claude Code's session list."""
+    activity = {}
+    for key, record in _claude_code_records():
+        engine = record.get("cliSessionId")
+        if (wanted is None or key in wanted) and isinstance(engine, str) and (status := states.get(engine.lower())):
+            activity[key] = status
+    return activity

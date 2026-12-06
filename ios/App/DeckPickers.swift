@@ -156,6 +156,7 @@ private struct MacAppTargets: View {
     @State private var problem = ""
     @State private var readingLink = false
     @State private var chatSearch = ""
+    @State private var sessionSearch = ""
     @State private var tabSearch = ""
     private var route: String { "/apps/" + app.id }
     private var chatKind: String? {
@@ -235,7 +236,31 @@ private struct MacAppTargets: View {
                         }, extra: { EmptyView() })
                         .searchable(text: $chatSearch, prompt: "Chat or project")
                     } label: { Text("Choose a Codex chat") }
-                } else { clipboard(kind) }
+                } else {
+                    NavigationLink {
+                        RemoteList(title: "Claude Code sessions",
+                                   empty: sessionSearch.isEmpty ? "No Claude Code sessions found." : "No matching sessions.",
+                                   filter: { (rows: [MacEntry]) in rows.filter { session in
+                                       sessionSearch.isEmpty || session.name.localizedCaseInsensitiveContains(sessionSearch)
+                                           || (session.project ?? "").localizedCaseInsensitiveContains(sessionSearch)
+                                   } }, load: {
+                            try await store.entries("/chats/claude-code").filter { UUID(uuidString: $0.id) != nil }
+                        }, item: { session in
+                            Button {
+                                add(DeckPin(name: session.name, kind: "Claude Code session", route: "/chat/claude-code/" + session.id))
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(session.name).foregroundColor(.primary)
+                                    if let project = session.project, !project.isEmpty {
+                                        Text(project).font(HopFont.text(.footnote)).foregroundColor(.secondary)
+                                    }
+                                }
+                            }
+                        }, extra: { EmptyView() })
+                        .searchable(text: $sessionSearch, prompt: "Session or folder")
+                    } label: { Text("Choose a Claude Code session") }
+                    clipboard(kind)
+                }
             }
         }
         .navigationTitle(app.name).navigationBarTitleDisplayMode(.inline)

@@ -218,6 +218,9 @@ class Deck:
         if client and INSTANCE.fullmatch(client.instance) and TARGET.fullmatch(client.target):
             routes.insert(0, f"/tmux/{client.instance}/{client.target}")
 
+    def claude_code_activity(self, wanted):
+        return conversations.claude_code_activity(wanted, self.claude.by_session())
+
     def focus_routes(self, details):
         routes, tty = self.foreground(details)
         if tty and "tmux" in details:
@@ -520,6 +523,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == "/focus":
                     return self.reply(200, {"focusRoutes": self.server.deck.focus_routes(details.split(","))})
                 wanted = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Codex", []))
+                sessions = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Claude-Code", []))
                 if details:
                     state = self.server.deck.state(source, session, focus=details.split(","))
                     state["focusPolling"] = True
@@ -527,6 +531,8 @@ class Handler(BaseHTTPRequestHandler):
                     state = self.server.deck.state(source, session)
                 if wanted is None or wanted:
                     state["codexActivity"] = self.server.deck.codex.snapshot(wanted)
+                if sessions is None or sessions:
+                    state["claudeCodeActivity"] = self.server.deck.claude_code_activity(sessions)
                 self.reply(200, state)
             elif self.path == "/apps" or self.path.startswith("/apps/"):
                 self.reply(200, self.server.deck.mac_target(self.path, listing=True))
@@ -544,6 +550,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, target)
             elif self.path == "/chats/codex":
                 self.reply(200, {"items": conversations.recent_codex()})
+            elif self.path == "/chats/claude-code":
+                self.reply(200, {"items": conversations.recent_claude_code()})
             elif self.path == "/chats/clipboard":
                 self.reply(200, conversations.chat_target(run("pbpaste")))
             elif self.path == "/tabs":

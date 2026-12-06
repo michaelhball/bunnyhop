@@ -102,13 +102,16 @@ final class MacConnection {
     }
 
     func request(_ path: String, post: Bool = false, source: String? = nil, session: String? = nil,
-                 body: [String: String]? = nil, codexIDs: [UUID] = [], focusApps: [String] = []) async throws -> [String: Any] {
+                 body: [String: String]? = nil, codexIDs: [UUID] = [], claudeCodeIDs: [UUID] = [],
+                 focusApps: [String] = []) async throws -> [String: Any] {
         guard path != "/pair" else { throw ConnectionError("Open the pairing screen to pair with a Mac.") }
-        return try await send(path, post: post, source: source, session: session, body: body, pairing: false, codexIDs: codexIDs, focusApps: focusApps)
+        return try await send(path, post: post, source: source, session: session, body: body, pairing: false, codexIDs: codexIDs,
+                              claudeCodeIDs: claudeCodeIDs, focusApps: focusApps)
     }
 
     private func send(_ path: String, post: Bool, source: String?, session: String?, body: [String: String]?,
-                      pairing: Bool, codexIDs: [UUID] = [], focusApps: [String] = []) async throws -> [String: Any] {
+                      pairing: Bool, codexIDs: [UUID] = [], claudeCodeIDs: [UUID] = [],
+                      focusApps: [String] = []) async throws -> [String: Any] {
         let routes = CharacterSet(charactersIn: "/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.@$_:")
         guard PairingInvite.canContactOnLAN(record.host) else {
             throw ConnectionError("Connect this device to your Mac’s local network and try again.")
@@ -135,9 +138,10 @@ final class MacConnection {
             let value = ids.joined(separator: ",")
             request.setValue(value.utf8.count <= 4096 ? value : "app", forHTTPHeaderField: "X-Bunny-Hop-Focus")
         }
-        if path == "/state", !codexIDs.isEmpty {
-            let ids = codexIDs.count > 96 ? "all" : codexIDs.map { $0.uuidString.lowercased() }.joined(separator: ",")
-            request.setValue(ids, forHTTPHeaderField: "X-Bunny-Hop-Codex")
+        for (field, ids) in [("X-Bunny-Hop-Codex", codexIDs), ("X-Bunny-Hop-Claude-Code", claudeCodeIDs)]
+        where path == "/state" && !ids.isEmpty {
+            request.setValue(ids.count > 96 ? "all" : ids.map { $0.uuidString.lowercased() }.joined(separator: ","),
+                             forHTTPHeaderField: field)
         }
         if path == "/pair" || path == "/state" {
             let (name, model) = await MainActor.run { (UIDevice.current.name, UIDevice.current.model) }

@@ -40,6 +40,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val codexChatRoute = Regex("/chat/codex/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
+private val claudeCodeRoute = Regex("/chat/claude-code/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
+private const val claudeApp = "com.anthropic.claudefordesktop"
+private const val claudeCodeChoice = "Choose a Claude Code session…"
 
 class DeckActivity : Activity() {
     private val paper = Color.rgb(25, 22, 30)
@@ -102,7 +105,9 @@ class DeckActivity : Activity() {
     private val windowTiles = mutableMapOf<String, WindowTile>()
     private val pinnedWindows = mutableMapOf<String, TmuxTile>()
     private val pinnedChats = mutableMapOf<String, ActivityTile>()
+    private val pinnedSessions = mutableMapOf<String, ActivityTile>()
     private var chatStates: JSONObject? = null
+    private var sessionStates: JSONObject? = null
     private lateinit var dictate: Button
     private var columns = 1
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
@@ -557,21 +562,23 @@ class DeckActivity : Activity() {
         route.startsWith("/apps/") -> route.removePrefix("/apps/").substringBefore('/')
         route.startsWith("/slack/") -> "com.tinyspeck.slackmacgap"
         route.startsWith("/chat/codex/") -> "com.openai.codex"
-        route.startsWith("/chat/claude/") -> "com.anthropic.claudefordesktop"
+        route.startsWith("/chat/claude/") || route.startsWith("/chat/claude-code/") -> claudeApp
         route.startsWith("/tab/") || route.startsWith("/tmux/") -> "com.googlecode.iterm2"
         else -> ""
     }
 
     private fun renderPins() {
-        pinnedWindows.clear(); pinnedChats.clear()
+        pinnedWindows.clear(); pinnedChats.clear(); pinnedSessions.clear()
         pinTiles = if (page < 0) emptyList() else deck.pins(page).objects().mapIndexed { index, entry ->
             val route = entry.string("route")
             val name = entry.string("label")
             val kind = entry.string("kind")
             val chatID = codexChatRoute.matchEntire(route)?.groupValues?.get(1)?.lowercase()
+            val sessionID = claudeCodeRoute.matchEntire(route)?.groupValues?.get(1)?.lowercase()
             val tile = when {
                 route.startsWith("/tmux/") -> TmuxTile()
                 chatID != null -> ActivityTile("Codex")
+                sessionID != null -> ActivityTile("Claude")
                 else -> Tile()
             }.apply {
                 contentDescription = "$name, $kind"
@@ -594,9 +601,9 @@ class DeckActivity : Activity() {
                 }
                 tile.addView(icon, params(dp(36), dp(36)).apply { marginEnd = dp(8) })
                 val title = tileTitle().apply { text = name }
-                val labels = if (tile is ActivityTile && chatID != null) {
+                val labels = if (tile is ActivityTile && (chatID ?: sessionID) != null) {
                     tile.describeAs("$name, $kind")
-                    pinnedChats[chatID] = tile
+                    if (chatID != null) pinnedChats[chatID] = tile else pinnedSessions[sessionID!!] = tile
                     column().apply { addView(title); addView(tile.activityLabel) }
                 } else title
                 tile.addView(labels, params(0, -2).apply { weight = 1f })
@@ -618,6 +625,9 @@ class DeckActivity : Activity() {
     private fun updatePinnedActivity() {
         for ((id, tile) in pinnedChats) {
             tile.showActivity(AgentStatus.parse(chatStates?.string(id).orEmpty()))
+        }
+        for ((id, tile) in pinnedSessions) {
+            tile.showActivity(AgentStatus.parse(sessionStates?.string(id).orEmpty()))
         }
         for ((route, tile) in pinnedWindows) {
             tile.showActivity(agentStatus(pinState[route]), agentName(pinState[route]))
@@ -1212,7 +1222,7 @@ class DeckActivity : Activity() {
             choices.addAll(listOf("Pin current channel…", "Use a copied channel link…"))
         }
         if (id == "com.openai.codex") choices.add("Choose a Codex chat…")
-        if (id == "com.anthropic.claudefordesktop") choices.add("Choose a chat…")
+        if (id == claudeApp) choices.addAll(listOf(claudeCodeChoice, "Choose a chat…"))
         menu(name, choices) { i -> when (i) {
             0 -> add(target, name, "Mac app", route)
             1 -> load(route) { result ->
@@ -1233,6 +1243,7 @@ class DeckActivity : Activity() {
                     }
                 }
                 id == "com.openai.codex" -> codexChats(target)
+                choices[i] == claudeCodeChoice -> claudeCodeSessions(target)
                 id == "com.tinyspeck.slackmacgap" -> {
                     val view = slackViews.getOrNull(i - 2)
                     if (view != null) add(target, view.first.replaceFirstChar(Char::uppercase), "Slack", "/slack/" + view.second)
@@ -1249,6 +1260,13 @@ class DeckActivity : Activity() {
         searchableTargets("Codex chats", "Chat or project", "No matching chats",
             result.getJSONArray("items").objects(), "project") { chat ->
             add(target, chat.string("name"), "Codex chat", "/chat/codex/" + chat.string("id"))
+        }
+    }
+
+    private fun claudeCodeSessions(target: Int) = load("/chats/claude-code") { result ->
+        searchableTargets("Claude Code sessions", "Session or folder", "No matching sessions",
+            result.getJSONArray("items").objects(), "project") { session ->
+            add(target, session.string("name"), "Claude Code session", "/chat/claude-code/" + session.string("id"))
         }
     }
 
@@ -1585,6 +1603,7 @@ class DeckActivity : Activity() {
         reading = true
         val session = generation; val version = revision; val selected = source
         val chats = pinnedChats.keys.toList()
+        val sessions = pinnedSessions.keys.toList()
         val focusApps = mutableSetOf("app")
         if (deck.live(page)) focusApps.add("com.googlecode.iterm2")
         visibleRoutes.filter { !it.startsWith("/apps/") || it.count { c -> c == '/' } >= 3 }
@@ -1592,7 +1611,8 @@ class DeckActivity : Activity() {
         reader.execute {
             val result = runCatching {
                 connection.request("/state", source = selected.tabId,
-                    tmuxSession = selected.sessionKey.ifEmpty { "auto" }, codexIDs = chats, focusApps = focusApps.toList())
+                    tmuxSession = selected.sessionKey.ifEmpty { "auto" }, codexIDs = chats,
+                    claudeCodeIDs = sessions, focusApps = focusApps.toList())
             }
             ui.post {
                 reading = false
@@ -1639,6 +1659,7 @@ class DeckActivity : Activity() {
         focusRoutes = if (focus == null) emptyList() else (0 until focus.length()).map(focus::optString)
         updateFocus()
         chatStates = data.optJSONObject("codexActivity")
+        sessionStates = data.optJSONObject("claudeCodeActivity")
         val snapshot = list.toString() + (pinWindows?.toString() ?: "") + reportedKey
         if (previous != snapshot) {
             previous = snapshot
@@ -1693,6 +1714,7 @@ class DeckActivity : Activity() {
             previous = ""
             pinState = emptyMap()
             chatStates = null
+            sessionStates = null
             windowTiles.values.forEach { it.showActivity(null) }
             updatePinnedActivity()
         }

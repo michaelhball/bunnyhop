@@ -293,7 +293,11 @@ def run():
         chat = {"id": "cccccccc-1111-4111-8111-0123456789ab", "name": "Design review", "pinned": True}
         chat_states = {}
         deck.codex.snapshot.side_effect = lambda wanted: {k: v for k, v in chat_states.items() if k in wanted}
+        session = {"id": "dddddddd-2222-4222-8222-0123456789ab", "name": "Release notes", "project": "atlas"}
+        session_states = {}
+        deck.claude_code_activity.side_effect = lambda wanted: {k: v for k, v in session_states.items() if k in wanted}
         with patch("mac.conversations.recent_codex", return_value=[chat]), \
+             patch("mac.conversations.recent_claude_code", return_value=[session]), \
              EmulatorLANServer(("127.0.0.1", 0), context, devices, deck) as server:
             server.RequestHandlerClass = PairingHandler
             server.reused_state_socket = threading.Event()
@@ -682,6 +686,19 @@ def run():
                 tap(label + ", Codex Ready")
                 wait_for_text("Connected to Mac")
                 deck.action.assert_any_call("/chat/codex/" + chat["id"], None, None)
+                apps[:] = [{"id": "com.anthropic.claudefordesktop", "name": "Claude", "running": True}]
+                tap("Add a button")
+                tap("Mac app or window")
+                tap("Claude")
+                tap("Choose a Claude Code session…")
+                tap(session["name"])
+                session_label = session["name"] + ", Claude Code session"
+                wait_for_text(session_label)
+                session_states[session["id"]] = "waiting"
+                tap(session_label + ", Claude Needs input")
+                wait_for_text("Connected to Mac")
+                deck.action.assert_any_call("/chat/claude-code/" + session["id"], None, None)
+                apps[:] = [{"id": "com.openai.codex", "name": "Codex", "running": True}]
                 chat_states.clear()
                 wait_for_text(label)
                 chat_states[chat["id"]] = "busy"

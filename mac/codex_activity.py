@@ -37,7 +37,7 @@ def watch_ids(headers):
         return None
     ids = headers[0].lower().split(",")
     if len(headers) != 1 or len(ids) > 96 or not all(re.fullmatch(conversations.UUID, s, re.ASCII) for s in ids):
-        raise ValueError("Invalid Codex chat selection")
+        raise ValueError("Invalid chat selection")
     return frozenset(ids)
 
 

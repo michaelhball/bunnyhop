@@ -26,6 +26,7 @@ COMPLETE = "Fixture hop then dictate complete."
 FIRST_APP = "/apps/org.example.Notes"
 CHAT = "cafecafe-1111-4111-8111-0123456789ab"
 CHAT_ROUTE = "/chat/codex/" + CHAT
+SESSION = "c0dec0de-2222-4222-8222-0123456789ab"
 MIC = re.compile(r"/mic/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(start|start-send|keep|stop|finish)")
 
 
@@ -50,6 +51,10 @@ class FixtureDeck:
         assert wanted == {CHAT}
         with self.lock:
             return {CHAT: "idle" if self.actions or self.chat_taps else "busy"}
+
+    def claude_code_activity(self, wanted):
+        assert wanted == {SESSION}
+        return {SESSION: "waiting"}
 
     def mac_target(self, path, listing=False):
         assert path == "/apps" and listing

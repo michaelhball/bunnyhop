@@ -72,6 +72,27 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(self.send("GET", "/state", headers=headers)[1]["codexActivity"], {chat: "busy"})
             snapshot.assert_called_once_with({chat})
 
+    def test_claude_code_sessions_list_open_and_report_status_for_requested_buttons(self):
+        session = "abcdefab-0123-4567-89ab-cdef12345678"
+        listed = [{"id": session, "name": "Fix login", "project": "atlas"}]
+        with patch.object(self.server.deck, "state", side_effect=lambda *args: {"windows": []}), \
+             patch.object(bridge.conversations, "recent_claude_code", return_value=listed), \
+             patch.object(self.server.deck.claude, "by_session", return_value={"engine": "waiting"}), \
+             patch.object(bridge.conversations, "claude_code_activity", return_value={session: "waiting"}) as activity, \
+             patch.object(self.server.deck.mac_apps, "call") as worker:
+            self.assertEqual(self.send("GET", "/chats/claude-code"), (200, {"items": listed}))
+            self.assertNotIn("claudeCodeActivity", self.send("GET", "/state")[1])
+            self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Claude-Code": "invalid"})[0], 400)
+            activity.assert_not_called()
+            state = self.send("GET", "/state", headers={"X-Bunny-Hop-Claude-Code": session.upper()})[1]
+            self.assertEqual(state["claudeCodeActivity"], {session: "waiting"})
+            activity.assert_called_once_with({session}, {"engine": "waiting"})
+            self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Claude-Code": "all"})[0], 200)
+            activity.assert_called_with(None, {"engine": "waiting"})
+            self.assertEqual(self.send("POST", "/chat/claude-code/" + session)[0], 200)
+            worker.assert_called_once_with({"op": "chat", "app": "com.anthropic.claudefordesktop",
+                                            "url": "claude://code/continue?session=local_" + session})
+
     def test_action_rechecks_pairing_when_it_reaches_the_front_of_the_queue(self):
         with patch.object(bridge.Handler, "authorized", side_effect=[True, False]), \
              patch.object(self.server.deck, "action") as action:
