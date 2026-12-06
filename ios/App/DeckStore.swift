@@ -13,6 +13,8 @@ final class DeckStore: ObservableObject {
     @Published private(set) var connectionID = 0
     @Published private(set) var connectionNotice = ""
     @Published var actionNotice = ""
+    /// A tapped button whose tab, window, or session the Mac no longer finds. The deck offers to pick it again.
+    @Published var missingTarget: MissingTarget?
     @Published private(set) var macNotice = ""
 
     @Published var holdToDictate: Bool {
@@ -198,6 +200,18 @@ final class DeckStore: ObservableObject {
     }
     func addPin(_ pin: DeckPin, to id: UUID) {
         changePage(id) { if !($0.pins.contains { $0.route == pin.route }) { $0.pins.append(pin) } }
+    }
+    /// Point a button at a new target, keeping its name and place. Refuse a target another button on the page has.
+    func replacePin(_ pin: UUID, on page: UUID, with target: DeckPin) -> Bool {
+        var replaced = false
+        changePage(page) { value in
+            guard let index = value.pins.firstIndex(where: { $0.id == pin }),
+                  !value.pins.contains(where: { $0.id != pin && $0.route == target.route }) else { return }
+            let old = value.pins[index]
+            value.pins[index] = DeckPin(id: old.id, name: old.name, kind: target.kind, route: target.route, source: target.source)
+            replaced = true
+        }
+        return replaced
     }
     func renamePin(_ pin: UUID, on page: UUID, to name: String) {
         changePage(page) { value in
@@ -457,7 +471,16 @@ final class DeckStore: ObservableObject {
             if guided { self.firstHopSending = false }
             guard self.commandEpoch == epoch else { return }
             switch result {
-            case .failure(let failure): self.actionNotice = failure.localizedDescription
+            case .failure(let failure):
+                // The Mac reports 410 when the button's tab, window, or session is gone.
+                if (failure as? MacHTTPError)?.status == 410, let pinID,
+                   let page = self.layout.pages.first(where: { $0.pins.contains { $0.id == pinID } }),
+                   let pin = page.pins.first(where: { $0.id == pinID }) {
+                    self.actionNotice = ""
+                    self.missingTarget = MissingTarget(page: page.id, pin: pin, problem: failure.localizedDescription)
+                } else {
+                    self.actionNotice = failure.localizedDescription
+                }
             case .success where guided && self.layout.firstHop?.pinID == pinID:
                 self.layout.firstHop = nil; self.persist()
                 self.actionNotice = "First hop complete. Use + to add another button."

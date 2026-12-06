@@ -91,15 +91,45 @@ struct SourcePicker: View {
 struct AddPinView: View {
     @ObservedObject var store: DeckStore
     let pageID: UUID
+    /// A button whose target is picked again. The choice replaces its target and keeps its name and place.
+    var replacing: DeckPin? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var draft: DraftPin?
     @State private var addedDraft = false
     private var page: DeckPage? { store.layout.pages.first { $0.id == pageID } }
-    private func add(_ pin: DeckPin) { store.addPin(pin, to: pageID); dismiss() }
+    private func add(_ pin: DeckPin) {
+        if let replacing {
+            if !store.replacePin(replacing.id, on: pageID, with: pin) {
+                store.actionNotice = "Another button on this page already opens that."
+            }
+        } else {
+            store.addPin(pin, to: pageID)
+        }
+        dismiss()
+    }
+    /// Ask for a new button's name. A button picked again keeps its own name.
+    private func edit(_ item: DraftPin) {
+        if let replacing { add(DeckPin(name: replacing.name, kind: item.kind, route: item.route)) } else { draft = item }
+    }
+    /// The app a picked-again window or browser tab button belongs to, so its list opens in one tap.
+    private var replacingApp: MacEntry? {
+        guard let replacing else { return nil }
+        let parts = replacing.route.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[1] == "apps", safeID(String(parts[2])) else { return nil }
+        let tab = parts[3].hasPrefix("tab_")
+        let name = replacing.kind.hasSuffix(tab ? " tab" : " window") ? String(replacing.kind.dropLast(tab ? 4 : 7)) : replacing.kind
+        return MacEntry(id: String(parts[2]), name: name, browserTabs: tab ? true : nil, running: true,
+                        location: nil, tmux: nil, sessionName: nil, sessionKey: nil)
+    }
     var body: some View {
         NavigationView {
             List {
-                NavigationLink { MacAppsPicker(store: store, add: add, edit: { draft = $0 }) } label: { Label("Mac app or window", systemImage: "macwindow") }
+                if let app = replacingApp {
+                    NavigationLink { MacAppTargets(store: store, app: app, add: add, edit: edit) } label: {
+                        Label(app.name, systemImage: "arrow.uturn.forward")
+                    }
+                }
+                NavigationLink { MacAppsPicker(store: store, add: add, edit: edit) } label: { Label("Mac app or window", systemImage: "macwindow") }
                 NavigationLink {
                     RemoteList(title: "Choose iTerm tab", empty: "No iTerm tabs are available.", load: {
                         try await store.entries("/tabs", key: "tabs").filter { UUID(uuidString: $0.id) != nil }
@@ -109,11 +139,12 @@ struct AddPinView: View {
                         }
                     }, extra: { EmptyView() })
                 } label: { Label("iTerm tab", systemImage: "terminal") }
-                NavigationLink { TmuxPinSource(store: store, initial: page?.source ?? TmuxSource(), add: add) } label: {
+                NavigationLink { TmuxPinSource(store: store, initial: replacing?.source ?? page?.source ?? TmuxSource(), add: add) } label: {
                     Label("tmux window", systemImage: "rectangle.split.2x1")
                 }
             }
-            .navigationTitle("Add to " + (page?.name ?? "page")).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(replacing.map { "Pick again for " + $0.name } ?? "Add to " + (page?.name ?? "page"))
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }.navigationViewStyle(.stack)
         .sheet(item: $draft, onDismiss: { if addedDraft { dismiss() } }) { item in

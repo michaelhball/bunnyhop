@@ -91,4 +91,25 @@ final class DeckStoreTests: XCTestCase {
         restored.deletePage(workPage)
         XCTAssertEqual(DeckStore(defaults: defaults).page?.id, otherPage)
     }
+
+    @MainActor
+    func testPickAgainKeepsTheButtonNameAndPlaceAndRefusesADuplicate() throws {
+        let suite = "bunny-hop-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = DeckStore(defaults: defaults)
+        store.addPage("Work", live: false)
+        let page = try XCTUnwrap(store.page?.id)
+        let tab = DeckPin(name: "Docs", kind: "Brave Browser tab", route: "/apps/com.brave.Browser/tab_42_123.000_7")
+        let other = DeckPin(name: "Mail", kind: "Brave Browser tab", route: "/apps/com.brave.Browser/tab_42_123.000_8")
+        store.addPin(tab, to: page)
+        store.addPin(other, to: page)
+        let picked = DeckPin(name: "Picked title", kind: "Brave Browser tab", route: "/apps/com.brave.Browser/tab_77_456.000_3")
+        XCTAssertTrue(store.replacePin(tab.id, on: page, with: picked))
+        let replaced = try XCTUnwrap(DeckStore(defaults: defaults).page?.pins.first)
+        XCTAssertEqual([replaced.id.uuidString, replaced.name, replaced.route], [tab.id.uuidString, "Docs", picked.route])
+        XCTAssertFalse(store.replacePin(tab.id, on: page, with: other))
+        XCTAssertEqual(store.page?.pins.map(\.route), [picked.route, other.route])
+    }
 }

@@ -177,6 +177,14 @@ struct DeckSnapshot: Decodable, Equatable {
     }
 }
 
+/// A tapped button whose tab, window, or session the Mac no longer finds, with the Mac's reason.
+struct MissingTarget: Identifiable {
+    let id = UUID()
+    let page: UUID
+    let pin: DeckPin
+    let problem: String
+}
+
 struct MacEntry: Decodable, Identifiable, Hashable {
     let id: String
     let name: String

@@ -13,6 +13,7 @@ enum HopColor {
 
 private enum SheetContent {
     case setup(String?, paste: Bool = false), scanner, newPage, add(UUID), source(UUID), pageName(DeckPage), pinName(UUID, DeckPin)
+    case pickAgain(UUID, DeckPin)
     case windowName(String, String, TmuxSource, Int)
 }
 private struct DeckSheet: Identifiable { let id = UUID(); let content: SheetContent }
@@ -237,6 +238,15 @@ struct DeckView: View {
         } message: { value in
             Text(value.message)
         }
+        .alert(store.missingTarget?.pin.name ?? "", isPresented: Binding(get: { store.missingTarget != nil }, set: {
+            if !$0 { store.missingTarget = nil }
+        }), presenting: store.missingTarget) { missing in
+            Button("Pick again") { DispatchQueue.main.async { show(.pickAgain(missing.page, missing.pin)) } }
+                .accessibilityIdentifier("pick-again")
+            Button("Cancel", role: .cancel) {}
+        } message: { missing in
+            Text(missing.problem)
+        }
         .onOpenURL { url in if url.scheme?.lowercased() == "bunnyhop" { show(.setup(url.absoluteString)) } }
     }
     private var brand: some View {
@@ -429,6 +439,7 @@ struct DeckView: View {
                 if pin.isTmux { show(.windowName(pin.route, pin.name, pin.source ?? page.source, store.connectionID)) }
                 else { show(.pinName(page.id, pin)) }
             }
+            Button("Pick again…") { show(.pickAgain(page.id, pin)) }
             Button("Remove button", role: .destructive) {
                 deletion = Deletion(title: "Remove " + pin.name + "?", message: "This removes its button from " + page.name + ".") { store.removePin(pin.id, from: page.id) }
             }
@@ -444,6 +455,7 @@ struct DeckView: View {
             PairQRScanner(onCode: { link in scannedLink = link; sheet = nil }, onCancel: { sheet = nil })
         case .newPage: NewPageView(store: store)
         case .add(let id): AddPinView(store: store, pageID: id)
+        case .pickAgain(let page, let pin): AddPinView(store: store, pageID: page, replacing: pin)
         case .source(let id):
             NavigationView { SourcePicker(store: store, current: store.layout.pages.first { $0.id == id }?.source ?? TmuxSource()) {
                 store.setSource(id, $0); sheet = nil
