@@ -13,12 +13,12 @@ class ClaudeActivityTest(unittest.TestCase):
         sessions = [{"pid": i, "kind": "interactive", "status": state, "name": "private"}
                     for i, state in enumerate(["busy", "waiting", "idle", "busy", "waiting", "unknown"], 1)]
         sessions += [{"kind": "background", "pid": 7, "status": "busy"}, {"kind": "interactive", "pid": "x"}]
-        run.side_effect = [json.dumps(sessions), "1 0 ttys1 1 1 S+\n2 0 ttys2 2 2 S+\n3 0 ttys3 3 3 S+\n"
-                                                 "4 0 ttys4 4 9 S\n5 0 ttys5 5 5 T\n"]
+        run.side_effect = [json.dumps(sessions), "1 0 1 1 ttys1 S+ claude\n2 0 2 2 ttys2 S+ claude\n"
+                                                 "3 0 3 3 ttys3 S+ claude\n4 0 4 9 ttys4 S claude\n5 0 5 5 ttys5 T claude\n"]
         self.assertEqual(activity.terminal_activity(activity.agent_sessions()),
                          {"/dev/ttys1": "busy", "/dev/ttys2": "waiting", "/dev/ttys3": "idle"})
         self.assertEqual(run.call_args_list[0].args[0], ["/example/claude", "agents", "--json"])
-        self.assertEqual(run.call_args_list[1].args[0][2], "1,2,3,4,5")
+        self.assertEqual(run.call_args_list[1].args[0][2:4], ["-p", "1,2,3,4,5"])
 
     @patch.object(activity.shutil, "which", return_value="/example/claude")
     @patch.object(activity.subprocess, "check_output")
@@ -26,7 +26,7 @@ class ClaudeActivityTest(unittest.TestCase):
         rows = [{"pid": 70, "kind": "interactive", "status": "idle"},
                 {"pid": 71, "kind": "interactive", "status": "busy"},
                 {"pid": 72, "kind": "background", "status": "busy"}]
-        run.side_effect = [json.dumps(rows), "71 70 ttys9 70 70 S+\n70 1 ttys9 70 70 S+\n"]
+        run.side_effect = [json.dumps(rows), "71 70 70 70 ttys9 S+ claude\n70 1 70 70 ttys9 S+ claude\n"]
         self.assertEqual(activity.terminal_activity(activity.agent_sessions()), {"/dev/ttys9": "idle"})
 
     @patch.object(activity.shutil, "which", return_value="/example/claude")

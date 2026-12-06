@@ -3,11 +3,38 @@ import os
 import subprocess
 import time
 from threading import Lock
+from typing import NamedTuple
 
 OPTIONS = dict(stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2, text=True)
 # Agents report their own status. A tmux client mirrors the tmux window it shows.
 OWN_STATUS = {"claude", "codex", "opencode", "tmux"}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "xonsh", "elvish", "pwsh"}
+
+
+class Process(NamedTuple):
+    """A process from ps: its terminal is empty when it has none."""
+    pid: int
+    parent: int
+    group: int
+    foreground: int
+    tty: str
+    stat: str
+    args: list
+
+
+def processes(selector):
+    """List the processes a ps selector picks, such as ["-p", "12,13"] or ["-t", "ttys001"], with their process
+    group, their terminal's foreground group, and their command line."""
+    rows = subprocess.check_output(["/bin/ps", "-ww", *selector, "-o", "pid=,ppid=,pgid=,tpgid=,tty=,stat=,args="],
+                                   **OPTIONS)
+    found = []
+    for row in rows.splitlines():
+        fields = row.split(None, 6)
+        if len(fields) == 7:
+            pid, parent, group, foreground = map(int, fields[:4])
+            tty = "" if fields[4] in ("??", "?") else "/dev/" + fields[4]
+            found.append(Process(pid, parent, group, foreground, tty, fields[5], fields[6].split()))
+    return found
 
 
 def program_name(argv0):
@@ -50,31 +77,25 @@ def foreground_programs(ttys):
     if not names:
         return {}
     # Listing only these terminals keeps ps fast. A parent missing from the list runs outside the terminal.
-    rows = subprocess.check_output(["/bin/ps", "-ww", "-t", ",".join(names),
-                                    "-o", "pid=,ppid=,pgid=,tpgid=,tty=,stat=,args="], **OPTIONS)
-    processes, jobs = {}, {}
-    for row in rows.splitlines():
-        fields = row.split(None, 6)
-        if len(fields) != 7:
-            continue
-        pid, parent, group, foreground = map(int, fields[:4])
-        tty, args = "/dev/" + fields[4], fields[6].split()
-        processes[pid] = (tty, args)
-        if group == foreground > 0 and fields[4] not in ("??", "?"):
-            jobs.setdefault(tty, []).append((pid, parent, fields[5], args))
+    listed = processes(["-t", ",".join(names)])
+    by_pid = {process.pid: process for process in listed}
+    jobs = {}
+    for process in listed:
+        if process.group == process.foreground > 0 and process.tty:
+            jobs.setdefault(process.tty, []).append(process)
     programs = {}
     for tty, members in jobs.items():
         # The lowest process ID in the foreground job is its first process, usually the group leader.
-        _, parent, stat, args = min(members)
-        owner = processes.get(parent)
+        leader = min(members)
+        owner = by_pid.get(leader.parent)
         # The terminal's own shell was started from outside the terminal, or by the login program iTerm runs.
-        own_shell = owner is None or owner[0] != tty or program_name(owner[1][0]) == "login"
-        if stat.startswith(("T", "Z")):
+        own_shell = owner is None or owner.tty != tty or program_name(owner.args[0]) == "login"
+        if leader.stat.startswith(("T", "Z")):
             continue
-        if agent := next(filter(None, (own_status(member_args) for _, _, _, member_args in members)), None):
+        if agent := next(filter(None, (own_status(member.args) for member in members)), None):
             programs[tty] = agent
-        elif not at_prompt(args, own_shell):
-            programs[tty] = program_name(args[0])
+        elif not at_prompt(leader.args, own_shell):
+            programs[tty] = program_name(leader.args[0])
     return programs
 
 

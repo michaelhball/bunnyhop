@@ -7,6 +7,11 @@ import time
 from pathlib import Path
 from threading import Lock, Thread
 
+if __package__:
+    from .terminal_activity import processes
+else:
+    from terminal_activity import processes
+
 
 STATES = {"idle", "busy", "waiting"}
 OPTIONS = dict(stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4, text=True)
@@ -40,17 +45,11 @@ def terminal_activity(sessions):
     states = {s["pid"]: s["status"] for s in sessions}
     if not states:
         return {}
-    processes = subprocess.check_output(
-        ["/bin/ps", "-p", ",".join(map(str, states)), "-o", "pid=,ppid=,tty=,pgid=,tpgid=,stat="], **OPTIONS)
     foreground_groups = {}
-    for row in processes.splitlines():
-        fields = row.split()
-        if len(fields) != 6:
+    for process in processes(["-p", ",".join(map(str, states))]):
+        if process.group != process.foreground or process.stat.startswith(("T", "Z")) or not process.tty:
             continue
-        pid, parent, tty, group, foreground, stat = fields
-        if group != foreground or stat.startswith(("T", "Z")) or tty in ("??", "?"):
-            continue
-        foreground_groups.setdefault(("/dev/" + tty, int(group)), {})[int(pid)] = int(parent)
+        foreground_groups.setdefault((process.tty, process.group), {})[process.pid] = process.parent
     terminals = {}
     for (tty, group), members in foreground_groups.items():
         # A child agent can inherit the foreground job's tty and process group.
