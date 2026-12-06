@@ -1671,16 +1671,9 @@ class DeckActivity : Activity() {
             val result = runCatching {
                 val body = command.name?.let { JSONObject().put("name", it) }
                 val reply = connection.request(command.route, true, selected.tabId, body, tmuxSession = selected.sessionKey)
-                if (command.name != null) {
-                    // Older companions acknowledge the edit with {}. Read their
-                    // list once so both versions confirm the real tmux name.
-                    val actual = if (reply.has("name")) reply.string("name") else {
-                        val route = command.route.removeSuffix("/rename")
-                        connection.request("/state", source = selected.tabId, tmuxSession = selected.sessionKey.ifEmpty { "auto" }).getJSONArray("windows").objects()
-                            .firstOrNull { it.string("pinRoute") == route || "/window/" + it.string("target") == route }
-                            ?.string("name")
-                    }
-                    if (actual != command.name) throw MacError("Couldn’t confirm the window name on your Mac. Try again.", 409)
+                // The Mac replies to a rename with the name tmux kept.
+                if (command.name != null && reply.string("name") != command.name) {
+                    throw MacError("Couldn’t confirm the window name on your Mac. Try again.", 409)
                 }
             }
             ui.post {
