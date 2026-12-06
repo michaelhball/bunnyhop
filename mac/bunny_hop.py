@@ -161,6 +161,8 @@ class Deck:
         self.tabs_read_at = 0
         self.reading_tabs = Lock()
         self.focus = ItermFocus(ITERM_SCRIPT)
+        # Listing tabs has its own worker, so a listing never delays a tap.
+        self.tab_reader = ScriptWorker(ITERM_SCRIPT)
         self.session_status = SessionStatus(ITERM_SCRIPT)
         self.mac_apps = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
         self.focus_observer = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
@@ -276,7 +278,7 @@ class Deck:
         return path, self.current_tab(source), session
 
     def discover_tabs(self, clients=None):
-        rows = json.loads(run("osascript", "-l", "JavaScript", ITERM_SCRIPT))
+        rows = self.tab_reader.call({"op": "tabs"}, timeout=10)["tabs"]
         if clients is None:
             try:
                 clients = self.clients(include_session_name=True)

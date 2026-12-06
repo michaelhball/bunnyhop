@@ -112,9 +112,11 @@ class FollowRestartTest(unittest.TestCase):
         new_tabs = [{**old_tabs[1], "id": "BBBBBBBB-0000-0000-0000-000000000002", "tty": "/dev/ttys012"},
                     {**old_tabs[0], "id": "BBBBBBBB-0000-0000-0000-000000000001", "tty": "/dev/ttys011"}]
         work = "/dev/ttys001\t$1:@1\t1/1\t10-100\twork"
-        with patch.object(bridge, "run", side_effect=[json.dumps(old_tabs), work]):
+        with patch.object(self.deck.tab_reader, "call", return_value={"tabs": old_tabs}), \
+             patch.object(bridge, "run", return_value=work):
             self.deck.discover_tabs()
-        with patch.object(bridge, "run", side_effect=[json.dumps(new_tabs), work.replace("ttys001", "ttys011")]):
+        with patch.object(self.deck.tab_reader, "call", return_value={"tabs": new_tabs}), \
+             patch.object(bridge, "run", return_value=work.replace("ttys001", "ttys011")):
             self.deck.discover_tabs()
         old, new = old_tabs[0]["id"], new_tabs[1]["id"]
         self.assertEqual(self.deck.current_tab(old), new)

@@ -228,16 +228,17 @@ class BridgeTest(unittest.TestCase):
             {"id": "b", "tty": "/dev/b", "name": "ssh", "location": "Window 2 · Tab 2"},
             {"id": "c", "tty": "/dev/c", "name": "notes", "location": "Window 3 · Tab 1"},
         ]
-        run.side_effect = [json.dumps(rows), f"/dev/b\t$2:@2\t2/2\t41-100\t{names[1]}\n/dev/a\t$1:@1\t1/1\t41-100\t{names[0]}"]
-        status, response = self.send("GET", "/tabs")
+        run.return_value = f"/dev/b\t$2:@2\t2/2\t41-100\t{names[1]}\n/dev/a\t$1:@1\t1/1\t41-100\t{names[0]}"
+        with patch.object(self.server.deck.tab_reader, "call", return_value={"tabs": rows}) as reader:
+            status, response = self.send("GET", "/tabs")
+        reader.assert_called_once_with({"op": "tabs"}, timeout=10)
         self.assertEqual(status, 200)
         expected = [{"id": row["id"], "name": row["name"], "location": row["location"], "tmux": i < 2}
                     for i, row in enumerate(rows)]
         for i, name in enumerate(names):
             expected[i].update(sessionName=name, sessionKey=f"41-100/${i + 1}")
         self.assertEqual(response["tabs"], expected)
-        self.assertEqual(run.call_count, 2)
-        run.assert_called_with("tmux", "list-clients", "-F", bridge.CLIENT_FORMAT + "\t#{client_session}")
+        run.assert_called_once_with("tmux", "list-clients", "-F", bridge.CLIENT_FORMAT + "\t#{client_session}")
 
     def test_only_authenticated_rename_accepts_a_bounded_json_name(self):
         route = "/tmux/41-100/$1:@2/rename"

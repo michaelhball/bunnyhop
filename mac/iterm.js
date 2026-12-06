@@ -48,7 +48,7 @@ function focusSession(app, owner, window, tab, session, id) {
 function accessTab(argv) {
     const app = Application("com.googlecode.iterm2");
     if (!app.running()) throw Error("Open iTerm and try again.");
-    const owner = argv.length ? $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.googlecode.iterm2").firstObject : null;
+    const owner = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.googlecode.iterm2").firstObject;
     if (owner && app.frontmost()) {
         const current = app.currentWindow;
         const session = current.currentSession;
@@ -66,34 +66,43 @@ function accessTab(argv) {
         } catch (_) { /* A tab may have moved. Resolve its stable ID below. */ }
         if (cached) return focusSession(app, owner, cached.window, cached.tab, cached.session, argv[0]);
     }
+    // Search every session of every tab, so a pinned session that moved or was split keeps its identity.
     const windows = app.windows();
-    const tabs = [];
     for (let w = 0; w < windows.length; w++) {
         const window = windows[w];
         const entries = window.tabs();
         for (let t = 0; t < entries.length; t++) {
-            const tab = entries[t];
-            // Use the active session for the picker. For an existing pin, search
-            // all sessions so moving or splitting a tab preserves its identity.
-            const sessions = argv.length ? tab.sessions() : [tab.currentSession()];
-            for (const session of sessions) {
+            for (const session of entries[t].sessions()) {
                 const id = session.id();
-                if (argv.length) {
-                    if (id !== argv[0]) continue;
-                    // Re-resolve the window by ID before its z-order changes.
-                    const stable = app.windows.byId(Number(window.id()));
-                    return focusSession(app, owner, stable, stable.tabs[t], stable.tabs[t].sessions.byId(id), id);
-                }
-                // A title the person set on the tab stays the same when iTerm restores the tab after a restart.
-                const title = session.variable({named: "tab.titleOverride"});
-                tabs.push({id, tty: session.tty(), name: session.name(), title: typeof title === "string" ? title : "",
-                           windowId: window.id(), tabIndex: t,
-                           location: "Window " + (w + 1) + " · Tab " + (t + 1)});
+                if (id !== argv[0]) continue;
+                // Re-resolve the window by ID before its z-order changes.
+                const stable = app.windows.byId(Number(window.id()));
+                return focusSession(app, owner, stable, stable.tabs[t], stable.tabs[t].sessions.byId(id), id);
             }
         }
     }
-    if (argv.length) throw missing("That iTerm tab has closed.");
-    return JSON.stringify(tabs);
+    throw missing("That iTerm tab has closed.");
+}
+
+// List each tab's front session: its ID, terminal, name, the title a person gave the tab, and its place. One
+// message to iTerm reads each property across all tabs. Only a tab's own title takes one message per tab.
+function listTabs() {
+    const app = Application("com.googlecode.iterm2");
+    if (!app.running()) throw Error("Open iTerm and try again.");
+    const front = app.windows.tabs.currentSession;
+    const windowIds = app.windows.id(), ids = front.id(), ttys = front.tty(), names = front.name();
+    if (ids.length !== windowIds.length || ttys.length !== ids.length || names.length !== ids.length ||
+        ids.some((tabs, w) => ttys[w].length !== tabs.length || names[w].length !== tabs.length)) {
+        throw Error("iTerm's tabs changed while loading. Try again.");
+    }
+    const tabs = [];
+    windowIds.forEach((windowId, w) => ids[w].forEach((id, t) => {
+        // A title the person set on the tab stays the same when iTerm restores the tab after a restart.
+        const title = app.windows.byId(windowId).tabs[t].currentSession().variable({named: "tab.titleOverride"});
+        tabs.push({id, tty: ttys[w][t], name: names[w][t], title: typeof title === "string" ? title : "",
+                   windowId, tabIndex: t, location: "Window " + (w + 1) + " · Tab " + (t + 1)});
+    }));
+    return tabs;
 }
 
 // Read iTerm's own session status for the requested sessions. Coding agents such as Claude Code and Codex set it:
@@ -121,9 +130,6 @@ function sessionStatuses(places) {
 
 function handleRequest(request) {
     if (request && request.op === "statuses") return {statuses: sessionStatuses(request.places)};
+    if (request && request.op === "tabs") return {tabs: listTabs()};
     return {tty: accessTab(request)};
-}
-
-function run(argv) {
-    return accessTab(argv);
 }
