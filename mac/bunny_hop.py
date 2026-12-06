@@ -24,7 +24,6 @@ else:
     from target_names import TargetNames
 
 TARGET = re.compile(r"\$[0-9]+:@[0-9]+")
-RENAME = re.compile(r"/window/(" + TARGET.pattern + r")/rename")
 TMUX_SERVER = "#{pid}-#{start_time}"
 INSTANCE = re.compile(r"[0-9]+-[0-9]+")
 SESSION_KEY = re.compile(r"(" + INSTANCE.pattern + r")/(\$[0-9]+)")
@@ -171,13 +170,6 @@ class Deck:
                 tty, target, identity, *metadata = row.split("\t", 4)
                 clients[tty] = TmuxClient(target, identity, *metadata)
         return clients
-
-    def choose_client(self, clients):
-        if len(clients) == 1:
-            return next(iter(clients))
-        if not clients:
-            raise ValueError("Attach a tmux client on the Mac.")
-        raise ChooseTmuxClient("Multiple tmux clients are attached.")
 
     def tmux_windows(self, fresh_for=0):
         """List every window on the tmux server, or none when no server runs. A list read in the last fresh_for
@@ -326,15 +318,6 @@ class Deck:
         live = {key.lower() for key in self.tabs}
         return [key[len("tab:"):].upper() for key, name in self.names.keys("tab:").items()
                 if name == tab["tabName"] and key[len("tab:"):] not in live]
-
-    def source_tab(self, source, clients):
-        if self.tabs is None:
-            self.discover_tabs(clients)
-        tab = self.tabs.get(source)
-        client = clients.get(tab["tty"]) if tab else None
-        if client is None or client.identity != tab["client"]:
-            raise ChooseTmuxClient("The chosen tmux client is no longer attached.")
-        return tab
 
     def session_client(self, clients, session, source):
         attached = {tty: client for tty, client in clients.items()
@@ -644,22 +627,13 @@ class Deck:
                     result.append("/apps/" + former[len("app:"):])
         return result
 
-    def window_client(self, target, source, expected_server=None, session=None):
-        if session is not None:
-            key = SESSION_KEY.fullmatch(session)
-            if not key or key[2] != target.partition(":")[0] or (expected_server and key[1] != expected_server):
-                raise ValueError("This window does not belong to the requested tmux session.")
-            expected_server = key[1]
-        clients = self.clients(expected_server, target=target)
-        if session is not None:
-            client = self.session_client(clients, session, source)
-        elif source:
-            client = self.source_tab(source, clients)["tty"]
-            if clients[client].target.partition(":")[0] != target.partition(":")[0]:
-                raise ValueError("The tmux session changed. Refresh and try again.")
-        else:
-            client = self.choose_client(clients)
-        return client, clients
+    def window_client(self, target, source, session, server):
+        """Return the client that shows a tmux window's session, checking the window belongs to that session."""
+        key = SESSION_KEY.fullmatch(session or "")
+        if not key or key[2] != target.partition(":")[0] or key[1] != server:
+            raise ValueError("This window does not belong to the requested tmux session.")
+        clients = self.clients(server, target=target)
+        return self.session_client(clients, session, source), clients
 
     @staticmethod
     def change_session_window(target, session, identity, name=None):
@@ -685,30 +659,21 @@ class Deck:
             raise ValueError("The tmux client or session changed. Choose the client and try again.")
         return window_name(result[3:])
 
-    def rename_window(self, target, name, source=None, expected_server=None, session=None):
+    def rename_window(self, target, name, source, server, session):
         if (not TARGET.fullmatch(target) or not isinstance(name, str) or not name.strip()
                 or len(name) > 128 or any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in name)):
             raise ValueError("Use a single-line window name of 1–128 characters.")
-        tty, clients = self.window_client(target, source, expected_server, session)
-        # rename-window expands tmux formats. Its command parser also treats a
-        # final semicolon as a separator, even when passed in a separate argv.
-        literal = name.replace("#", "##")
-        if session is not None:
-            actual = self.change_session_window(target, session, clients[tty].identity, literal)
-        else:
-            if literal.endswith(";"):
-                literal = literal[:-1] + r"\;"
-            actual = window_name(run("tmux", "rename-window", "-t", target, "--", literal, ";",
-                                     "display-message", "-p", "-t", target, "#{window_name}"))
+        tty, clients = self.window_client(target, source, session, server)
+        # rename-window expands tmux formats, so a literal # is written twice.
+        actual = self.change_session_window(target, session, clients[tty].identity, name.replace("#", "##"))
         if actual != name:
             raise ValueError("tmux did not keep that name. Try again.")
         return actual
 
     def action(self, path, source=None, session=None):
-        pinned = PINNED_WINDOW.fullmatch(path)
-        if pinned:
-            path = "/window/" + pinned[2]
-        if path.startswith("/mic/"):
+        if pinned := PINNED_WINDOW.fullmatch(path):
+            self.select_window(pinned[2], source, session, pinned[1])
+        elif path.startswith("/mic/"):
             parts = path.split("/")
             if len(parts) != 4 or not SESSION_ID.fullmatch(parts[2]) or parts[3] not in {"start", "start-send", "keep", "finish", "stop"}:
                 raise ValueError("Invalid dictation request")
@@ -732,22 +697,19 @@ class Deck:
             self.focus_tab(path[5:])
         elif path.startswith("/apps/"):
             self.mac_target(path)
-        elif path.startswith("/window/") and TARGET.fullmatch(path[8:]):
-            target = path[8:]
-            client, clients = self.window_client(target, source, pinned[1] if pinned else None, session)
-            uses_iterm = self.terminal.lower() in {"iterm", "iterm2", "iterm.app", "iterm2.app"}
-            if (session is not None and (source or uses_iterm)) or (not source and uses_iterm):
-                source = self.iterm_source(client, clients)
-            if source and self.focus_tab(source) != client:
-                raise ValueError("The chosen terminal changed. Choose a tmux client again.")
-            if session is not None:
-                self.change_session_window(target, session, clients[client].identity)
-            else:
-                run("tmux", "switch-client", "-c", client, "-t", target)
-            if not source:
-                self.mac_apps.call({"op": "focus", "name": self.terminal})
         else:
             raise ValueError("Unknown action")
+
+    def select_window(self, target, source, session, server):
+        """Show a tmux window in the terminal tab of the client that shows its session."""
+        client, clients = self.window_client(target, source, session, server)
+        if source or self.terminal == "iTerm":
+            source = self.iterm_source(client, clients)
+        if source and self.focus_tab(source) != client:
+            raise ValueError("The chosen terminal changed. Choose a tmux client again.")
+        self.change_session_window(target, session, clients[client].identity)
+        if not source:
+            self.mac_apps.call({"op": "focus", "name": self.terminal})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -775,8 +737,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             self.close_connection = True
             return self.reply(401, {"error": "Check the pairing code shown on the Mac."})
-        pinned = PINNED_RENAME.fullmatch(self.path) if post else None
-        rename = pinned or (RENAME.fullmatch(self.path) if post else None)
+        rename = PINNED_RENAME.fullmatch(self.path) if post else None
         lengths = self.headers.get_all("Content-Length", [])
         length = lengths[0] if lengths else "0"
         if ("Transfer-Encoding" in self.headers or len(lengths) > 1 or not re.fullmatch(r"[0-9]{1,4}", length)
@@ -812,11 +773,8 @@ class Handler(BaseHTTPRequestHandler):
                         self.close_connection = True
                         return self.reply(401, {"error": "The Mac disconnected this phone."})
                     path, source, session = self.server.deck.follow_restart(self.path, source, session)
-                    pinned = PINNED_RENAME.fullmatch(path) if pinned else None
-                    if pinned:
-                        response["name"] = self.server.deck.rename_window(pinned[2], data["name"], source, pinned[1], session)
-                    elif rename:
-                        response["name"] = self.server.deck.rename_window(rename[1], data["name"], source, session=session)
+                    if rename := PINNED_RENAME.fullmatch(path) if rename else None:
+                        response["name"] = self.server.deck.rename_window(rename[2], data["name"], source, rename[1], session)
                     else:
                         self.server.deck.action(path, source, session)
                 self.reply(200, response)
