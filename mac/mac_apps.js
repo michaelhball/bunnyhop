@@ -242,6 +242,7 @@ function browserEvents(pid, bundle) {
         return Object.assign(windows, {
             givenName: () => "",
             urls: id => list(get("pURL", all("bTab", window(id)))).map(url => url || ""),
+            activeURL: id => string(get("pURL", property("cTab", window(id)))) || "",
             titles: id => list(get("pnam", all("bTab", window(id)))),
             current: id => Number(get("pidx", property("cTab", window(id))).int32Value),
             show: (id, index) => set("cTab", window(id), tab(id, index))
@@ -633,7 +634,7 @@ function currentFocus(owner, details) {
             result.routes.unshift(base + "/browser_" + prefix + w);
             // The front tab's address and the window's given name let buttons from before a restart get the outline.
             if (owner.bundle === SAFARI) {
-                const index = browser.current(w), url = browser.urls(w)[index - 1];
+                const index = browser.current(w), url = browser.activeURL(w);
                 result.routes.unshift(base + "/tab_" + prefix + safariTabID(w, index, url));
                 result.frontAddress = addressHash(url);
             } else {
