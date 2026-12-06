@@ -73,6 +73,9 @@ class DeckActivity : Activity() {
     private var previous = ""
     private var actionNotice = ""
     private var tmuxNotice = ""
+    /** A button whose target is being picked again: its page, place, route, and name. */
+    private data class Replacement(val page: Int, val index: Int, val route: String, val label: String)
+    private var replacing: Replacement? = null
     private var macNotice = ""
     private var needsClient = false
     private lateinit var clientPrompt: LinearLayout
@@ -1166,22 +1169,60 @@ class DeckActivity : Activity() {
 
     private fun addMenu() {
         if (mac == null) { pairingMenu(); return }
-        val target = page
+        replacing = null
+        chooseKind(page, "Add to " + deck.title(page))
+    }
+    private fun chooseKind(target: Int, title: String) {
         val choices = listOf("Mac app or window", "iTerm tab", "tmux window")
-        menu("Add to " + deck.title(target), choices) { choice ->
+        menu(title, choices) { choice ->
             when (choice) {
                 0 -> chooseApp(target)
-                1 -> load("/tabs") { data ->
-                    val tabs = data.getJSONArray("tabs").objects()
-                    menu("Choose iTerm tab", tabs.map(::tabLabel)) { i ->
-                        add(target, tabs[i].string("name"), "iTerm tab", "/tab/" + tabs[i].string("id"))
-                    }
-                }
+                1 -> chooseItermTab(target)
                 2 -> chooseSource(deck.source(target), acceptSole = true) { selected ->
                     chooseTmuxWindow(target, selected)
                 }
             }
         }
+    }
+    private fun chooseItermTab(target: Int) = load("/tabs") { data ->
+        val tabs = data.getJSONArray("tabs").objects()
+        menu("Choose iTerm tab", tabs.map(::tabLabel)) { i ->
+            add(target, tabs[i].string("name"), "iTerm tab", "/tab/" + tabs[i].string("id"))
+        }
+    }
+
+    /** Choose a new target for a button, from the same list it was pinned from. The button keeps its name and place. */
+    private fun pickAgain(index: Int) {
+        if (mac == null) { pairingMenu(); return }
+        val target = page
+        val entry = deck.pins(target).optJSONObject(index) ?: return
+        val route = entry.string("route")
+        val kind = entry.string("kind")
+        replacing = Replacement(target, index, route, entry.string("label"))
+        val parts = route.split("/")
+        val appItem = parts.size == 4 && parts[1] == "apps"
+        when {
+            route.startsWith("/tab/") -> chooseItermTab(target)
+            route.startsWith("/tmux/") -> chooseSource(pinSource(entry), acceptSole = true) { selected ->
+                chooseTmuxWindow(target, selected)
+            }
+            appItem && parts[3].startsWith("tab_") -> chooseBrowserTab(target, parts[2], kind.removeSuffix(" tab"))
+            appItem -> chooseWindow(target, parts[2], kind.removeSuffix(" window"))
+            else -> chooseKind(target, "Pick again for " + entry.string("label"))
+        }
+    }
+    /** Offer to pick a button's target again after the Mac reports that its tab, window, or session is gone. */
+    private fun offerPickAgain(route: String, problem: String) {
+        val index = deck.pins(page).objects().indexOfFirst { it.string("route") == route }
+        if (index < 0) { actionNotice = problem; notice(problem); return }
+        AlertDialog.Builder(this).setTitle(deck.pins(page).getJSONObject(index).string("label")).setMessage(problem)
+            .setPositiveButton("Pick again") { _, _ -> pickAgain(index) }
+            .setNegativeButton("Cancel", null).show()
+    }
+    /** Ask for a new button's name. A button picked again keeps its own name. */
+    private fun nameButton(title: String, suggested: String, done: (String) -> Unit) {
+        val replacement = replacing
+        if (replacement != null) done(replacement.label) else input(title, suggested, accept = done)
     }
 
     private fun chooseTmuxWindow(target: Int, selected: TmuxSource) {
@@ -1259,23 +1300,9 @@ class DeckActivity : Activity() {
         if (id == openCodeApp) choices.add("Choose an OpenCode session…")
         menu(name, choices) { i -> when (i) {
             0 -> add(target, name, "Mac app", route)
-            1 -> load(route) { result ->
-                val wins = result.getJSONArray("items").objects()
-                if (wins.isEmpty()) message(name, "No open windows available.")
-                else menu("Windows in $name", wins.mapIndexed { n, w -> "${n + 1}. ${w.string("name")}" }) { n ->
-                    val w = wins[n]
-                    input("Name this window", w.string("name")) { add(target, it, "$name window", "$route/" + w.string("id")) }
-                }
-            }
+            1 -> chooseWindow(target, id, name)
             else -> when {
-                app.browserTabs && i == 2 -> load("$route/tabs") { result ->
-                    val tabs = result.getJSONArray("items").objects()
-                    searchableTargets("Tabs in $name", "Tab or window", "No matching tabs", tabs, "location") { tab ->
-                        input("Name this button", tab.string("name")) { label ->
-                            add(target, label, "$name tab", "$route/" + tab.string("id"))
-                        }
-                    }
-                }
+                app.browserTabs && i == 2 -> chooseBrowserTab(target, id, name)
                 id == "com.openai.codex" -> codexChats(target)
                 choices[i] == claudeCodeChoice -> claudeCodeSessions(target)
                 id == openCodeApp -> openCodeSessions(target)
@@ -1283,12 +1310,35 @@ class DeckActivity : Activity() {
                     val view = slackViews.getOrNull(i - 2)
                     if (view != null) add(target, view.first.replaceFirstChar(Char::uppercase), "Slack", "/slack/" + view.second)
                     else load(if (i == choices.lastIndex) "/slack/clipboard" else "/slack/current") { data ->
-                        input("Name this button", data.string("name")) { label -> add(target, label, "Slack channel", data.string("route")) }
+                        nameButton("Name this button", data.string("name")) { label -> add(target, label, "Slack channel", data.string("route")) }
                     }
                 }
                 else -> copiedChat(target, "claude", name)
             }
         } }
+    }
+
+    private fun chooseWindow(target: Int, id: String, name: String) {
+        val route = "/apps/$id"
+        load(route) { result ->
+            val wins = result.getJSONArray("items").objects()
+            if (wins.isEmpty()) message(name, "No open windows available.")
+            else menu("Windows in $name", wins.mapIndexed { n, w -> "${n + 1}. ${w.string("name")}" }) { n ->
+                val w = wins[n]
+                nameButton("Name this window", w.string("name")) { add(target, it, "$name window", "$route/" + w.string("id")) }
+            }
+        }
+    }
+    private fun chooseBrowserTab(target: Int, id: String, name: String) {
+        val route = "/apps/$id"
+        load("$route/tabs") { result ->
+            val tabs = result.getJSONArray("items").objects()
+            searchableTargets("Tabs in $name", "Tab or window", "No matching tabs", tabs, "location") { tab ->
+                nameButton("Name this button", tab.string("name")) { label ->
+                    add(target, label, "$name tab", "$route/" + tab.string("id"))
+                }
+            }
+        }
     }
 
     private fun codexChats(target: Int) = load("/chats/codex") { result ->
@@ -1385,6 +1435,16 @@ class DeckActivity : Activity() {
     }
 
     private fun add(target: Int, name: String, kind: String, route: String, tmuxSource: String = "") {
+        val replacement = replacing?.takeIf {
+            it.page == target && deck.pins(target).optJSONObject(it.index)?.string("route") == it.route
+        }
+        replacing = null
+        if (replacement != null) {
+            if (!deck.replacePin(target, replacement.index, kind, route, tmuxSource)) {
+                message(replacement.label, "Another button on this page already opens that.")
+            }
+            showPage(target); return
+        }
         deck.addPin(target, pin(name, kind, route, tmuxSource)); showPage(target)
     }
     private fun sessionKey(route: String): String = if (route.startsWith("/tmux/"))
@@ -1408,11 +1468,12 @@ class DeckActivity : Activity() {
         val entry = entries.getJSONObject(index)
         val route = entry.string("route")
         val tmux = route.startsWith("/tmux/")
-        menu(entry.string("label"), listOf(if (tmux) "Rename tmux window" else "Rename", "Remove button")) { i ->
+        menu(entry.string("label"), listOf(if (tmux) "Rename tmux window" else "Rename", "Pick again…", "Remove button")) { i ->
             if (i == 0 && tmux) renameWindow(route, entry.string("label"), pinSource(entry))
             else if (i == 0) input("Button name", entry.string("label")) {
                 entry.put("label", it); deck.save(); renderPins()
-            } else { deck.removePin(page, index); renderPins(); updateGuide() }
+            } else if (i == 1) pickAgain(index)
+            else { deck.removePin(page, index); renderPins(); updateGuide() }
         }
     }
     private fun load(path: String, tmuxSource: TmuxSource = TmuxSource(), ready: (JSONObject) -> Unit) {
@@ -1631,8 +1692,11 @@ class DeckActivity : Activity() {
                         val renamed = JSONObject().put("pinRoute", command.route.removeSuffix("/rename")).put("name", command.name)
                         if (deck.updateWindowNames(listOf(renamed))) renderPins()
                     }
-                    actionNotice = if (command.finished == null) failure?.let(::errorText).orEmpty() else ""
+                    // The Mac reports 410 when a button's tab, window, or session is gone.
+                    val gone = failure is MacError && failure.status == 410 && command.finished == null && command.name == null
+                    actionNotice = if (command.finished == null && !gone) failure?.let(::errorText).orEmpty() else ""
                     notice(actionNotice)
+                    if (gone) offerPickAgain(command.route, errorText(failure!!))
                 }
                 command.finished?.invoke(failure?.let(::errorText))
                 if (pending.isNotEmpty()) sendNext() else schedule(0)

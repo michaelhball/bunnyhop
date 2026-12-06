@@ -16,6 +16,7 @@ from xml.etree import ElementTree
 
 from android.tests.scanner_smoke import DECK, PACKAGE, adb, expect_rotation, save_text, tap, wait_for_text
 from mac import companion
+from mac.iterm_focus import MissingTarget
 
 
 class PairingHandler(companion.LANHandler):
@@ -528,6 +529,17 @@ def run():
                 windows[1]["claudeStatus"] = "waiting"
                 wait_for_text("Analysis, tmux window, Claude Needs input")
                 windows[1].pop("claudeStatus")
+                # A button whose window is gone offers to pick its window again from the same list.
+                gone = "No tmux window called “Analysis” is open in the session “work”."
+                deck.action.side_effect = MissingTarget(gone)
+                tap("Analysis, tmux window")
+                wait_for_text(gone)
+                deck.action.side_effect = None
+                tap("Pick again")
+                tap("First · work · window 0")
+                # A tmux button shows its window's name, so the button now reads First.
+                tap("First, tmux window")
+                deck.action.assert_called_with(f"/tmux/{work_key}:@0", work_tab["id"], work_key)
                 tap("Work", hold=True)
                 tap("Rename page")
                 wait_for_text("Work", editable=True)
