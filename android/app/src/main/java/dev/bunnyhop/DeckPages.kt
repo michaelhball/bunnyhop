@@ -15,10 +15,10 @@ fun pin(label: String, kind: String, route: String, tmuxSource: String = "") = J
 class DeckPages(private val prefs: SharedPreferences) {
     private fun savedList(key: String) = JSONArray(prefs.getString(key, "[]"))
     private val pages: JSONArray
-    // Older installs already have a saved layout, including an intentionally empty one.
+    // An install with a saved layout, including an intentionally empty one, has finished its first hop.
     var firstHopPaused: Boolean? = when {
         prefs.contains("firstHopPaused") -> prefs.getBoolean("firstHopPaused", false)
-        listOf("layoutVersion", "deckPages", "tmuxPins", "pins", "pairedMac").any(prefs::contains) -> null
+        listOf("layoutVersion", "pairedMac").any(prefs::contains) -> null
         else -> false
     }
         private set
@@ -30,36 +30,9 @@ class DeckPages(private val prefs: SharedPreferences) {
         set(value) { prefs.edit().putString("firstAppID", value).apply() }
 
     init {
-        val version = prefs.getInt("layoutVersion", 0)
-        if (version >= 2) {
-            pages = savedList("deckPages")
-        } else {
-            pages = JSONArray()
-            // The first page in the old layout was implicit, so preserve it at
-            // index zero. Existing selected-page indices continue to match.
-            if (prefs.contains("deckPages") || prefs.contains("tmuxPins") || prefs.contains("pins")) {
-                pages.put(page("tmux", true, savedList("tmuxPins")))
-                if (prefs.contains("deckPages")) {
-                    for (entry in savedList("deckPages").objects()) pages.put(entry)
-                } else {
-                    val oldPins = savedList("pins").objects().map {
-                        pin(it.string("name") + " · " + it.string("location"), "iTerm tab", "/tab/" + it.string("id"))
-                    }
-                    pages.put(page("Work", false, JSONArray(oldPins)))
-                    pages.put(page("Personal", false))
-                }
-            }
-        }
-        if (version < 3) {
-            val oldSource = prefs.getString("tmuxSource", "").orEmpty()
-            if (oldSource.isNotEmpty()) for (entry in pages.objects()) {
-                if (entry.optBoolean("liveTmux")) entry.put("tmuxSource", oldSource)
-                for (shortcut in entry.getJSONArray("pins").objects()) {
-                    if (shortcut.string("route").startsWith("/tmux/")) shortcut.put("tmuxSource", oldSource)
-                }
-            }
-            save()
-        }
+        pages = savedList("deckPages")
+        // A first launch saves its empty layout, so later launches know a layout exists.
+        if (!prefs.contains("layoutVersion")) save()
     }
 
     private fun page(title: String, live: Boolean, pins: JSONArray = JSONArray()) =
@@ -186,7 +159,6 @@ class DeckPages(private val prefs: SharedPreferences) {
     }
     fun save(selectedPage: Int? = null, flush: Boolean = false) {
         val edit = prefs.edit().putInt("layoutVersion", 3).putString("deckPages", pages.toString())
-            .remove("pins").remove("tmuxPins").remove("tmuxSource")
         if (selectedPage != null) edit.putInt("currentPage", selectedPage)
         val paused = firstHopPaused
         if (paused == null) edit.remove("firstHopPaused").remove("firstPageName").remove("firstAppID")

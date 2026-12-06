@@ -240,25 +240,17 @@ class MacConnection private constructor(private val url: String, private val tok
             val token = MacConnection(url, p.invite, p.fingerprint, resolver).request("/pair", true).getString("token")
             require(token.matches(Regex("[A-Za-z0-9_-]{43}")))
             val connection = MacConnection(url, token, p.fingerprint, resolver)
-            check(prefs.edit().putString("pairedMac", connection.encryptedPairing()).remove("code").commit())
+            check(prefs.edit().putString("pairedMac", connection.encryptedPairing()).commit())
             return connection
         }
         fun restore(prefs: SharedPreferences, resolver: ContentResolver): MacConnection? {
-            if (prefs.contains("code")) prefs.edit().remove("code").apply()
             val encrypted = prefs.getString("pairedMac", null) ?: return null
             return runCatching {
                 val bytes = Base64.decode(encrypted, Base64.NO_WRAP)
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
                 val data = JSONObject(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size))))
-                val url = data.getString("url")
-                if (URL(url).host.startsWith("127.")) {
-                    // Retire saved USB forwards while preserving the user's pages and pins.
-                    prefs.edit().remove("pairedMac").apply()
-                    null
-                } else {
-                    MacConnection(url, data.getString("token"), data.getString("fp"), resolver)
-                }
+                MacConnection(data.getString("url"), data.getString("token"), data.getString("fp"), resolver)
             }.getOrNull()
         }
     }
