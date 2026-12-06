@@ -6,11 +6,14 @@ and position; a tmux session's name; and an iTerm tab's own title or the tmux se
 is gone finds the target that has the same names now.
 """
 import json
-import os
-import tempfile
 import time
 from pathlib import Path
 from threading import Lock
+
+if __package__:
+    from .files import atomic_write
+else:
+    from files import atomic_write
 
 # Names that no button has used, and no live target has had, for this long are forgotten.
 KEEP_FOR = 90 * 24 * 3600
@@ -98,12 +101,7 @@ class TargetNames:
             self.saved_at = now
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd, temporary = tempfile.mkstemp(dir=self.path.parent, prefix=".names-")
-            with os.fdopen(fd, "wb") as file:
-                file.write(data)
-                file.flush()
-                os.fsync(file.fileno())
-            os.replace(temporary, self.path)
+            atomic_write(self.path, data)
         except OSError:
             with self.lock:
                 self.dirty = True  # Try again on the next save.

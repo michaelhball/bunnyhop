@@ -18,22 +18,17 @@ from urllib.parse import urlencode
 
 if __package__:
     from .bunny_hop import Deck, Handler, ThreadingHTTPServer
+    from .files import atomic_write
     from .target_names import TargetNames
 else:
     from bunny_hop import Deck, Handler, ThreadingHTTPServer
+    from files import atomic_write
     from target_names import TargetNames
 
 DATA = Path.home() / "Library/Application Support/bunny hop"
 PORT = 47832
 CONTACT_TIMEOUT = 8
 
-
-def atomic_write(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(data)
-        tmp.flush()
-        os.fsync(tmp.fileno())
-    os.replace(tmp.name, path)
 
 
 class Devices:
