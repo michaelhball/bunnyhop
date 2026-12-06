@@ -48,9 +48,10 @@ final class ConnectionTests: XCTestCase {
         let valid = Date(timeIntervalSince1970: 1_830_297_600) // January 2028
         XCTAssertTrue(right.accepts(trust: trust, now: valid))
         XCTAssertFalse(wrong.accepts(trust: trust, now: valid))
-        XCTAssertFalse(right.accepts(trust: trust, now: Date(timeIntervalSince1970: 0)))
+        // A phone whose clock runs behind the Mac's still trusts the pinned certificate. An expired one is refused.
+        XCTAssertTrue(right.accepts(trust: trust, now: Date(timeIntervalSince1970: 0)))
         XCTAssertFalse(right.accepts(trust: trust, now: Date(timeIntervalSince1970: 2_524_608_000)))
-        XCTAssertFalse(PinnedTransport.isCurrent(Data(der.prefix(20)), now: valid))
+        XCTAssertNil(PinnedTransport.validity(Data(der.prefix(20))))
         XCTAssertNil(right.configuration().urlCredentialStorage)
         XCTAssertNil(right.configuration().httpCookieStorage)
         XCTAssertFalse(right.configuration().httpShouldSetCookies)

@@ -107,12 +107,15 @@ final class PinnedTransport: NSObject, URLSessionDataDelegate {
         guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else { return false }
         let der = SecCertificateCopyData(leaf) as Data
         let digest = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
-        guard digest == fingerprint, Self.isCurrent(der, now: now),
+        // The pinned fingerprint identifies the Mac, so only expiry counts. A phone whose clock runs behind the Mac's
+        // must not reject a certificate the Mac made moments ago, so the chain is checked as of the certificate's
+        // start when the phone's clock is earlier.
+        guard digest == fingerprint, let validity = Self.validity(der), now <= validity.end,
               SecTrustSetPolicies(trust, SecPolicyCreateBasicX509()) == errSecSuccess,
               SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
               SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
-              SecTrustSetVerifyDate(trust, now as CFDate) == errSecSuccess else { return false }
+              SecTrustSetVerifyDate(trust, max(now, validity.start) as CFDate) == errSecSuccess else { return false }
         // The companion generates a self-signed identity. Its scanned leaf hash
         // authenticates the peer even when its local network address changes.
         return SecTrustEvaluateWithError(trust, nil)
@@ -120,15 +123,15 @@ final class PinnedTransport: NSObject, URLSessionDataDelegate {
 
     // Security.framework exposes a certificate's dates directly starting in iOS
     // 18. Read only the RFC 5280 TBSCertificate validity field on all versions so
-    // even a matching, explicitly anchored leaf must be within its own lifetime.
-    static func isCurrent(_ der: Data, now: Date) -> Bool {
+    // even a matching, explicitly anchored leaf must not have expired.
+    static func validity(_ der: Data) -> (start: Date, end: Date)? {
         var certificate = DER(Array(der)[...])
-        guard var outer = certificate.take(0x30), var tbs = outer.take(0x30) else { return false }
-        if tbs.bytes.first == 0xa0, tbs.take(0xa0) == nil { return false }
+        guard var outer = certificate.take(0x30), var tbs = outer.take(0x30) else { return nil }
+        if tbs.bytes.first == 0xa0, tbs.take(0xa0) == nil { return nil }
         guard tbs.take(0x02) != nil, tbs.take(0x30) != nil, tbs.take(0x30) != nil,
               var validity = tbs.take(0x30), let start = validity.time(), let end = validity.time(),
-              validity.bytes.isEmpty else { return false }
-        return start <= now && now <= end
+              validity.bytes.isEmpty, start <= end else { return nil }
+        return (start, end)
     }
 }
 
