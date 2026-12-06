@@ -100,7 +100,7 @@ def mac_icons():
 
 def mac_target(path, listing=False):
     if path == "/apps":
-        return {"items": [dict(id=app, name=name, running=True, slackActivity=app == SLACK) for app, name in APPS.items()]}
+        return {"items": [dict(id=app, name=name, running=True) for app, name in APPS.items()]}
     if path == "/apps/" + BRAVE:
         return {"items": [dict(id=window, name=title) for window, title, _ in BRAVE_WINDOWS]}
     return {"items": []}

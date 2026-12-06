@@ -1273,13 +1273,8 @@ class DeckActivity : Activity() {
         val route = "/apps/$id"
         val choices = mutableListOf("Pin whole app", "Choose a window…")
         if (app.browserTabs) choices.add("Choose a tab…")
-        val slackViews = buildList {
-            add("To-dos" to "todos")
-            if (app.slackActivity) {
-                add("unread activity" to "unread-activity")
-                add("unread threads" to "unread-threads")
-            }
-        }
+        val slackViews = listOf("To-dos" to "todos", "unread activity" to "unread-activity",
+                                "unread threads" to "unread-threads")
         if (id == "com.tinyspeck.slackmacgap") {
             choices.addAll(slackViews.map { "Pin " + it.first })
             choices.addAll(listOf("Pin current channel…", "Use a copied channel link…"))

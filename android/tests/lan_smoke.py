@@ -713,14 +713,6 @@ def run():
                     tap("Add a button")
                     tap("Mac app or window")
                     tap("Slack")
-                    if "slackActivity" not in slack:
-                        wait_for_text("Pin To-dos")
-                        assert not any(n.get("text") == "Pin unread threads" for n in current_tree().iter("node"))
-                        tap("Cancel")
-                        slack["slackActivity"] = True
-                        tap("Add a button")
-                        tap("Mac app or window")
-                        tap("Slack")
                     tap("Pin " + title.lower())
                     tap(title + ", Slack")
                     wait_for_text("Connected to Mac")
