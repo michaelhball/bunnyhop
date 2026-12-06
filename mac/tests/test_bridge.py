@@ -259,10 +259,10 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
 
     @patch.object(bridge, "run")
-    def test_selected_tab_filters_other_sessions(self, run):
+    def test_a_page_shows_only_its_own_sessions_windows(self, run):
         deck = self.server.deck
         deck.tabs = {"chosen": {"tty": "/dev/test", "client": "42/7"}}
-        run.return_value = ("client\t/dev/test\t$1:@1\t42/7\n"
+        run.return_value = ("client\t/dev/test\t$1:@1\t42/7\t41-100\n"
                             "window\t$1:@1\ts1\t0\tOne\tshell\t41-100\t%1=/dev/tty1\n"
                             "window\t$2:@2\ts2\t0\tTwo\tshell\t41-100\t%3=/dev/tty3")
         with patch.object(deck.claude, "snapshot", return_value={("41-100", "%1"): "idle",

@@ -422,13 +422,11 @@ class Deck:
                 pass  # iTerm may be in front without an attached tmux server.
         return self.with_former_routes(routes, self.tmux_windows(fresh_for=5) if self.names.keys("window:") else [])
 
-    def state(self, source=None, session=None, focus=None):
-        response = {"windows": [], "notice": "", "dictationControl": True}
+    def state(self, source=None, session="auto", focus=None):
+        response = {"windows": [], "pinWindows": [], "notice": "", "dictationControl": True}
         tty_in_focus = None
         if focus is not None:
             response["focusRoutes"], tty_in_focus = self.foreground(focus)
-        if session is not None:
-            response["pinWindows"] = []
         live = []
         try:
             # tmux executes both queries with a single connection to its server.
@@ -446,35 +444,26 @@ class Deck:
             clients = self.parse_clients(row[7:] for row in rows if row.startswith("client\t"))
             if tty_in_focus:
                 self.add_focused_tmux(response["focusRoutes"], clients.get(tty_in_focus))
-            if session is None:  # Older phones expect all windows when no source was set.
-                tty = self.source_tab(source, clients)["tty"] if source else self.choose_client(clients)
-                selected = clients[tty]
-                response["windows"] = self.read_windows(rows, selected.target, {selected.session_id} if source else None)
-            else:
-                selected = None
-                try:
-                    selected = clients[self.session_client(clients, session, source)]
-                except ValueError as exc:
-                    response.update(notice=str(exc), needsTmuxClient=True)
-                sessions = {c.session_id for c in clients.values() if SESSION_KEY.fullmatch(c.session_key)}
-                windows = self.read_windows(rows, selected.target if selected else None, sessions)
-                response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "claudeStatus", "agentStatus", "agent",
-                                                                     "program")
-                                           if k in w}
-                                          for w in windows if "pinRoute" in w]
-                # Buttons pinned before a tmux restart show the window that has their names now.
-                pins = {pin["pinRoute"]: pin for pin in response["pinWindows"]}
-                response["pinWindows"] += [{**pins[now], "pinRoute": route}
-                                           for route, now in self.former_routes(live).items() if now in pins]
-                if selected:
-                    response["sessionKey"] = selected.session_key
-                    response["windows"] = [w for w in windows if w["target"].partition(":")[0] == selected.session_id]
-        except ChooseTmuxClient as exc:
-            response.update(notice=str(exc), needsTmuxClient=True)
+            selected = None
+            try:
+                selected = clients[self.session_client(clients, session, source)]
+            except ValueError as exc:
+                response.update(notice=str(exc), needsTmuxClient=True)
+            sessions = {c.session_id for c in clients.values() if SESSION_KEY.fullmatch(c.session_key)}
+            windows = self.read_windows(rows, selected.target if selected else None, sessions)
+            response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "claudeStatus", "agentStatus", "agent",
+                                                                 "program")
+                                       if k in w}
+                                      for w in windows if "pinRoute" in w]
+            # Buttons pinned before a tmux restart show the window that has their names now.
+            pins = {pin["pinRoute"]: pin for pin in response["pinWindows"]}
+            response["pinWindows"] += [{**pins[now], "pinRoute": route}
+                                       for route, now in self.former_routes(live).items() if now in pins]
+            if selected:
+                response["sessionKey"] = selected.session_key
+                response["windows"] = [w for w in windows if w["target"].partition(":")[0] == selected.session_id]
         except ValueError as exc:
-            response["notice"] = str(exc)
-            if session is not None:
-                response["needsTmuxClient"] = True
+            response.update(notice=str(exc), needsTmuxClient=True)
         if "focusRoutes" in response:
             response["focusRoutes"] = self.with_former_routes(response["focusRoutes"], live)
         return response
@@ -842,10 +831,10 @@ class Handler(BaseHTTPRequestHandler):
                 tabs = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Tabs", []))
                 openers = opencode_ids(self.headers.get_all("X-Bunny-Hop-OpenCode", []))
                 if details:
-                    state = self.server.deck.state(source, session, focus=details.split(","))
+                    state = self.server.deck.state(source, session or "auto", focus=details.split(","))
                     state["focusPolling"] = True
                 else:
-                    state = self.server.deck.state(source, session)
+                    state = self.server.deck.state(source, session or "auto")
                 # Phones compare this with the companion version they need and ask for an update when it is older.
                 state["macVersion"] = MAC_VERSION
                 if wanted is None or wanted:
