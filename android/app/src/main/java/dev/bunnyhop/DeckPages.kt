@@ -156,9 +156,16 @@ class DeckPages(private val prefs: SharedPreferences) {
         val entries = pins(page)
         if (index !in 0 until entries.length()) return false
         if (entries.objects().withIndex().any { (i, entry) -> i != index && entry.string("route") == route }) return false
-        val entry = entries.getJSONObject(index).put("kind", kind).put("route", route)
+        val entry = entries.getJSONObject(index)
+        val old = entry.string("route")
+        entry.put("kind", kind).put("route", route)
         if (route.startsWith("/tmux/")) entry.put("label", name)
         if (tmuxSource.isNotEmpty()) entry.put("tmuxSource", tmuxSource) else entry.remove("tmuxSource")
+        // The saved order names buttons by route, so the new route takes the old one's place.
+        val order = savedOrder(page)
+        if (order.isNotEmpty()) {
+            pages.getJSONObject(page).put("buttonOrder", JSONArray(order.filter { it != route }.map { if (it == old) route else it }))
+        }
         save(); return true
     }
     fun addPin(page: Int, entry: JSONObject) {

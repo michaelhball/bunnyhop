@@ -105,8 +105,11 @@ final class DeckStoreTests: XCTestCase {
         let other = DeckPin(name: "Mail", kind: "Brave Browser tab", route: "/apps/com.brave.Browser/tab_42_123.000_8")
         store.addPin(tab, to: page)
         store.addPin(other, to: page)
+        // The person moved Mail before Docs.
+        store.moveButton(other.route, to: tab.route, on: page, visible: [tab.route, other.route])
         let picked = DeckPin(name: "Picked title", kind: "Brave Browser tab", route: "/apps/com.brave.Browser/tab_77_456.000_3")
         XCTAssertTrue(store.replacePin(tab.id, on: page, with: picked))
+        XCTAssertEqual(store.page?.buttonOrder, [other.route, picked.route])
         let replaced = try XCTUnwrap(DeckStore(defaults: defaults).page?.pins.first)
         XCTAssertEqual([replaced.id.uuidString, replaced.name, replaced.route], [tab.id.uuidString, "Docs", picked.route])
         XCTAssertFalse(store.replacePin(tab.id, on: page, with: other))

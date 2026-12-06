@@ -541,12 +541,14 @@ def run():
                 # A button whose window is gone offers to pick its window again from the same list.
                 gone = "No tmux window called “Analysis” is open in the session “work”."
                 deck.action.side_effect = MissingTarget(gone)
+                place = centers("Analysis, tmux window")[0]
                 tap("Analysis, tmux window")
                 wait_for_text(gone)
                 deck.action.side_effect = None
                 tap("Pick again")
                 tap("First · work · window 0")
-                # A tmux button shows its window's name, so the button now reads First.
+                # A tmux button shows its window's name, so the button now reads First. It keeps its place.
+                assert centers("First, tmux window")[0] == place, ("moved", place)
                 tap("First, tmux window")
                 wait_for_action(deck.action, f"/tmux/{work_key}:@0", work_tab["id"], work_key)
                 # Pick again from the button's menu returns it to its window for the steps below.

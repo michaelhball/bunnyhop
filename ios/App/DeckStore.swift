@@ -211,6 +211,8 @@ final class DeckStore: ObservableObject {
             let old = value.pins[index]
             let name = target.route.hasPrefix("/tmux/") ? target.name : old.name
             value.pins[index] = DeckPin(id: old.id, name: name, kind: target.kind, route: target.route, source: target.source)
+            // The saved order names buttons by route, so the new route takes the old one's place.
+            value.buttonOrder = value.buttonOrder?.filter { $0 != target.route }.map { $0 == old.route ? target.route : $0 }
             replaced = true
         }
         return replaced
