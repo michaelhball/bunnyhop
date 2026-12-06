@@ -3,10 +3,14 @@ on:
   push:
     branches: [main]
     tags: ['android-v*']
-    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/companion.py', 'mac/bunny_hop.py', 'mac/dictation.py', 'mac/codex_activity.py', '.github/workflows/android.yml']
+    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/*.py', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/companion.py', 'mac/bunny_hop.py', 'mac/dictation.py', 'mac/codex_activity.py', '.github/workflows/android.yml']
+    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/*.py', '.github/workflows/android.yml']
   workflow_dispatch:
+# A newer push to the same branch supersedes a running check. Each release tag has its own group and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
 permissions:
   contents: read
 jobs:
