@@ -75,6 +75,15 @@ def assert_deck_holds_screen(expected):
     raise AssertionError(f"Expected the deck to hold the screen on: {expected}")
 
 
+def wait_for_action(*args):
+    """Wait until the stand-in Mac's last action has these arguments. A tap reaches the Mac in the background."""
+    for _ in range(50):
+        if wait_for_action.deck.action.call_args == ((*args,), {}):
+            return
+        time.sleep(.1)
+    raise AssertionError(f"Expected action{args!r}, last was {wait_for_action.deck.action.call_args!r}")
+
+
 def wait_for_notice(*parts):
     labels = []
     for _ in range(12):
@@ -260,6 +269,7 @@ def run():
         context, fingerprint = companion.identity(directory)
         devices = companion.Devices(directory / "phones")
         deck = Mock()
+        wait_for_action.deck = deck
         # The fixture's buttons never date from before a restart.
         deck.follow_restart.side_effect = lambda path, source, session: (path, source, session)
         work_key, play_key = "42-100/$0", "42-100/$1"
@@ -539,13 +549,13 @@ def run():
                 tap("First · work · window 0")
                 # A tmux button shows its window's name, so the button now reads First.
                 tap("First, tmux window")
-                deck.action.assert_called_with(f"/tmux/{work_key}:@0", work_tab["id"], work_key)
+                wait_for_action(f"/tmux/{work_key}:@0", work_tab["id"], work_key)
                 # Pick again from the button's menu returns it to its window for the steps below.
                 tap("First, tmux window", hold=True)
                 tap("Pick again…")
                 tap("Analysis · work · window 1")
                 tap("Analysis, tmux window")
-                deck.action.assert_called_with(f"/tmux/{work_key}:@1", work_tab["id"], work_key)
+                wait_for_action(f"/tmux/{work_key}:@1", work_tab["id"], work_key)
                 tap("Work", hold=True)
                 tap("Rename page")
                 wait_for_text("Work", editable=True)
