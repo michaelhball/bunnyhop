@@ -69,7 +69,17 @@ class ForegroundProgramsTest(unittest.TestCase):
         clock.return_value += 0.2
         cache.snapshot(["/dev/ttys009"])
         self.assertEqual(read.call_count, 2)
+        # Terminals asked about by another request a moment ago are read together.
+        cache.snapshot(["/dev/ttys004"])
+        self.assertEqual(read.call_count, 2)
         clock.return_value += 0.1
+        cache.snapshot(["/dev/ttys009"])
+        self.assertEqual(set(read.call_args.args[0]), {"/dev/ttys001", "/dev/ttys004", "/dev/ttys009"})
+        # Terminals nobody has asked about for two seconds are left out.
+        clock.return_value += 2
+        cache.snapshot(["/dev/ttys009"])
+        self.assertEqual(set(read.call_args.args[0]), {"/dev/ttys009"})
+        clock.return_value += 0.3
         read.side_effect = subprocess.TimeoutExpired("ps", 2)
         self.assertEqual(cache.snapshot(["/dev/ttys009"]), {})
 

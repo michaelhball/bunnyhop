@@ -100,25 +100,32 @@ def foreground_programs(ttys):
 
 
 class TerminalActivity:
-    """Cache foreground programs briefly, so several phone polls in quick succession share one ps read."""
+    """Cache foreground programs briefly, so requests in quick succession share one ps read. A state request asks
+    about tmux panes and then iTerm tabs, and two devices can ask about different terminals, so one read covers
+    every terminal asked about recently."""
 
     # A read takes about 12 ms, so phone polls a third of a second apart each see fresh programs.
     FRESH_FOR = 0.3
+    # Terminals asked about this recently are read together.
+    WANTED_FOR = 2
 
     def __init__(self):
         self.lock = Lock()
         self.read_at = 0
         self.ttys = frozenset()
+        self.wanted = {}
         self.programs = {}
 
     def snapshot(self, ttys):
         ttys = frozenset(ttys)
         with self.lock:
             now = time.monotonic()
+            self.wanted.update(dict.fromkeys(ttys, now))
             if now - self.read_at >= self.FRESH_FOR or not ttys <= self.ttys:
-                self.ttys = ttys
+                self.wanted = {tty: at for tty, at in self.wanted.items() if now - at < self.WANTED_FOR}
+                self.ttys = frozenset(self.wanted)
                 try:
-                    self.programs = foreground_programs(ttys)
+                    self.programs = foreground_programs(self.ttys)
                 except (OSError, ValueError, subprocess.SubprocessError):
                     self.programs = {}  # A failed read shows no status rather than a stale one.
                 self.read_at = now
