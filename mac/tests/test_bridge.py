@@ -57,7 +57,7 @@ class BridgeTest(unittest.TestCase):
 
     @patch.object(bridge, "run")
     def test_pairing_required_before_actions(self, run):
-        self.assertEqual(self.send("POST", "/mic", "wrong")[0], 401)
+        self.assertEqual(self.send("POST", "/slack/todos", "wrong")[0], 401)
         self.assertEqual(self.send("POST", "/window/invalid")[0], 400)
         run.assert_not_called()
 
@@ -183,7 +183,7 @@ class BridgeTest(unittest.TestCase):
     def test_action_rechecks_pairing_when_it_reaches_the_front_of_the_queue(self):
         with patch.object(companion.LANHandler, "authorized", side_effect=[True, False]), \
              patch.object(self.server.deck, "action") as action:
-            self.assertEqual(self.send("POST", "/mic")[0], 401)
+            self.assertEqual(self.send("POST", "/slack/todos")[0], 401)
             action.assert_not_called()
 
     def test_tap_during_slow_refresh(self):
@@ -194,13 +194,13 @@ class BridgeTest(unittest.TestCase):
             release.wait(3)
             return {"windows": [], "notice": ""}
 
-        with patch.object(self.server.deck, "state", slow_state), patch.object(bridge, "run") as run:
+        with patch.object(self.server.deck, "state", slow_state), patch.object(self.server.deck.mac_apps, "call") as worker:
             thread = threading.Thread(target=self.send, args=("GET", "/state"))
             thread.start()
             try:
                 self.assertTrue(reading.wait(2))
-                self.assertEqual(self.send("POST", "/mic")[0], 200)
-                run.assert_called_once_with("/usr/bin/open", "-g", "-b", "com.superduper.superwhisper", "superwhisper://record")
+                self.assertEqual(self.send("POST", "/slack/todos")[0], 200)
+                worker.assert_called_once_with({"op": "slackView", "app": bridge.APPS["slack"], "view": "todos"})
             finally:
                 release.set()
                 thread.join()

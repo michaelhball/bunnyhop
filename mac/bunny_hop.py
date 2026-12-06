@@ -64,8 +64,8 @@ def run(*args):
     return proc.stdout.rstrip("\n")
 
 
-def superwhisper_record(verb=None):
-    url = "superwhisper://record" + ("/" + verb if verb else "")
+def superwhisper_record(verb):
+    url = "superwhisper://record/" + verb
     run("/usr/bin/open", "-g", "-b", "com.superduper.superwhisper", url)
 
 
@@ -743,10 +743,6 @@ class Deck:
             if len(parts) != 4 or not SESSION_ID.fullmatch(parts[2]) or parts[3] not in {"start", "start-send", "keep", "finish", "stop"}:
                 raise ValueError("Invalid dictation request")
             self.dictation.command(parts[2].lower(), parts[3])
-        elif path == "/mic":
-            if self.dictation.owner:
-                raise ValueError("Finish the current recording first.")
-            superwhisper_record()
         elif path in ("/slack/todos", "/slack/unread-activity", "/slack/unread-threads"):
             self.mac_apps.call({"op": "slackView", "app": APPS["slack"], "view": path.rsplit("/", 1)[1]})
         elif path.startswith("/slack/channel/"):
