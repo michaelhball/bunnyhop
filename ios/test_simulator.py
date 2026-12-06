@@ -33,6 +33,11 @@ MIC = re.compile(r"/mic/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(start|sta
 
 
 class FixtureDeck:
+    @staticmethod
+    def follow_restart(path, source, session):
+        # The fixture's buttons never date from before a restart.
+        return path, source, session
+
     def __init__(self):
         self.lock = threading.Lock()
         self.action_lock = threading.Lock()

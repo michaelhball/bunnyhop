@@ -259,6 +259,8 @@ def run():
         context, fingerprint = companion.identity(directory)
         devices = companion.Devices(directory / "phones")
         deck = Mock()
+        # The fixture's buttons never date from before a restart.
+        deck.follow_restart.side_effect = lambda path, source, session: (path, source, session)
         work_key, play_key = "42-100/$0", "42-100/$1"
         work_tab = dict(id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", tmux=True, name="tmux new -s old",
                         sessionName="QA work", sessionKey=work_key, location="Window 1 · Tab 1")
