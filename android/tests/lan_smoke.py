@@ -540,6 +540,12 @@ def run():
                 # A tmux button shows its window's name, so the button now reads First.
                 tap("First, tmux window")
                 deck.action.assert_called_with(f"/tmux/{work_key}:@0", work_tab["id"], work_key)
+                # Pick again from the button's menu returns it to its window for the steps below.
+                tap("First, tmux window", hold=True)
+                tap("Pick again…")
+                tap("Analysis · work · window 1")
+                tap("Analysis, tmux window")
+                deck.action.assert_called_with(f"/tmux/{work_key}:@1", work_tab["id"], work_key)
                 tap("Work", hold=True)
                 tap("Rename page")
                 wait_for_text("Work", editable=True)
