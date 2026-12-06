@@ -1,0 +1,1 @@
+Buttons follow your Mac faster: the outline and activity dots update about three times a second while buttons are on screen. iTerm tab buttons show the status that Codex and Claude Code report to iTerm. An OpenCode session open in the OpenCode app gets the outline. These features need Mac companion 0.0.22 or later.

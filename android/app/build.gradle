@@ -10,8 +10,8 @@ android {
         applicationId 'com.agiantbunny.hop'
         minSdk 26
         targetSdk 36
-        versionCode 22
-        versionName '0.0.20'
+        versionCode 23
+        versionName '0.0.21'
     }
 }
 

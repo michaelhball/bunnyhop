@@ -22,7 +22,7 @@ If the Mac menu still shows the sideloaded phone pairing, choose **Disconnect…
 
 Increment Android’s version code and the last part of the version name. Add tester-facing release notes for the new version code to `fastlane/metadata/android/en-US/changelogs/VERSION_CODE.txt` (for example `21.txt`) in the same commit, in English, up to 500 characters. Push the change to `main` and wait for CI. Tag that commit with the Android version, for example `android-v0.0.19`, and push the tag.
 
-Android CI checks the tag and release notes with `fastlane android check_release`, builds the bundle, and runs its emulator tests. The `play-internal` environment signs the tested bundle, and `fastlane android internal` publishes it with those notes to Google Play’s internal track. A push to `main` runs tests only. A rerun of an already published version keeps the existing release.
+Android CI checks the tag and release notes with `fastlane android check_release`, builds the bundle, and runs its emulator tests. The `play-internal` environment signs the tested bundle, and `fastlane android internal` publishes it with those notes to Google Play’s internal track. The same lane then uploads the store listing in a separate Play edit, so a listing that Google Play refuses fails the run without holding back the app. A push to `main` runs tests only. A rerun of an already published version keeps the existing release and uploads the listing again.
 
 The environment signs in to Google with GitHub OIDC as an app-scoped Google Play publisher. The `google-github-actions/auth` step writes a federated credentials file, which holds no private key, and fastlane reads it. The environment holds the Play upload keystore and its password as encrypted environment secrets. Google Play delivers updates to opted-in accounts. [Google Play internal testing](https://support.google.com/googleplay/android-developer/answer/9845334?hl=en)
 
@@ -30,7 +30,7 @@ The environment signs in to Google with GitHub OIDC as an app-scoped Google Play
 
 `fastlane/metadata/android/en-US` holds the English listing: `title.txt`, `short_description.txt`, `full_description.txt`, the icon and feature graphic in `images`, and the screenshots in `images/phoneScreenshots`, `images/sevenInchScreenshots`, and `images/tenInchScreenshots`. Google Play shows the screenshots in file name order. `listing-guide.md`, beside this file, gives suggested alt text for each image.
 
-Run the **Play store listing** workflow from the Actions tab to upload the listing. It asks Google Play to validate the listing by default; clear **validate only** to publish it. An upload replaces every screenshot of a size with the files in that folder. The Play Console account behind the workflow needs permission to manage the store listing.
+Each tagged Android release uploads the listing. An upload replaces every screenshot of a size with the files in that folder, and sends an image only when it changed. The Play Console account behind the release needs the **Manage store presence** permission for the app.
 
 To run fastlane on the Mac, install its gems once with Homebrew’s Ruby: `PATH=/opt/homebrew/opt/ruby/bin:$PATH bundle install`, then run lanes with `bundle exec fastlane android <lane>`.
 
