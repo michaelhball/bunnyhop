@@ -227,13 +227,17 @@ def current_addresses():
     return {address: interface for address, (interface, _) in current_interfaces().items()}
 
 
+def pairing_link(host, port, fingerprint, invite):
+    """Return the link a phone scans to pair: the Mac's address, its certificate fingerprint, and a one-time invite."""
+    return "bunnyhop://pair?" + urlencode(dict(host=host, port=port, fp=fingerprint, invite=invite))
+
+
 def pairing_networks(devices, fingerprint):
     networks = current_addresses()
     if not networks:
         raise ValueError("Connect this Mac to Wi-Fi or Ethernet, then open pairing again.")
     invite = devices.issue()
-    return [{"interface": interface, "host": host, "link": "bunnyhop://pair?" + urlencode(
-                dict(host=host, port=PORT, fp=fingerprint, invite=invite))}
+    return [{"interface": interface, "host": host, "link": pairing_link(host, PORT, fingerprint, invite)}
             for host, interface in networks.items()]
 
 

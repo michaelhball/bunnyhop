@@ -11,7 +11,6 @@ import threading
 import time
 from pathlib import Path
 from unittest.mock import Mock, patch
-from urllib.parse import urlencode
 from xml.etree import ElementTree
 
 from android.tests.scanner_smoke import DECK, PACKAGE, adb, expect_rotation, save_text, tap, wait_for_text
@@ -46,8 +45,7 @@ class EmulatorLANServer(companion.LANServer):
 
 
 def present_invite(port, fingerprint, invite):
-    query = urlencode(dict(host="10.0.2.2", port=port, fp=fingerprint, invite=invite))
-    link = shlex.quote("bunnyhop://pair?" + query)
+    link = shlex.quote(companion.pairing_link("10.0.2.2", port, fingerprint, invite))
     adb("shell", f"am start -a android.intent.action.VIEW -n {DECK} -d " + link)
     tap("Pair")
 

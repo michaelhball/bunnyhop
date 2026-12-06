@@ -11,7 +11,6 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from urllib.parse import urlencode
 from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -216,9 +215,7 @@ def temporary_companion(address, expected_model):
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
-                link = "bunnyhop://pair?" + urlencode({"host": address, "port": server.server_port,
-                                                       "fp": fingerprint, "invite": invite})
-                yield server, link
+                yield server, companion.pairing_link(address, server.server_port, fingerprint, invite)
             finally:
                 server.shutdown()
                 worker.join()
