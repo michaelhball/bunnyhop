@@ -138,6 +138,11 @@ class FollowRestartTest(unittest.TestCase):
         self.assertEqual(self.deck.with_former_browser_routes([f"/apps/{brave}/{tab}"], {"frontAddress": "99999999"}),
                          [f"/apps/{brave}/{tab}"])
         self.assertEqual(self.deck.remembered_browser(brave, tab)["address"], "99999999")
+        # Another app's window is found by its title after the app or the bridge restarts.
+        with patch.object(self.deck.mac_apps, "call", return_value={"items": [{"id": "ax_1", "name": "Drafts"}]}):
+            self.assertEqual(self.deck.mac_target("/apps/org.example.notes", listing=True)["items"],
+                             [{"id": "ax_1", "name": "Drafts"}])
+        self.assertEqual(self.deck.remembered_browser("org.example.notes", "ax_1"), {"kind": "titled", "title": "Drafts"})
 
 
 if __name__ == "__main__":

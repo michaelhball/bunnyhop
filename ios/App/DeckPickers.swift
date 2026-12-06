@@ -15,10 +15,17 @@ extension DeckStore {
     }
 }
 
+private struct RowGroup<Row: Identifiable>: Identifiable {
+    let id: String
+    var rows: [Row]
+}
+
 private struct RemoteList<Row: Identifiable, Content: View, Extra: View>: View {
     let title: String
     let empty: String
     var filter: ([Row]) -> [Row] = { $0 }
+    /// A heading for each row. Rows with the same heading are listed under it, in the order they arrive.
+    var section: ((Row) -> String?)? = nil
     let load: () async throws -> [Row]
     @ViewBuilder let item: (Row) -> Content
     @ViewBuilder let extra: () -> Extra
@@ -32,7 +39,13 @@ private struct RemoteList<Row: Identifiable, Content: View, Extra: View>: View {
             if loading && rows.isEmpty { ProgressView("Loading…") }
             if !problem.isEmpty { Text(problem).foregroundColor(.orange) }
             if !loading && filter(rows).isEmpty && problem.isEmpty { Text(empty).foregroundColor(.secondary) }
-            ForEach(filter(rows)) { row in item(row) }
+            if let groups = groups(filter(rows)) {
+                ForEach(groups) { group in
+                    Section(header: Text(group.id)) { ForEach(group.rows) { row in item(row) } }
+                }
+            } else {
+                ForEach(filter(rows)) { row in item(row) }
+            }
             extra()
         }
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
@@ -41,6 +54,16 @@ private struct RemoteList<Row: Identifiable, Content: View, Extra: View>: View {
         } }
         .task(id: refreshID) { await reload() }
         .refreshable { await reload() }
+    }
+    private func groups(_ rows: [Row]) -> [RowGroup<Row>]? {
+        guard let section, rows.contains(where: { section($0) != nil }) else { return nil }
+        var groups: [RowGroup<Row>] = []
+        for row in rows {
+            let heading = section(row) ?? ""
+            if let index = groups.firstIndex(where: { $0.id == heading }) { groups[index].rows.append(row) }
+            else { groups.append(RowGroup(id: heading, rows: [row])) }
+        }
+        return groups
     }
     @MainActor private func reload() async {
         generation += 1; let id = generation
@@ -209,6 +232,10 @@ private struct MacAppTargets: View {
                     Button { edit(DraftPin(initial: window.entry.name, kind: app.name + " window", route: route + "/" + window.id)) } label: {
                         VStack(alignment: .leading) {
                             Text(window.entry.name)
+                            // A browser window's tab count and given name help tell windows apart.
+                            if let detail = window.entry.detail, !detail.isEmpty {
+                                Text(detail).font(HopFont.text(.footnote)).foregroundColor(.secondary)
+                            }
                             if let number = window.duplicateNumber { Text("Window " + String(number)).font(HopFont.text(.footnote)).foregroundColor(.secondary) }
                         }
                     }
@@ -218,8 +245,9 @@ private struct MacAppTargets: View {
                 NavigationLink {
                     RemoteList(title: "Tabs in " + app.name, empty: "No matching tabs.", filter: { (tabs: [MacEntry]) in
                         tabs.filter { tabSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(tabSearch)
-                            || ($0.location ?? "").localizedCaseInsensitiveContains(tabSearch) }
-                    }, load: { try await store.entries(route + "/tabs").filter { safeID($0.id) } }, item: { tab in
+                            || ($0.location ?? "").localizedCaseInsensitiveContains(tabSearch)
+                            || ($0.window ?? "").localizedCaseInsensitiveContains(tabSearch) }
+                    }, section: { $0.window }, load: { try await store.entries(route + "/tabs").filter { safeID($0.id) } }, item: { tab in
                         Button { edit(DraftPin(initial: tab.name, kind: app.name + " tab", route: route + "/" + tab.id)) } label: {
                             VStack(alignment: .leading) {
                                 Text(tab.name)

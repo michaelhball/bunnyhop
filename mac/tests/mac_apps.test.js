@@ -137,6 +137,31 @@ test("Brave tab and window buttons find their tab and window again after a resta
     assert.throws(() => focus({...windows[0], given: ""}), /window has closed/);
 });
 
+test("the tab picker groups tabs under their window, and the window picker counts each window's tabs", () => {
+    const f = fixture("com.brave.Browser");
+    f.windows[1].given = "Research";
+    const tabs = f.call("browserTabs").items;
+    assert.deepEqual(Array.from(tabs, tab => [tab.window, tab.windowID]), [
+        ["Window 1 · Same title · 2 tabs", "1"], ["Window 1 · Same title · 2 tabs", "1"],
+        ["Window 2 · Research · 2 tabs", "2"], ["Window 2 · Research · 2 tabs", "2"]]);
+    f.windows[0].tabs = [10];
+    assert.deepEqual(Array.from(f.call("windows").items, window => window.detail), ["1 tab", "Research · 2 tabs"]);
+});
+
+test("another app's window button finds the one window with its title after a restart", () => {
+    const old = fixture("org.example.notes").call("windows").items[1];
+    const f = fixture("org.example.notes"); // The bridge restarted, so window IDs are unknown.
+    const focus = () => f.request({op: "focus", app: "org.example.notes", window: old.id,
+                                   remembered: {kind: "titled", title: "Drafts"}});
+    assert.throws(focus, error => error.missing);
+    f.windows[1].title = "Drafts";
+    focus();
+    assert.equal(f.focused(), 2);
+    f.windows[0].title = "Drafts";
+    focus(); // The window took over the button's ID, so a second window with the same title changes nothing.
+    assert.equal(f.focused(), 2);
+});
+
 test("a same-title replacement in the same Brave process needs its own pin", () => {
     const f = fixture("com.brave.Browser");
     const old = f.call("windows").items[1];

@@ -619,8 +619,9 @@ class Deck:
         return self.mac_apps.call(request, timeout=4)
 
     def remember_browser(self, app, result):
-        """Keep each listed browser tab's address and position, and each browser window's given name and tab
-        addresses, so their buttons find them again after the browser restarts. Phones get the list without them."""
+        """Keep each listed browser tab's address and position, each browser window's given name and tab
+        addresses, and each other window's title, so their buttons find them again after the app restarts.
+        Phones get the list without the addresses and given names."""
         names = {}
         for item in result.get("items", []):
             key = f"app:{app}/{item.get('id', '')}"
@@ -628,6 +629,8 @@ class Deck:
                 names[key] = ("tab", item.pop("address"), str(item.pop("position", 0)))
             elif "addresses" in item:
                 names[key] = ("window", item.pop("given", ""), *item.pop("addresses")[:50])
+            elif str(item.get("id", "")).startswith("ax_") and item.get("name"):
+                names[key] = ("titled", item["name"])
         self.names.remember(names)
         return result
 
@@ -637,6 +640,8 @@ class Deck:
             return {"kind": "tab", "address": parts[1], "position": int(parts[2] or 0)}
         if parts and parts[0] == "window":
             return {"kind": "window", "given": parts[1], "addresses": list(parts[2:])}
+        if parts and parts[0] == "titled" and len(parts) == 2:
+            return {"kind": "titled", "title": parts[1]}
         return None
 
     def with_former_browser_routes(self, routes, focus):

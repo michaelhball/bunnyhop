@@ -34,6 +34,9 @@ function addressHash(url) {
     return hash.toString(16).padStart(8, "0");
 }
 const safariTabID = (windowID, index, url) => "s" + windowID + "-" + index + "-" + addressHash(url);
+const tabCount = count => count + (count === 1 ? " tab" : " tabs");
+// A heading for a window's tabs in the tab picker: its position, its given name or front tab's title, and its tab count.
+const windowHeading = (index, name, count) => ["Window " + (index + 1), name, tabCount(count)].filter(Boolean).join(" · ");
 // An error for a button whose tab or window no longer exists. The phone offers to pick the target again.
 const missing = message => Object.assign(Error(message), {missing: true});
 
@@ -98,10 +101,13 @@ function windowList(owner) {
     if (scriptedTabs(owner.bundle)) {
         const browser = browserEvents(owner.pid, owner.bundle);
         // The bridge keeps the given name and tab addresses to find the window again after the browser restarts.
-        return browser.windowIDs().map(id => ({
-            id: "browser_" + owner.instance + "_" + id, name: browser.name(id) || "Untitled window",
-            given: browser.givenName(id), addresses: [...new Set(browser.urls(id).map(addressHash))]
-        }));
+        return browser.windowIDs().map(id => {
+            const urls = browser.urls(id), given = browser.givenName(id);
+            // The tab count and the window's given name help a person tell windows apart.
+            return {id: "browser_" + owner.instance + "_" + id, name: browser.name(id) || "Untitled window",
+                    detail: [given, tabCount(urls.length)].filter(Boolean).join(" · "),
+                    given, addresses: [...new Set(urls.map(addressHash))]};
+        });
     }
     if (!$.AXIsProcessTrusted()) {
         throw Error("To choose individual windows, allow the app running the Mac bridge in System Settings → Privacy & Security → Accessibility, then reopen the picker. You can already pin the whole app.");
@@ -243,9 +249,10 @@ function browserTabs(owner) {
             const urls = browser.urls(windowID), titles = browser.titles(windowID), confirmed = browser.urls(windowID);
             if (titles.length !== urls.length || confirmed.join("\n") !== urls.join("\n"))
                 throw Error("The tabs changed while loading. Refresh and try again.");
+            const window = windowHeading(index, titles[browser.current(windowID) - 1], urls.length);
             urls.forEach((url, i) => items.push({id: "tab_" + owner.instance + "_" + safariTabID(windowID, i + 1, url),
                 name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1),
-                address: addressHash(url), position: i + 1}));
+                window, windowID, address: addressHash(url), position: i + 1}));
             return;
         }
         const ids = browser.tabIDs(windowID), titles = browser.titles(windowID), urls = browser.urls(windowID);
@@ -253,10 +260,12 @@ function browserTabs(owner) {
         if (titles.length !== ids.length || urls.length !== ids.length || confirmed.length !== ids.length ||
             !ids.every((id, i) => id === confirmed[i]))
             throw Error("The tabs changed while loading. Refresh and try again.");
+        const window = windowHeading(index, browser.givenName(windowID) || titles[ids.indexOf(browser.active(windowID))],
+                                     ids.length);
         // The bridge keeps each tab's address and position to find it again after the browser restarts.
         ids.forEach((id, i) => items.push({id: "tab_" + owner.instance + "_" + id,
             name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1),
-            address: addressHash(urls[i]), position: i + 1}));
+            window, windowID, address: addressHash(urls[i]), position: i + 1}));
     });
     return items;
 }
@@ -333,6 +342,25 @@ function focusRemembered(owner, browser, windows, remembered) {
     return true;
 }
 
+// After the app or the bridge restarts, a window button's ID is unknown. The one window with the title the button's
+// window had takes over that ID, so the button and its outline follow it.
+function adoptTitledWindow(owner, target, title) {
+    if (!title || !$.AXIsProcessTrusted()) return null;
+    const element = $.AXUIElementCreateApplication(owner.pid);
+    $.AXUIElementSetMessagingTimeout(element, 1);
+    const result = Ref();
+    if (Number($.AXUIElementCopyAttributeValue(element, $("AXWindows"), result)) !== 0) return null;
+    const matches = [];
+    for (let i = 0; i < result[0].count; i++) {
+        const window = result[0].objectAtIndex(i);
+        if (text(readAX(window, "AXTitle")) === title) matches.push(window);
+    }
+    if (matches.length !== 1) return null;
+    const entry = {id: target, window: matches[0], name: title};
+    axWindows.set(owner.instance, [entry, ...(axWindows.get(owner.instance) || []).filter(item => item.id !== target)]);
+    return entry;
+}
+
 function focusWindow(owner, target, remembered) {
     if (scriptedTabs(owner.bundle)) {
         const browser = browserEvents(owner.pid, owner.bundle), windows = browser.windowIDs();
@@ -359,7 +387,9 @@ function focusWindow(owner, target, remembered) {
         throw missing(target.startsWith("tab_") ? "This browser tab is no longer open."
                                                : "This browser window has closed.");
     }
-    const entry = (axWindows.get(owner.instance) || []).find(item => item.id === target);
+    let entry = (axWindows.get(owner.instance) || []).find(item => item.id === target);
+    if ((!entry || !readAX(entry.window, "AXRole")) && remembered && remembered.kind === "titled")
+        entry = adoptTitledWindow(owner, target, remembered.title);
     if (!entry || !readAX(entry.window, "AXRole"))
         throw missing("This window has closed.");
     const minimized = readAX(entry.window, "AXMinimized");

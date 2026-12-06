@@ -1323,7 +1323,10 @@ class DeckActivity : Activity() {
         load(route) { result ->
             val wins = result.getJSONArray("items").objects()
             if (wins.isEmpty()) message(name, "No open windows available.")
-            else menu("Windows in $name", wins.mapIndexed { n, w -> "${n + 1}. ${w.string("name")}" }) { n ->
+            // A browser window's detail gives its tab count and the name it was given, to tell windows apart.
+            else menu("Windows in $name", wins.mapIndexed { n, w ->
+                "${n + 1}. ${w.string("name")}" + w.string("detail").let { if (it.isEmpty()) "" else "\n$it" }
+            }) { n ->
                 val w = wins[n]
                 nameButton("Name this window", w.string("name")) { add(target, it, "$name window", "$route/" + w.string("id")) }
             }
@@ -1333,7 +1336,10 @@ class DeckActivity : Activity() {
         val route = "/apps/$id"
         load("$route/tabs") { result ->
             val tabs = result.getJSONArray("items").objects()
-            searchableTargets("Tabs in $name", "Tab or window", "No matching tabs", tabs, "location") { tab ->
+            // Newer Mac companions name each tab's window, so the tabs sit under one heading per window.
+            val grouped = tabs.any { it.has("windowID") }
+            searchableTargets("Tabs in $name", "Tab or window", "No matching tabs", tabs,
+                if (grouped) "window" else "location", groupKey = "windowID") { tab ->
                 nameButton("Name this button", tab.string("name")) { label ->
                     add(target, label, "$name tab", "$route/" + tab.string("id"))
                 }
@@ -1362,8 +1368,9 @@ class DeckActivity : Activity() {
         }
     }
 
+    /** A searchable list. Rows that share a groupKey value sit under a heading that shows their detailKey value. */
     private fun searchableTargets(title: String, hint: String, emptyText: String, entries: List<JSONObject>,
-                                  detailKey: String, pick: (JSONObject) -> Unit) {
+                                  detailKey: String, groupKey: String = "pinnedProjectID", pick: (JSONObject) -> Unit) {
         val body = column().apply { setPadding(dp(18), 0, dp(18), 0) }
         // Expanding the field by default, rather than opening it, keeps the keyboard hidden until the field is tapped.
         val search = SearchView(this).apply { setIconifiedByDefault(false); queryHint = hint }
@@ -1379,11 +1386,11 @@ class DeckActivity : Activity() {
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, recycled: View?, parent: android.view.ViewGroup): View {
                 val entry = getItem(position)
-                val group = entry.string("pinnedProjectID")
+                val group = entry.string(groupKey)
                 val detailText = entry.string(detailKey)
                 return column().apply {
                     setPadding(dp(6), dp(8), dp(6), dp(8))
-                    if (group.isNotEmpty() && shown.getOrNull(position - 1)?.string("pinnedProjectID") != group)
+                    if (group.isNotEmpty() && shown.getOrNull(position - 1)?.string(groupKey) != group)
                         addView(label(detailText, 14, muted).apply { setTypeface(typeface, Typeface.BOLD) })
                     addView(label(entry.string("name"), 17).apply { if (group.isNotEmpty()) setPadding(dp(18), 0, 0, 0) })
                     if (group.isEmpty()) {
