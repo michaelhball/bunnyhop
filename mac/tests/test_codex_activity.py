@@ -105,6 +105,24 @@ class CodexActivityTest(unittest.TestCase):
             self.assertEqual(cache.snapshot({self.a}), {})
 
 
+    def test_devices_asking_about_different_chats_share_one_read(self):
+        cache = activity.CodexActivity()
+
+        def wait():
+            deadline = time.monotonic() + 2
+            while cache.updating and time.monotonic() < deadline:
+                time.sleep(.005)
+
+        with patch.object(activity, "read_activity", side_effect=lambda ids: dict.fromkeys(ids, "idle")) as read:
+            cache.snapshot({self.a})
+            wait()
+            # A second device asks about another chat. The read that follows covers both.
+            cache.snapshot({self.b})
+            wait()
+            self.assertEqual(read.call_args.args[0], {self.a, self.b})
+            self.assertEqual(cache.snapshot({self.a}), {self.a: "idle"})
+            self.assertEqual(read.call_count, 2)
+
 class CodexTerminalTitleTest(unittest.TestCase):
     def test_reads_the_state_from_the_start_of_the_title(self):
         cases = [("\u280b Fix login redirect | api", "busy"), ("\u28f7 api", "busy"),

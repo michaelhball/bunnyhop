@@ -1,4 +1,5 @@
 """Read Codex turn status for desktop chats and terminal sessions without reading any chat content."""
+import functools
 import plistlib
 import re
 import sqlite3
@@ -47,30 +48,35 @@ def desktop_workers():
         if len(fields) == 4:
             pid, parent, elapsed, executable = fields
             processes[int(pid)] = (int(parent), elapsed, executable)
-    bundles, workers = {}, {}
+    workers = {}
     now = time.time()
     for pid, (parent, elapsed, executable) in processes.items():
         bundle, separator, _ = executable.partition(".app/Contents/")
         if not separator or not executable.endswith("/codex"):
             continue
-        if bundle not in bundles:
-            contents = Path(bundle + ".app") / "Contents"
-            try:
-                with (contents / "Info.plist").open("rb") as f:
-                    info = plistlib.load(f)
-                main = info.get("CFBundleExecutable")
-                bundles[bundle] = str(contents / "MacOS" / main) if (
-                    info.get("CFBundleIdentifier") == "com.openai.codex" and isinstance(main, str)) else None
-            except (OSError, ValueError, plistlib.InvalidFileException):
-                bundles[bundle] = None
+        app = codex_app_executable(bundle)
         seen = set()
-        while bundles[bundle] and parent in processes and parent not in seen:
+        while app and parent in processes and parent not in seen:
             seen.add(parent)
             parent, _, ancestor = processes[parent]
-            if ancestor == bundles[bundle]:
+            if ancestor == app:
                 workers[pid] = now - elapsed_seconds(elapsed)
                 break
     return workers
+
+
+@functools.lru_cache(maxsize=16)
+def codex_app_executable(bundle):
+    """Return the main executable of the Codex desktop app at a bundle path, or None for another app. An app's
+    bundle keeps its identifier and executable name while it runs, so each bundle is read once."""
+    contents = Path(bundle + ".app") / "Contents"
+    try:
+        with (contents / "Info.plist").open("rb") as f:
+            info = plistlib.load(f)
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return None
+    main = info.get("CFBundleExecutable")
+    return str(contents / "MacOS" / main) if info.get("CFBundleIdentifier") == "com.openai.codex" and isinstance(main, str) else None
 
 
 def open_turn_files(workers, wanted):
@@ -124,11 +130,18 @@ def read_activity(wanted):
 
 
 class CodexActivity:
+    """Read Codex chat status in the background about once a second. One read covers every chat any device asked
+    about in the last few seconds, so two devices showing different chats share it."""
+
+    WANTED_FOR = 5
+
     def __init__(self):
         self.lock = Lock()
         self.updating = False
         self.last_read = float("-inf")
         self.last_ids = frozenset()
+        self.wanted = {}
+        self.all_until = float("-inf")
         self.states = {}
 
     def snapshot(self, wanted):
@@ -136,10 +149,17 @@ class CodexActivity:
             return {}
         now = time.monotonic()
         with self.lock:
+            if wanted is None:
+                self.all_until = now + self.WANTED_FOR
+            else:
+                self.wanted.update(dict.fromkeys(wanted, now))
+            covered = self.last_ids is None or (wanted is not None and wanted <= self.last_ids)
             age = now - self.last_read
-            if not self.updating and (age >= 1 or wanted != self.last_ids):
+            if not self.updating and (age >= 1 or not covered):
                 self.updating = True
-                Thread(target=self._refresh, args=(wanted,), daemon=True).start()
+                self.wanted = {key: at for key, at in self.wanted.items() if now - at < self.WANTED_FOR}
+                ids = None if now < self.all_until else frozenset(self.wanted)
+                Thread(target=self._refresh, args=(ids,), daemon=True).start()
             if age > 4:
                 return {}
             return self.states if wanted is None else {key: self.states[key] for key in wanted if key in self.states}
