@@ -32,12 +32,14 @@ def wait_for_text(label, scroll=False, editable=False):
     labels = []
     for _ in range(12):
         try:
+            # A failed dump can leave the previous screen's file behind, so each read starts without one.
+            adb("shell", "rm", "-f", "/data/local/tmp/bunny-hop-ui.xml")
             adb("shell", "uiautomator", "dump", "/data/local/tmp/bunny-hop-ui.xml")
+            tree = ElementTree.fromstring(adb("shell", "cat", "/data/local/tmp/bunny-hop-ui.xml"))
         except subprocess.CalledProcessError:
-            # uiautomator exits with an error while the screen is still changing.
+            # While the screen is still changing, uiautomator exits with an error or writes no file.
             time.sleep(.5)
             continue
-        tree = ElementTree.fromstring(adb("shell", "cat", "/data/local/tmp/bunny-hop-ui.xml"))
         labels = [node.get("text") for node in tree.iter("node") if node.get("text")]
         button = next((node for node in tree.iter("node") if node.get("text") == "Wait"), None)
         if button is not None and any(text.endswith("isn't responding") for text in labels):

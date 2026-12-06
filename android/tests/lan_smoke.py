@@ -4,6 +4,7 @@ import re
 import json
 import ipaddress
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -74,9 +75,16 @@ def assert_deck_holds_screen(expected):
 
 
 def wait_for_notice(*parts):
+    labels = []
     for _ in range(12):
-        adb("shell", "uiautomator", "dump", "/data/local/tmp/bunny-hop-ui.xml")
-        labels = [node.get("text", "") for node in current_tree().iter("node")]
+        try:
+            adb("shell", "rm", "-f", "/data/local/tmp/bunny-hop-ui.xml")
+            adb("shell", "uiautomator", "dump", "/data/local/tmp/bunny-hop-ui.xml")
+            labels = [node.get("text", "") for node in current_tree().iter("node")]
+        except subprocess.CalledProcessError:
+            # While the screen is still changing, uiautomator exits with an error or writes no file.
+            time.sleep(.2)
+            continue
         if any(all(part in label for part in parts) for label in labels):
             return
         time.sleep(.2)
