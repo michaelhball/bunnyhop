@@ -17,6 +17,7 @@ import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
@@ -41,6 +42,10 @@ import kotlin.math.roundToInt
 
 private val codexChatRoute = Regex("/chat/codex/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
 private val claudeCodeRoute = Regex("/chat/claude-code/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
+private val itermTabRoute = Regex("/tab/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
+// OpenCode session IDs are case-sensitive.
+private val openCodeRoute = Regex("/chat/opencode/(ses_[0-9A-Za-z]{26})")
+private const val openCodeApp = "ai.opencode.desktop"
 private const val claudeApp = "com.anthropic.claudefordesktop"
 private const val claudeCodeChoice = "Choose a Claude Code session…"
 
@@ -106,8 +111,12 @@ class DeckActivity : Activity() {
     private val pinnedWindows = mutableMapOf<String, TmuxTile>()
     private val pinnedChats = mutableMapOf<String, ActivityTile>()
     private val pinnedSessions = mutableMapOf<String, ActivityTile>()
+    private val pinnedTabs = mutableMapOf<String, ActivityTile>()
+    private val pinnedOpenCode = mutableMapOf<String, ActivityTile>()
     private var chatStates: JSONObject? = null
     private var sessionStates: JSONObject? = null
+    private var tabStates: JSONObject? = null
+    private var openCodeStates: JSONObject? = null
     private lateinit var dictate: Button
     private var columns = 1
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
@@ -563,22 +572,27 @@ class DeckActivity : Activity() {
         route.startsWith("/slack/") -> "com.tinyspeck.slackmacgap"
         route.startsWith("/chat/codex/") -> "com.openai.codex"
         route.startsWith("/chat/claude/") || route.startsWith("/chat/claude-code/") -> claudeApp
+        route.startsWith("/chat/opencode/") -> openCodeApp
         route.startsWith("/tab/") || route.startsWith("/tmux/") -> "com.googlecode.iterm2"
         else -> ""
     }
 
     private fun renderPins() {
-        pinnedWindows.clear(); pinnedChats.clear(); pinnedSessions.clear()
+        pinnedWindows.clear(); pinnedChats.clear(); pinnedSessions.clear(); pinnedTabs.clear(); pinnedOpenCode.clear()
         pinTiles = if (page < 0) emptyList() else deck.pins(page).objects().mapIndexed { index, entry ->
             val route = entry.string("route")
             val name = entry.string("label")
             val kind = entry.string("kind")
             val chatID = codexChatRoute.matchEntire(route)?.groupValues?.get(1)?.lowercase()
             val sessionID = claudeCodeRoute.matchEntire(route)?.groupValues?.get(1)?.lowercase()
+            val tabID = itermTabRoute.matchEntire(route)?.groupValues?.get(1)?.lowercase()
+            val openCodeID = openCodeRoute.matchEntire(route)?.groupValues?.get(1)
             val tile = when {
                 route.startsWith("/tmux/") -> TmuxTile()
                 chatID != null -> ActivityTile("Codex")
                 sessionID != null -> ActivityTile("Claude")
+                tabID != null -> ActivityTile("Claude")
+                openCodeID != null -> ActivityTile("OpenCode")
                 else -> Tile()
             }.apply {
                 contentDescription = "$name, $kind"
@@ -601,9 +615,14 @@ class DeckActivity : Activity() {
                 }
                 tile.addView(icon, params(dp(36), dp(36)).apply { marginEnd = dp(8) })
                 val title = tileTitle().apply { text = name }
-                val labels = if (tile is ActivityTile && (chatID ?: sessionID) != null) {
+                val labels = if (tile is ActivityTile && (chatID ?: sessionID ?: tabID ?: openCodeID) != null) {
                     tile.describeAs("$name, $kind")
-                    if (chatID != null) pinnedChats[chatID] = tile else pinnedSessions[sessionID!!] = tile
+                    when {
+                        chatID != null -> pinnedChats[chatID] = tile
+                        sessionID != null -> pinnedSessions[sessionID] = tile
+                        tabID != null -> pinnedTabs[tabID] = tile
+                        openCodeID != null -> pinnedOpenCode[openCodeID] = tile
+                    }
                     column().apply { addView(title); addView(tile.activityLabel) }
                 } else title
                 tile.addView(labels, params(0, -2).apply { weight = 1f })
@@ -629,6 +648,13 @@ class DeckActivity : Activity() {
         for ((id, tile) in pinnedSessions) {
             tile.showActivity(AgentStatus.parse(sessionStates?.string(id).orEmpty()))
         }
+        for ((id, tile) in pinnedOpenCode) {
+            tile.showActivity(AgentStatus.parse(openCodeStates?.string(id).orEmpty()))
+        }
+        for ((id, tile) in pinnedTabs) {
+            val tab = tabStates?.optJSONObject(id)
+            tile.showActivity(AgentStatus.parse(tab?.string("status").orEmpty()), agentName(tab))
+        }
         for ((route, tile) in pinnedWindows) {
             tile.showActivity(agentStatus(pinState[route]), agentName(pinState[route]))
         }
@@ -637,7 +663,13 @@ class DeckActivity : Activity() {
     // A Mac that predates the agent field reports only Claude Code's status, as claudeStatus.
     private fun agentStatus(window: JSONObject?) =
         AgentStatus.parse(window?.string("agentStatus").orEmpty().ifEmpty { window?.string("claudeStatus").orEmpty() })
-    private fun agentName(window: JSONObject?) = if (window?.string("agent") == "codex") "Codex" else "Claude"
+    // A program other than an agent is named by its command, such as python3.
+    private fun agentName(window: JSONObject?) = when (window?.string("agent")) {
+        "codex" -> "Codex"
+        "opencode" -> "OpenCode"
+        "program" -> window?.string("program").orEmpty().ifEmpty { "Program" }
+        else -> "Claude"
+    }
 
     private fun tryFirstHop(entry: JSONObject) {
         if (firstHopSending) return
@@ -1223,6 +1255,7 @@ class DeckActivity : Activity() {
         }
         if (id == "com.openai.codex") choices.add("Choose a Codex chat…")
         if (id == claudeApp) choices.addAll(listOf(claudeCodeChoice, "Choose a chat…"))
+        if (id == openCodeApp) choices.add("Choose an OpenCode session…")
         menu(name, choices) { i -> when (i) {
             0 -> add(target, name, "Mac app", route)
             1 -> load(route) { result ->
@@ -1244,6 +1277,7 @@ class DeckActivity : Activity() {
                 }
                 id == "com.openai.codex" -> codexChats(target)
                 choices[i] == claudeCodeChoice -> claudeCodeSessions(target)
+                id == openCodeApp -> openCodeSessions(target)
                 id == "com.tinyspeck.slackmacgap" -> {
                     val view = slackViews.getOrNull(i - 2)
                     if (view != null) add(target, view.first.replaceFirstChar(Char::uppercase), "Slack", "/slack/" + view.second)
@@ -1267,6 +1301,13 @@ class DeckActivity : Activity() {
         searchableTargets("Claude Code sessions", "Session or folder", "No matching sessions",
             result.getJSONArray("items").objects(), "project") { session ->
             add(target, session.string("name"), "Claude Code session", "/chat/claude-code/" + session.string("id"))
+        }
+    }
+
+    private fun openCodeSessions(target: Int) = load("/chats/opencode") { result ->
+        searchableTargets("OpenCode sessions", "Session or folder", "No matching sessions",
+            result.getJSONArray("items").objects(), "project") { session ->
+            add(target, session.string("name"), "OpenCode session", "/chat/opencode/" + session.string("id"))
         }
     }
 
@@ -1433,7 +1474,11 @@ class DeckActivity : Activity() {
                 pairingMac = false
                 if (!isDestroyed) {
                     progress.dismiss()
-                    result.fold(::useConnection) { message("Pairing failed", errorText(it)); schedule(0) }
+                    result.fold(::useConnection) {
+                        // The dialog names only the kind of failure. The log keeps the exact cause for tests.
+                        Log.w("bunnyhop", "Pairing failed", it)
+                        message("Pairing failed", errorText(it)); schedule(0)
+                    }
                 }
             }
         }
@@ -1604,6 +1649,8 @@ class DeckActivity : Activity() {
         val session = generation; val version = revision; val selected = source
         val chats = pinnedChats.keys.toList()
         val sessions = pinnedSessions.keys.toList()
+        val tabs = pinnedTabs.keys.toList()
+        val openCodeSessions = pinnedOpenCode.keys.toList()
         val focusApps = mutableSetOf("app")
         if (deck.live(page)) focusApps.add("com.googlecode.iterm2")
         visibleRoutes.filter { !it.startsWith("/apps/") || it.count { c -> c == '/' } >= 3 }
@@ -1612,7 +1659,8 @@ class DeckActivity : Activity() {
             val result = runCatching {
                 connection.request("/state", source = selected.tabId,
                     tmuxSession = selected.sessionKey.ifEmpty { "auto" }, codexIDs = chats,
-                    claudeCodeIDs = sessions, focusApps = focusApps.toList())
+                    claudeCodeIDs = sessions, tabIDs = tabs, openCodeIDs = openCodeSessions,
+                    focusApps = focusApps.toList())
             }
             ui.post {
                 reading = false
@@ -1660,6 +1708,8 @@ class DeckActivity : Activity() {
         updateFocus()
         chatStates = data.optJSONObject("codexActivity")
         sessionStates = data.optJSONObject("claudeCodeActivity")
+        tabStates = data.optJSONObject("tabActivity")
+        openCodeStates = data.optJSONObject("openCodeActivity")
         val snapshot = list.toString() + (pinWindows?.toString() ?: "") + reportedKey
         if (previous != snapshot) {
             previous = snapshot
@@ -1715,6 +1765,8 @@ class DeckActivity : Activity() {
             pinState = emptyMap()
             chatStates = null
             sessionStates = null
+            tabStates = null
+            openCodeStates = null
             windowTiles.values.forEach { it.showActivity(null) }
             updatePinnedActivity()
         }

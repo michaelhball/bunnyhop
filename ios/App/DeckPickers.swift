@@ -209,6 +209,30 @@ private struct MacAppTargets: View {
                 Button("Use a copied channel link") { slackChannel("/slack/clipboard") }
                 if !problem.isEmpty { Text(problem).foregroundColor(.orange) }
             }
+            if app.id == "ai.opencode.desktop" {
+                NavigationLink {
+                    RemoteList(title: "OpenCode sessions",
+                               empty: sessionSearch.isEmpty ? "No OpenCode sessions found." : "No matching sessions.",
+                               filter: { (rows: [MacEntry]) in rows.filter { session in
+                                   sessionSearch.isEmpty || session.name.localizedCaseInsensitiveContains(sessionSearch)
+                                       || (session.project ?? "").localizedCaseInsensitiveContains(sessionSearch)
+                               } }, load: {
+                        try await store.entries("/chats/opencode").filter { DeckPin.isOpenCodeSession($0.id) }
+                    }, item: { session in
+                        Button {
+                            add(DeckPin(name: session.name, kind: "OpenCode session", route: "/chat/opencode/" + session.id))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(session.name).foregroundColor(.primary)
+                                if let project = session.project, !project.isEmpty {
+                                    Text(project).font(HopFont.text(.footnote)).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                    }, extra: { EmptyView() })
+                    .searchable(text: $sessionSearch, prompt: "Session or folder")
+                } label: { Text("Choose an OpenCode session") }
+            }
             if let kind = chatKind {
                 if kind == "codex" {
                     NavigationLink {

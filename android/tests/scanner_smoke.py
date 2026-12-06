@@ -31,9 +31,21 @@ def stop_server_at_exit():
 def wait_for_text(label, scroll=False, editable=False):
     labels = []
     for _ in range(12):
-        adb("shell", "uiautomator", "dump", "/data/local/tmp/bunny-hop-ui.xml")
+        try:
+            adb("shell", "uiautomator", "dump", "/data/local/tmp/bunny-hop-ui.xml")
+        except subprocess.CalledProcessError:
+            # uiautomator exits with an error while the screen is still changing.
+            time.sleep(.5)
+            continue
         tree = ElementTree.fromstring(adb("shell", "cat", "/data/local/tmp/bunny-hop-ui.xml"))
         labels = [node.get("text") for node in tree.iter("node") if node.get("text")]
+        button = next((node for node in tree.iter("node") if node.get("text") == "Wait"), None)
+        if button is not None and any(text.endswith("isn't responding") for text in labels):
+            # A slow emulator can report its own System UI as unresponsive. Waiting lets the test continue.
+            left, top, right, bottom = map(int, re.findall(r"\d+", button.get("bounds")))
+            adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+            time.sleep(1)
+            continue
         for node in tree.iter("node"):
             if editable:
                 if (node.get("class") == "android.widget.EditText" and node.get("focused") == "true"

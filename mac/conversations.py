@@ -13,6 +13,8 @@ ROUTES = {
     "claude": ("com.anthropic.claudefordesktop", "claude://claude.ai/chat/"),
     # The Claude app opens one of its own Claude Code sessions from this link, as its Dock menu does.
     "claude-code": ("com.anthropic.claudefordesktop", "claude://code/continue?session=local_"),
+    # The OpenCode app opens a session from the background service it shares with OpenCode in terminals.
+    "opencode": ("ai.opencode.desktop", "opencode://session/"),
 }
 CLAUDE_APP = Path.home() / "Library" / "Application Support" / "Claude"
 

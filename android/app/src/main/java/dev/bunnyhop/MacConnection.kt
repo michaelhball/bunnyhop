@@ -18,6 +18,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.Date
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -113,7 +114,9 @@ class MacConnection private constructor(private val url: String, private val tok
                 throw CertificateException("Client certificates unsupported")
             override fun checkServerTrusted(chain: Array<X509Certificate>, auth: String) {
                 val cert = chain.firstOrNull() ?: throw CertificateException("Missing Mac certificate")
-                cert.checkValidity()
+                // The pinned fingerprint identifies the Mac. A phone clock that runs behind the Mac's
+                // must not reject a certificate the Mac created moments ago, so only expiry is checked.
+                if (Date().after(cert.notAfter)) throw CertificateException("Mac certificate expired")
                 if (!MessageDigest.isEqual(expected, MessageDigest.getInstance("SHA-256").digest(cert.encoded)))
                     throw CertificateException("Mac identity changed. Scan a new pairing code.")
             }
@@ -123,6 +126,7 @@ class MacConnection private constructor(private val url: String, private val tok
 
     fun request(path: String, post: Boolean = false, source: String = "", body: JSONObject? = null,
                 tmuxSession: String = "", codexIDs: List<String> = emptyList(), claudeCodeIDs: List<String> = emptyList(),
+                tabIDs: List<String> = emptyList(), openCodeIDs: List<String> = emptyList(),
                 focusApps: List<String> = emptyList()): JSONObject {
         require(Pairing.canContactOnLan(host)) { "Connect to the Mac’s local network and retry." }
         require(path.length <= 1024 && path.startsWith("/") && !path.contains("//") &&
@@ -156,6 +160,14 @@ class MacConnection private constructor(private val url: String, private val tok
             if (path == "/state" && claudeCodeIDs.isNotEmpty()) {
                 conn.setRequestProperty("X-Bunny-Hop-Claude-Code",
                     if (claudeCodeIDs.size > 96) "all" else claudeCodeIDs.joinToString(","))
+            }
+            // The Mac reports iTerm tabs only by ID, so a page with more tabs reports its first 96.
+            if (path == "/state" && openCodeIDs.isNotEmpty()) {
+                conn.setRequestProperty("X-Bunny-Hop-OpenCode",
+                    if (openCodeIDs.size > 96) "all" else openCodeIDs.joinToString(","))
+            }
+            if (path == "/state" && tabIDs.isNotEmpty()) {
+                conn.setRequestProperty("X-Bunny-Hop-Tabs", tabIDs.take(96).joinToString(","))
             }
             if (source.isNotEmpty()) conn.setRequestProperty("X-Bunny-Hop-Source", source)
             if (tmuxSession.isNotEmpty()) conn.setRequestProperty("X-Bunny-Hop-Session", tmuxSession)

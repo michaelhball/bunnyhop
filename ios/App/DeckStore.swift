@@ -356,8 +356,11 @@ final class DeckStore: ObservableObject {
     private func readState(_ connection: MacConnection, _ source: TmuxSource) async throws -> DeckSnapshot {
         let chats = page?.pins.compactMap(\.codexChatID) ?? []
         let sessions = page?.pins.compactMap(\.claudeCodeSessionID) ?? []
+        let tabs = page?.pins.compactMap(\.itermTabID) ?? []
+        let openCode = page?.pins.compactMap(\.openCodeSessionID) ?? []
         let response = try await connection.request("/state", source: source.tab, session: source.wireSession,
-                                                    codexIDs: chats, claudeCodeIDs: sessions, focusApps: focusApps)
+                                                    codexIDs: chats, claudeCodeIDs: sessions, tabIDs: tabs,
+                                                    openCodeIDs: openCode, focusApps: focusApps)
         return try decodePayload(DeckSnapshot.self, response)
     }
     private func apply(_ state: DeckSnapshot) {
@@ -393,6 +396,12 @@ final class DeckStore: ObservableObject {
         }
         if let id = pin.claudeCodeSessionID {
             return AgentActivity(agent: "claude", status: snapshot.claudeCodeActivity?[id.uuidString.lowercased()])
+        }
+        if let id = pin.openCodeSessionID {
+            return AgentActivity(agent: "opencode", status: snapshot.openCodeActivity?[id])
+        }
+        if let id = pin.itermTabID {
+            return snapshot.tabActivity?[id.uuidString.lowercased()]?.activity
         }
         guard pin.isTmux else { return nil }
         return snapshot.pinWindows?.first { $0.pinRoute == pin.route }?.activity ??

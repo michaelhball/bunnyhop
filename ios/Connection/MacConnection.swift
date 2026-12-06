@@ -103,15 +103,15 @@ final class MacConnection {
 
     func request(_ path: String, post: Bool = false, source: String? = nil, session: String? = nil,
                  body: [String: String]? = nil, codexIDs: [UUID] = [], claudeCodeIDs: [UUID] = [],
-                 focusApps: [String] = []) async throws -> [String: Any] {
+                 tabIDs: [UUID] = [], openCodeIDs: [String] = [], focusApps: [String] = []) async throws -> [String: Any] {
         guard path != "/pair" else { throw ConnectionError("Open the pairing screen to pair with a Mac.") }
         return try await send(path, post: post, source: source, session: session, body: body, pairing: false, codexIDs: codexIDs,
-                              claudeCodeIDs: claudeCodeIDs, focusApps: focusApps)
+                              claudeCodeIDs: claudeCodeIDs, tabIDs: tabIDs, openCodeIDs: openCodeIDs, focusApps: focusApps)
     }
 
     private func send(_ path: String, post: Bool, source: String?, session: String?, body: [String: String]?,
-                      pairing: Bool, codexIDs: [UUID] = [], claudeCodeIDs: [UUID] = [],
-                      focusApps: [String] = []) async throws -> [String: Any] {
+                      pairing: Bool, codexIDs: [UUID] = [], claudeCodeIDs: [UUID] = [], tabIDs: [UUID] = [],
+                      openCodeIDs: [String] = [], focusApps: [String] = []) async throws -> [String: Any] {
         let routes = CharacterSet(charactersIn: "/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.@$_:")
         guard PairingInvite.canContactOnLAN(record.host) else {
             throw ConnectionError("Connect this device to your Mac’s local network and try again.")
@@ -142,6 +142,15 @@ final class MacConnection {
         where path == "/state" && !ids.isEmpty {
             request.setValue(ids.count > 96 ? "all" : ids.map { $0.uuidString.lowercased() }.joined(separator: ","),
                              forHTTPHeaderField: field)
+        }
+        if path == "/state", !openCodeIDs.isEmpty {
+            request.setValue(openCodeIDs.count > 96 ? "all" : openCodeIDs.joined(separator: ","),
+                             forHTTPHeaderField: "X-Bunny-Hop-OpenCode")
+        }
+        // The Mac reports iTerm tabs only by ID, so a page with more tabs reports its first 96.
+        if path == "/state", !tabIDs.isEmpty {
+            request.setValue(tabIDs.prefix(96).map { $0.uuidString.lowercased() }.joined(separator: ","),
+                             forHTTPHeaderField: "X-Bunny-Hop-Tabs")
         }
         if path == "/pair" || path == "/state" {
             let (name, model) = await MainActor.run { (UIDevice.current.name, UIDevice.current.model) }

@@ -80,8 +80,8 @@ class ClaudeActivityTest(unittest.TestCase):
     @patch.object(activity, "Thread")
     @patch.object(activity.time, "monotonic", return_value=100)
     @patch.object(activity, "agent_sessions", return_value=[{"pid": 1, "status": "idle", "sessionId": "s1"}])
-    @patch.object(activity, "terminal_activity")
-    def test_claude_app_sessions_refresh_without_any_tmux_window(self, terminals, sessions, clock, worker, stamp):
+    @patch.object(activity, "terminal_activity", return_value={"/dev/ttys4": "idle"})
+    def test_sessions_outside_tmux_refresh_by_session_and_by_terminal(self, terminals, sessions, clock, worker, stamp):
         cache = activity.ClaudeActivity()
         self.assertEqual(cache.snapshot({}), {})
         worker.assert_not_called()
@@ -89,4 +89,5 @@ class ClaudeActivityTest(unittest.TestCase):
         args = worker.call_args.kwargs
         args["target"](*args["args"])
         self.assertEqual(cache.by_session(), {"s1": "idle"})
-        terminals.assert_not_called()
+        self.assertEqual(cache.by_terminal({"/dev/ttys4", "/dev/ttys5"}), {"/dev/ttys4": "idle"})
+        self.assertEqual(cache.snapshot({}), {})

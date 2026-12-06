@@ -79,7 +79,7 @@ class ClaudeActivity:
         self.check_after = self.refresh_by = self.last_read = 0
         self.signature = None
         self.updating = False
-        self.panes, self.states, self.sessions = {}, {}, {}
+        self.panes, self.states, self.sessions, self.terminals = {}, {}, {}, {}
 
     def snapshot(self, panes):
         """Return cached states by (tmux server, pane ID), without waiting for Claude."""
@@ -91,6 +91,12 @@ class ClaudeActivity:
         """Return cached states by Claude Code session ID, without waiting for Claude."""
         with self.lock:
             return self._cached(lambda: self.sessions)
+
+    def by_terminal(self, ttys):
+        """Return cached states by terminal device, such as an iTerm tab's, without waiting for Claude."""
+        with self.lock:
+            terminals = self._cached(lambda: self.terminals)
+            return {tty: terminals[tty] for tty in ttys if tty in terminals}
 
     def _cached(self, states):
         # Callers hold the lock.
@@ -106,18 +112,17 @@ class ClaudeActivity:
         return states() if now - self.last_read < 40 else {}
 
     def _refresh(self, panes):
-        states, sessions = {}, {}
+        states, sessions, terminals = {}, {}, {}
         try:
             found = agent_sessions()
             sessions = session_activity(found)
-            if panes:
-                terminals = terminal_activity(found)
-                states = {identity: terminals[tty] for tty, identity in panes.items() if terminals.get(tty)}
+            terminals = terminal_activity(found)
+            states = {identity: terminals[tty] for tty, identity in panes.items() if terminals.get(tty)}
         except (OSError, ValueError, subprocess.SubprocessError):
             pass  # An unavailable or older Claude CLI must never interrupt hopping.
         finally:
             with self.lock:
-                self.states, self.sessions = states, sessions
+                self.states, self.sessions, self.terminals = states, sessions, terminals
                 self.last_read = time.monotonic()
                 if "busy" in sessions.values():
                     self.refresh_by = min(self.refresh_by, self.last_read + 4)

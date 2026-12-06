@@ -67,6 +67,11 @@ final class CompanionFlowTests: XCTestCase {
         let session = DeckPin(name: "Release notes", kind: "Claude Code session",
                               route: "/chat/claude-code/C0DEC0DE-2222-4222-8222-0123456789AB")
         store.addPin(session, to: page)
+        let tab = DeckPin(name: "Training", kind: "iTerm tab", route: "/tab/7AB7AB7A-3333-4333-8333-0123456789AB")
+        store.addPin(tab, to: page)
+        let openCode = DeckPin(name: "Refactor parser", kind: "OpenCode session",
+                               route: "/chat/opencode/ses_Op3nC0deOp3nC0deOp3nC0deAb")
+        store.addPin(openCode, to: page)
         // A fresh store uses both the Keychain credentials and the saved mixed page.
         let reopened = DeckStore(defaults: defaults)
         XCTAssertEqual(reopened.page?.source, work)
@@ -81,6 +86,10 @@ final class CompanionFlowTests: XCTestCase {
         XCTAssertEqual(chat.appID, "com.openai.codex")
         XCTAssertEqual(reopened.activity(for: session), AgentActivity(agent: "claude", status: "waiting"))
         XCTAssertEqual(session.appID, "com.anthropic.claudefordesktop")
+        XCTAssertEqual(reopened.activity(for: tab), AgentActivity(agent: "program", status: "busy", program: "python3"))
+        XCTAssertEqual(reopened.activity(for: tab)?.agent, "python3")
+        XCTAssertEqual(reopened.activity(for: openCode), AgentActivity(agent: "opencode", status: "busy"))
+        XCTAssertEqual(openCode.appID, "ai.opencode.desktop")
         reopened.tap(pin.route, source: pin.source)
         reopened.tap("/mic")
         try await waitUntil { reopened.snapshot.notice == "Fixture hop then dictate complete." }

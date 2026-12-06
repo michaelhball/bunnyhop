@@ -27,6 +27,8 @@ FIRST_APP = "/apps/org.example.Notes"
 CHAT = "cafecafe-1111-4111-8111-0123456789ab"
 CHAT_ROUTE = "/chat/codex/" + CHAT
 SESSION = "c0dec0de-2222-4222-8222-0123456789ab"
+TAB = "7ab7ab7a-3333-4333-8333-0123456789ab"
+OPENCODE = "ses_" + "Op3nC0de" * 3 + "Ab"
 MIC = re.compile(r"/mic/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(start|start-send|keep|stop|finish)")
 
 
@@ -46,6 +48,7 @@ class FixtureDeck:
         self.stale_window = False
         self.renames = 0
         self.codex = SimpleNamespace(snapshot=self.chat_states)
+        self.opencode = SimpleNamespace(by_session=self.opencode_states)
 
     def chat_states(self, wanted):
         assert wanted == {CHAT}
@@ -55,6 +58,14 @@ class FixtureDeck:
     def claude_code_activity(self, wanted):
         assert wanted == {SESSION}
         return {SESSION: "waiting"}
+
+    def opencode_states(self, wanted):
+        assert wanted == {OPENCODE}
+        return {OPENCODE: "busy"}
+
+    def tab_activity(self, wanted):
+        assert wanted == {TAB}
+        return {TAB: {"status": "busy", "agent": "program", "program": "python3"}}
 
     def mac_target(self, path, listing=False):
         assert path == "/apps" and listing

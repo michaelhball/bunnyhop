@@ -296,8 +296,14 @@ def run():
         session = {"id": "dddddddd-2222-4222-8222-0123456789ab", "name": "Release notes", "project": "atlas"}
         session_states = {}
         deck.claude_code_activity.side_effect = lambda wanted: {k: v for k, v in session_states.items() if k in wanted}
+        tab_states = {}
+        deck.tab_activity.side_effect = lambda wanted: {k: v for k, v in tab_states.items() if k in wanted}
+        opencode_session = {"id": "ses_" + "Op3nC0de" * 3 + "Ab", "name": "Refactor parser", "project": "atlas"}
+        opencode_states = {}
+        deck.opencode.by_session.side_effect = lambda wanted: {k: v for k, v in opencode_states.items() if k in wanted}
         with patch("mac.conversations.recent_codex", return_value=[chat]), \
              patch("mac.conversations.recent_claude_code", return_value=[session]), \
+             patch("mac.opencode.recent", return_value=[opencode_session]), \
              EmulatorLANServer(("127.0.0.1", 0), context, devices, deck) as server:
             server.RequestHandlerClass = PairingHandler
             server.reused_state_socket = threading.Event()
@@ -592,6 +598,11 @@ def run():
                 tap("iTerm tab")
                 tap("tmux attach · Window 2 · Tab 3")
                 wait_for_text("tmux attach, iTerm tab")
+                # A tab running a program other than its shell shows that the program is working.
+                tab_states[play_tab["id"]] = {"status": "busy", "agent": "program", "program": "python3"}
+                wait_for_text("tmux attach, iTerm tab, python3 Working")
+                tab_states.clear()
+                wait_for_text("tmux attach, iTerm tab")
 
                 # Save a live page with no clients. Its inline chooser binds just that page
                 # when the clients return.
@@ -698,6 +709,18 @@ def run():
                 tap(session_label + ", Claude Needs input")
                 wait_for_text("Connected to Mac")
                 deck.action.assert_any_call("/chat/claude-code/" + session["id"], None, None)
+                apps[:] = [{"id": "ai.opencode.desktop", "name": "OpenCode", "running": True}]
+                tap("Add a button")
+                tap("Mac app or window")
+                tap("OpenCode")
+                tap("Choose an OpenCode session…")
+                tap(opencode_session["name"])
+                opencode_label = opencode_session["name"] + ", OpenCode session"
+                wait_for_text(opencode_label)
+                opencode_states[opencode_session["id"]] = "busy"
+                tap(opencode_label + ", OpenCode Working")
+                wait_for_text("Connected to Mac")
+                deck.action.assert_any_call("/chat/opencode/" + opencode_session["id"], None, None)
                 apps[:] = [{"id": "com.openai.codex", "name": "Codex", "running": True}]
                 chat_states.clear()
                 wait_for_text(label)
@@ -790,4 +813,9 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    try:
+        run()
+    except BaseException:
+        # The app logs the exact cause of a pairing failure that its dialog only names.
+        print(adb("logcat", "-d", "-s", "bunnyhop:W"), file=sys.stderr)
+        raise

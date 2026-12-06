@@ -93,6 +93,58 @@ class BridgeTest(unittest.TestCase):
             worker.assert_called_once_with({"op": "chat", "app": "com.anthropic.claudefordesktop",
                                             "url": "claude://code/continue?session=local_" + session})
 
+    def test_opencode_sessions_list_open_and_report_status_for_requested_buttons(self):
+        session = "ses_" + "Ab3" * 8 + "Cd"
+        listed = [{"id": session, "name": "Fix login", "project": "atlas"}]
+        with patch.object(self.server.deck, "state", side_effect=lambda *args: {"windows": []}), \
+             patch.object(bridge.opencode, "recent", return_value=listed), \
+             patch.object(self.server.deck.opencode, "by_session", return_value={session: "waiting"}) as activity, \
+             patch.object(self.server.deck.mac_apps, "call") as worker:
+            self.assertEqual(self.send("GET", "/chats/opencode"), (200, {"items": listed}))
+            self.assertNotIn("openCodeActivity", self.send("GET", "/state")[1])
+            for invalid in ("invalid", session.lower() + "x", session + ",../x"):
+                self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-OpenCode": invalid})[0], 400)
+            activity.assert_not_called()
+            state = self.send("GET", "/state", headers={"X-Bunny-Hop-OpenCode": session})[1]
+            self.assertEqual(state["openCodeActivity"], {session: "waiting"})
+            activity.assert_called_once_with({session})
+            self.assertEqual(self.send("POST", "/chat/opencode/" + session)[0], 200)
+            worker.assert_called_once_with({"op": "chat", "app": "ai.opencode.desktop",
+                                            "url": "opencode://session/" + session})
+            self.assertEqual(self.send("POST", "/chat/codex/" + session)[0], 400)
+
+    @patch.object(bridge, "run")
+    def test_opencode_terminals_report_the_session_their_title_names(self, run):
+        run.return_value = ("client\t/dev/a\t$1:@1\t11/1\t41-100\n"
+                            "window\t$1:@1\tWork\t0\tapi\topencode\t41-100\t%1=/dev/p1\tOC | Fix login\n"
+                            "window\t$1:@2\tWork\t1\tnew\topencode\t41-100\t%2=/dev/p2\tOpenCode\n"
+                            "window\t$1:@3\tWork\t2\tsh\tfish\t41-100\t%3=/dev/p3\tOC | Fix login")
+        deck = self.server.deck
+        with patch.object(deck.claude, "snapshot", return_value={}), \
+             patch.object(deck.programs, "snapshot", return_value={"/dev/p1": "opencode", "/dev/p2": "opencode"}), \
+             patch.object(deck.opencode, "by_title", side_effect=lambda title: {"OC | Fix login": "busy"}.get(title)):
+            windows = deck.state(None, "41-100/$1")["windows"]
+        self.assertEqual([(w["name"], w.get("agentStatus"), w.get("agent")) for w in windows],
+                         [("api", "busy", "opencode"), ("new", "idle", "opencode"), ("sh", "busy", "opencode")])
+        tab = "ABCDEFAB-0123-4567-89AB-CDEF12345678"
+        deck.tabs = {tab: {"tty": "/dev/ttys1", "name": "OC | Fix login (opencode)"}}
+        deck.tabs_read_at = bridge.time.monotonic()
+        with patch.object(deck.claude, "by_terminal", return_value={}), \
+             patch.object(deck.programs, "snapshot", return_value={"/dev/ttys1": "opencode"}), \
+             patch.object(deck.opencode, "by_title", return_value="waiting") as by_title:
+            self.assertEqual(deck.tab_activity({tab.lower()}), {tab.lower(): {"status": "waiting", "agent": "opencode"}})
+        by_title.assert_called_once_with("OC | Fix login (opencode)")
+
+    def test_focused_claude_code_session_outlines_its_button(self):
+        session = "ABCDEFAB-0123-4567-89AB-CDEF12345678"
+        deck = self.server.deck
+        for chat, route in ((["claude-code", session], "/chat/claude-code/" + session.lower()),
+                            (["claude-code", "../etc"], None), (["unknown", session], None)):
+            focus = {"routes": ["/apps/com.anthropic.claudefordesktop"], "chat": chat}
+            with patch.object(deck.focus_observer, "call", return_value=focus):
+                routes, _ = deck.foreground(["com.anthropic.claudefordesktop"])
+            self.assertEqual(routes[0] if route else routes, route or ["/apps/com.anthropic.claudefordesktop"])
+
     def test_action_rechecks_pairing_when_it_reaches_the_front_of_the_queue(self):
         with patch.object(bridge.Handler, "authorized", side_effect=[True, False]), \
              patch.object(self.server.deck, "action") as action:
@@ -194,14 +246,49 @@ class BridgeTest(unittest.TestCase):
                             "window\t$1:@4\tWork\t3\tshell\tfish\t41-100\t%4=/dev/p4\t\u280b busy | shell\n"
                             "window\t$1:@5\tWork\t4\tclaude\tcodex\t41-100\t%5=/dev/p5\t\u280b both | x")
         deck = self.server.deck
-        with patch.object(deck.claude, "snapshot", return_value={("41-100", "%5"): "waiting"}):
+        with patch.object(deck.claude, "snapshot", return_value={("41-100", "%5"): "waiting"}), \
+             patch.object(deck.programs, "snapshot", return_value={"/dev/p4": "python3", "/dev/p5": "x"}) as programs:
             status = deck.state(None, "41-100/$1")
         agents = [(w["name"], w.get("agentStatus"), w.get("agent"), w.get("claudeStatus")) for w in status["windows"]]
         self.assertEqual(agents, [("api", "busy", "codex", None), ("web", "waiting", "codex", None),
-                                  ("docs", "idle", "codex", None), ("shell", None, None, None),
+                                  ("docs", "idle", "codex", None), ("shell", "busy", "program", None),
                                   ("claude", "waiting", "claude", "waiting")])
+        self.assertEqual(sorted(programs.call_args.args[0]), ["/dev/p1", "/dev/p2", "/dev/p3", "/dev/p4", "/dev/p5"])
         self.assertEqual(status["pinWindows"][1], {"pinRoute": "/tmux/41-100/$1:@2", "name": "web",
                                                    "agentStatus": "waiting", "agent": "codex"})
+        self.assertEqual(status["pinWindows"][3], {"pinRoute": "/tmux/41-100/$1:@4", "name": "shell",
+                                                   "agentStatus": "busy", "agent": "program", "program": "python3"})
+
+    def test_iterm_tabs_report_claude_code_or_a_running_program_for_requested_buttons(self):
+        deck = self.server.deck
+        claude_tab, program_tab, idle_tab, new_tab = (f"{n}BCDEFAB-0123-4567-89AB-CDEF12345678" for n in "ABCD")
+        deck.tabs = {claude_tab: {"tty": "/dev/ttys1"}, program_tab: {"tty": "/dev/ttys2"},
+                     idle_tab: {"tty": "/dev/ttys3"}}
+        deck.tabs_read_at = bridge.time.monotonic()
+        def only(found):
+            return lambda ttys: {tty: value for tty, value in found.items() if tty in set(ttys)}
+        with patch.object(deck, "state", side_effect=lambda *args: {"windows": []}), \
+             patch.object(deck.claude, "by_terminal", side_effect=only({"/dev/ttys1": "waiting"})) as claude, \
+             patch.object(deck.programs, "snapshot", side_effect=only({"/dev/ttys2": "python3"})) as programs, \
+             patch.object(bridge, "Thread") as reader:
+            self.assertNotIn("tabActivity", self.send("GET", "/state")[1])
+            self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": "invalid"})[0], 400)
+            reader.assert_not_called()
+            ids = ",".join((claude_tab, program_tab, idle_tab))
+            state = self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": ids})[1]
+            self.assertEqual(state["tabActivity"], {
+                claude_tab.lower(): {"status": "waiting", "agent": "claude"},
+                program_tab.lower(): {"status": "busy", "agent": "program", "program": "python3"}})
+            self.assertEqual(claude.call_args.args[0].keys(), {"/dev/ttys1", "/dev/ttys2", "/dev/ttys3"})
+            self.assertEqual(programs.call_count, 1)
+            reader.assert_not_called()
+            # An unknown tab triggers at most one iTerm read every 15 seconds.
+            self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
+            reader.assert_not_called()
+            deck.tabs_read_at -= 16
+            self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
+            self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
+            reader.assert_called_once_with(target=deck.read_tabs, daemon=True)
 
     @patch.object(bridge, "run")
     def test_pinned_tmux_window_rejects_recycled_ids_after_restart(self, run):

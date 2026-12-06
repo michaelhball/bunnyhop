@@ -5,18 +5,19 @@ import json
 import re
 import shlex
 import subprocess
+import time
 import unicodedata
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
 
 if __package__:
-    from . import claude_activity, codex_activity, conversations, slack_targets
+    from . import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
     from .dictation import Dictation
     from .iterm_focus import ItermFocus, ScriptWorker
 else:
-    import claude_activity, codex_activity, conversations, slack_targets
+    import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
     from dictation import Dictation
     from iterm_focus import ItermFocus, ScriptWorker
 
@@ -56,6 +57,18 @@ def window_name(value):
     return re.sub(r"\\\$(?=[a-zA-Z_{])", "$", value.replace("\\\\", "\\"))
 
 
+def opencode_ids(headers):
+    """Read the OpenCode session buttons a phone shows. OpenCode session IDs are case-sensitive."""
+    if not headers:
+        return frozenset()
+    if headers == ["all"]:
+        return None
+    ids = headers[0].split(",")
+    if len(headers) != 1 or len(ids) > 96 or not all(opencode.SESSION_ID.fullmatch(s) for s in ids):
+        raise ValueError("Invalid OpenCode session selection")
+    return frozenset(ids)
+
+
 class ChooseTmuxClient(ValueError):
     pass
 
@@ -82,11 +95,15 @@ class Deck:
         self.browser = browser
         self.action_lock = Lock()
         self.tabs = None
+        self.tabs_read_at = 0
+        self.reading_tabs = Lock()
         self.focus = ItermFocus(ITERM_SCRIPT)
         self.mac_apps = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
         self.focus_observer = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
         self.claude = claude_activity.ClaudeActivity()
         self.codex = codex_activity.CodexActivity()
+        self.programs = terminal_activity.TerminalActivity()
+        self.opencode = opencode.OpenCodeActivity()
         self.dictation = Dictation(
             superwhisper_record,
             lambda op: self.mac_apps.call({"op": op}),
@@ -146,6 +163,7 @@ class Deck:
                 item["sessionKey"] = client.session_key
             items.append(item)
         self.tabs = {tab["id"]: tab for tab in rows}
+        self.tabs_read_at = time.monotonic()
         return {"tabs": items}
 
     def source_tab(self, source, clients):
@@ -209,7 +227,9 @@ class Deck:
         chat = focus.get("chat")
         if not chat and focus.get("codexTitle"):
             chat = ("codex", conversations.focused_codex_chat(focus["codexTitle"]))
-        if chat and chat[0] in conversations.ROUTES and chat[1] and SESSION_ID.fullmatch(chat[1]):
+        if chat and chat[0] == "opencode" and chat[1] and opencode.SESSION_ID.fullmatch(chat[1]):
+            routes.insert(0, f"/chat/opencode/{chat[1]}")
+        elif chat and chat[0] in conversations.ROUTES and chat[1] and SESSION_ID.fullmatch(chat[1]):
             routes.insert(0, f"/chat/{chat[0]}/{chat[1].lower()}")
         return routes, focus.get("tty")
 
@@ -257,7 +277,8 @@ class Deck:
                     response.update(notice=str(exc), needsTmuxClient=True)
                 sessions = {c.session_id for c in clients.values() if SESSION_KEY.fullmatch(c.session_key)}
                 windows = self.read_windows(rows, selected.target if selected else None, sessions)
-                response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "claudeStatus", "agentStatus", "agent")
+                response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "claudeStatus", "agentStatus", "agent",
+                                                                     "program")
                                            if k in w}
                                           for w in windows if "pinRoute" in w]
                 if selected:
@@ -272,7 +293,7 @@ class Deck:
         return response
 
     def read_windows(self, rows, active, sessions):
-        windows, terminals, window_panes, codex = [], {}, {}, {}
+        windows, terminals, window_panes, window_ttys, codex, openers = [], {}, {}, {}, {}, {}
         for row in rows:
             if not row.startswith("window\t"):
                 continue
@@ -294,17 +315,55 @@ class Deck:
                     identity = (instance, pane)
                     terminals[tty] = identity
                     window_panes[target] = identity
+                    window_ttys[target] = tty
             if status := codex_activity.terminal_status(command, title):
                 codex[target] = status
+            elif command == "opencode" or opencode.TERMINAL_TITLE.fullmatch(title):
+                openers[target] = self.opencode.by_title(title) or "idle"
             windows.append(item)
         activity = self.claude.snapshot(terminals)
+        programs = self.programs.snapshot(window_ttys.values())
         for item in windows:
             # Phones that predate the agent field read Claude Code's status from claudeStatus.
             if status := activity.get(window_panes.get(item["target"])):
                 item.update(claudeStatus=status, agentStatus=status, agent="claude")
             elif status := codex.get(item["target"]):
                 item.update(agentStatus=status, agent="codex")
+            elif status := openers.get(item["target"]):
+                item.update(agentStatus=status, agent="opencode")
+            elif (program := programs.get(window_ttys.get(item["target"]))) and program not in terminal_activity.OWN_STATUS:
+                item.update(agentStatus="busy", agent="program", program=program)
         return windows
+
+    def tab_activity(self, ids):
+        """Return the status of each requested iTerm tab, by lowercase tab ID: Claude Code's or OpenCode's, or busy
+        while another program runs."""
+        tabs = {key.lower(): tab for key, tab in (self.tabs or {}).items()}
+        now = time.monotonic()
+        stale = now - self.tabs_read_at > (15 if any(i not in tabs for i in ids) else 60)
+        if stale and not self.reading_tabs.locked():
+            # Reading iTerm takes a moment, so pinned tabs learn their terminals in the background.
+            self.tabs_read_at = now
+            Thread(target=self.read_tabs, daemon=True).start()
+        ttys = {tabs[i]["tty"]: i for i in ids if i in tabs}
+        claude = self.claude.by_terminal(ttys)
+        programs = self.programs.snapshot(tty for tty in ttys if tty not in claude)
+        activity = {ttys[tty]: {"status": status, "agent": "claude"} for tty, status in claude.items()}
+        for tty, program in programs.items():
+            if program == "opencode":
+                # OpenCode names its session in the terminal title, which iTerm reports as the tab's name.
+                status = self.opencode.by_title(tabs[ttys[tty]].get("name", "")) or "idle"
+                activity[ttys[tty]] = {"status": status, "agent": "opencode"}
+            elif program not in terminal_activity.OWN_STATUS:
+                activity[ttys[tty]] = {"status": "busy", "agent": "program", "program": program}
+        return activity
+
+    def read_tabs(self):
+        with self.reading_tabs:
+            try:
+                self.discover_tabs()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass  # iTerm is closed or slow. Tab buttons show no status until the next read.
 
     def activate(self, key):
         if key in APPS:
@@ -420,7 +479,8 @@ class Deck:
                                 "url": f"slack://channel?team={match[1]}&id={match[2]}"})
         elif path.startswith("/chat/"):
             parts = path.split("/")
-            if len(parts) != 4 or parts[2] not in conversations.ROUTES or not SESSION_ID.fullmatch(parts[3]):
+            ids = opencode.SESSION_ID if parts[2:3] == ["opencode"] else SESSION_ID
+            if len(parts) != 4 or parts[2] not in conversations.ROUTES or not ids.fullmatch(parts[3]):
                 raise ValueError("Invalid conversation")
             bundle, prefix = conversations.ROUTES[parts[2]]
             self.mac_apps.call({"op": "chat", "app": bundle, "url": prefix + parts[3]})
@@ -524,6 +584,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, {"focusRoutes": self.server.deck.focus_routes(details.split(","))})
                 wanted = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Codex", []))
                 sessions = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Claude-Code", []))
+                tabs = codex_activity.watch_ids(self.headers.get_all("X-Bunny-Hop-Tabs", []))
+                openers = opencode_ids(self.headers.get_all("X-Bunny-Hop-OpenCode", []))
                 if details:
                     state = self.server.deck.state(source, session, focus=details.split(","))
                     state["focusPolling"] = True
@@ -533,6 +595,10 @@ class Handler(BaseHTTPRequestHandler):
                     state["codexActivity"] = self.server.deck.codex.snapshot(wanted)
                 if sessions is None or sessions:
                     state["claudeCodeActivity"] = self.server.deck.claude_code_activity(sessions)
+                if tabs:
+                    state["tabActivity"] = self.server.deck.tab_activity(tabs)
+                if openers is None or openers:
+                    state["openCodeActivity"] = self.server.deck.opencode.by_session(openers)
                 self.reply(200, state)
             elif self.path == "/apps" or self.path.startswith("/apps/"):
                 self.reply(200, self.server.deck.mac_target(self.path, listing=True))
@@ -552,6 +618,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, {"items": conversations.recent_codex()})
             elif self.path == "/chats/claude-code":
                 self.reply(200, {"items": conversations.recent_claude_code()})
+            elif self.path == "/chats/opencode":
+                self.reply(200, {"items": opencode.recent()})
             elif self.path == "/chats/clipboard":
                 self.reply(200, conversations.chat_target(run("pbpaste")))
             elif self.path == "/tabs":

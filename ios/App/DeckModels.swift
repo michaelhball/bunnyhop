@@ -21,6 +21,16 @@ struct DeckPin: Codable, Identifiable, Equatable {
 
     var codexChatID: UUID? { routeID("/chat/codex/") }
     var claudeCodeSessionID: UUID? { routeID("/chat/claude-code/") }
+    var itermTabID: UUID? { routeID("/tab/") }
+    /// OpenCode session IDs are case-sensitive, such as ses_ followed by 26 letters and digits.
+    var openCodeSessionID: String? {
+        guard route.hasPrefix("/chat/opencode/") else { return nil }
+        let id = String(route.dropFirst("/chat/opencode/".count))
+        return Self.isOpenCodeSession(id) ? id : nil
+    }
+    static func isOpenCodeSession(_ id: String) -> Bool {
+        id.range(of: "^ses_[0-9A-Za-z]{26}$", options: .regularExpression) != nil
+    }
     private func routeID(_ prefix: String) -> UUID? {
         guard route.hasPrefix(prefix) else { return nil }
         return UUID(uuidString: String(route.dropFirst(prefix.count)))
@@ -31,7 +41,11 @@ struct DeckPin: Codable, Identifiable, Equatable {
         switch parts.first {
         case "apps" where parts.count >= 2: return String(parts[1])
         case "chat" where parts.count == 3:
-            return parts[1] == "codex" ? "com.openai.codex" : "com.anthropic.claudefordesktop"
+            switch parts[1] {
+            case "codex": return "com.openai.codex"
+            case "opencode": return "ai.opencode.desktop"
+            default: return "com.anthropic.claudefordesktop"
+            }
         case "slack": return "com.tinyspeck.slackmacgap"
         case "tab": return "com.googlecode.iterm2"
         default: return nil
@@ -93,8 +107,9 @@ struct LiveWindow: Decodable, Equatable, Identifiable {
     let claudeStatus: String?
     let agentStatus: String?
     let agent: String?
+    let program: String?
     var id: String { pinRoute ?? "/window/" + target }
-    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus ?? claudeStatus) }
+    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus ?? claudeStatus, program: program) }
 }
 
 struct PinWindow: Decodable, Equatable {
@@ -103,17 +118,32 @@ struct PinWindow: Decodable, Equatable {
     let claudeStatus: String?
     let agentStatus: String?
     let agent: String?
-    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus ?? claudeStatus) }
+    let program: String?
+    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus ?? claudeStatus, program: program) }
 }
 
-/// A coding agent's state in a tmux window or a Codex chat. A Mac that predates the agent field
-/// reports only Claude Code's status, as claudeStatus.
+/// An iTerm tab's status: Claude Code's, or busy while another program runs in front.
+struct TabActivity: Decodable, Equatable {
+    let status: String
+    let agent: String?
+    let program: String?
+    var activity: AgentActivity? { AgentActivity(agent: agent, status: status, program: program) }
+}
+
+/// A coding agent's state, or a running program's, in a terminal or a chat. A Mac that predates the agent
+/// field reports only Claude Code's status, as claudeStatus. A program other than an agent is named by its
+/// command, such as python3.
 struct AgentActivity: Equatable {
     let agent: String
     let status: String
-    init?(agent: String?, status: String?) {
+    init?(agent: String?, status: String?, program: String? = nil) {
         guard let status else { return nil }
-        self.agent = agent == "codex" ? "Codex" : "Claude"
+        switch agent {
+        case "codex": self.agent = "Codex"
+        case "opencode": self.agent = "OpenCode"
+        case "program": self.agent = program.flatMap { $0.isEmpty ? nil : $0 } ?? "Program"
+        default: self.agent = "Claude"
+        }
         self.status = status
     }
 }
@@ -123,6 +153,8 @@ struct DeckSnapshot: Decodable, Equatable {
     var pinWindows: [PinWindow]?
     var codexActivity: [String: String]?
     var claudeCodeActivity: [String: String]?
+    var tabActivity: [String: TabActivity]?
+    var openCodeActivity: [String: String]?
     var notice: String?
     var needsTmuxClient: Bool?
     var dictationControl: Bool?

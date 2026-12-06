@@ -14,9 +14,9 @@ The Mac accepts one paired controller at a time. If you switch controllers, pair
 
 - An open Mac app, a particular window, or an individual tab in Safari or a Chromium browser such as Chrome, Brave, Edge, or Vivaldi. A Chromium tab button follows its tab when the tab moves between windows. A Safari tab button finds its tab by the page address it showed when pinned, and falls back to the tab's position in its window. Closing a tab or restarting the browser requires a new pin.
 - An iTerm tab or an individual tmux window. A live tmux page lists the windows in the session you choose.
-- Codex project chats, Claude Code sessions in the Claude app, Claude chat links, and Slack channels, To-dos, unread activity, or unread threads.
+- Codex project chats, Claude Code sessions in the Claude app, OpenCode sessions, Claude chat links, and Slack channels, To-dos, unread activity, or unread threads.
 
-On the deck, a wine-colored outline follows the most specific visible button the Mac can identify. Agent activity dots show whether a supported coding session is working or waiting. The Dictate button controls Superwhisper on the Mac, which records and inserts the transcription into the focused app.
+On the deck, a wine-colored outline follows the most specific visible button the Mac can identify. Activity dots show whether a Claude Code, Codex, or OpenCode session is working, needs input, or is ready, in its app or in a terminal. A tmux window or iTerm tab running any other program, such as a build or a script, shows Working until the shell prompt returns. The Dictate button controls Superwhisper on the Mac, which records and inserts the transcription into the focused app.
 
 ## Run the development build
 
