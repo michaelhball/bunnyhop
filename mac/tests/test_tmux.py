@@ -44,7 +44,7 @@ class TmuxIntegrationTest(unittest.TestCase):
                     return original_run("tmux", "-S", socket, *args)
 
                 deck = bridge.Deck(None, "Terminal", None)
-                with patch.object(bridge, "run", isolated_run), patch.object(deck, "activate"), \
+                with patch.object(bridge, "run", isolated_run), patch.object(deck.mac_apps, "call"), \
                         patch.object(deck.claude, "snapshot", return_value={}):
                     self.assertEqual([w["target"] for w in deck.state()["windows"]], [first, second])
                     tmux("set-option", "-w", "-t", second, "automatic-rename", "on")
@@ -123,7 +123,7 @@ class TmuxIntegrationTest(unittest.TestCase):
             deck = bridge.Deck(None, "Terminal", None)
             opened = []
             try:
-                with patch.object(bridge, "run", isolated_run), patch.object(deck, "activate"), \
+                with patch.object(bridge, "run", isolated_run), patch.object(deck.mac_apps, "call"), \
                         patch.object(deck.claude, "snapshot", return_value={}):
                     opened.append(start("editor", "logs"))
                     before = deck.state(session="auto")

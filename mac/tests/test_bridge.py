@@ -65,7 +65,7 @@ class BridgeTest(unittest.TestCase):
         with patch.object(self.server.deck.mac_apps, "call") as worker:
             for view in ("todos", "unread-activity", "unread-threads"):
                 self.assertEqual(self.send("POST", "/slack/" + view)[0], 200)
-                worker.assert_called_with({"op": "slackView", "app": bridge.APPS["slack"], "view": view})
+                worker.assert_called_with({"op": "slackView", "app": bridge.SLACK, "view": view})
             worker.reset_mock()
             self.assertEqual(self.send("POST", "/slack/other")[0], 400)
             worker.assert_not_called()
@@ -200,7 +200,7 @@ class BridgeTest(unittest.TestCase):
             try:
                 self.assertTrue(reading.wait(2))
                 self.assertEqual(self.send("POST", "/slack/todos")[0], 200)
-                worker.assert_called_once_with({"op": "slackView", "app": bridge.APPS["slack"], "view": "todos"})
+                worker.assert_called_once_with({"op": "slackView", "app": bridge.SLACK, "view": "todos"})
             finally:
                 release.set()
                 thread.join()

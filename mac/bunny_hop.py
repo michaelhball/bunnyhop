@@ -34,7 +34,7 @@ ITERM_SCRIPT = str(Path(__file__).with_name("iterm.js"))
 # A browser tab or window button: its kind, the browser process it was pinned in, and the tab or window.
 BROWSER_ITEM = re.compile(r"(tab|browser)_([0-9]+_[0-9.]+)_([0-9A-Za-z.-]+)")
 SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-APPS = {"slack": "com.tinyspeck.slackmacgap", "codex": "com.openai.codex"}
+SLACK = "com.tinyspeck.slackmacgap"
 CLIENT_IDENTITY = "#{client_pid}/#{client_created}"
 CLIENT_FORMAT = "#{client_tty}\t#{session_id}:#{window_id}\t" + CLIENT_IDENTITY + "\t" + TMUX_SERVER
 WINDOW_FORMAT = "#{session_id}:#{window_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_current_command}"
@@ -585,21 +585,6 @@ class Deck:
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass  # iTerm is closed or slow. Tab buttons show no status until the next read.
 
-    def activate(self, key):
-        if key in APPS:
-            self.mac_target("/apps/" + APPS[key])
-            return
-        if key == "browser" and not self.browser:
-            script = """ObjC.import('AppKit');
-            var url = $.NSURL.URLWithString('https://example.com');
-            ObjC.unwrap($.NSBundle.bundleWithURL($.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL(url)).bundleIdentifier)"""
-            bundle = run("osascript", "-l", "JavaScript", "-e", script)
-            return self.mac_target("/apps/" + bundle)
-        name = {"terminal": self.terminal, "browser": self.browser}.get(key)
-        if not name:
-            raise ValueError("Unknown application")
-        self.mac_apps.call({"op": "focus", "name": name})
-
     def mac_target(self, path, listing=False):
         parts = path.split("/")
         if parts == ["", "apps"] and listing:
@@ -744,12 +729,12 @@ class Deck:
                 raise ValueError("Invalid dictation request")
             self.dictation.command(parts[2].lower(), parts[3])
         elif path in ("/slack/todos", "/slack/unread-activity", "/slack/unread-threads"):
-            self.mac_apps.call({"op": "slackView", "app": APPS["slack"], "view": path.rsplit("/", 1)[1]})
+            self.mac_apps.call({"op": "slackView", "app": SLACK, "view": path.rsplit("/", 1)[1]})
         elif path.startswith("/slack/channel/"):
             match = re.fullmatch(r"/slack/channel/(" + slack_targets.TEAM + ")/(" + slack_targets.CHANNEL + ")", path)
             if not match:
                 raise ValueError("Invalid Slack channel")
-            self.mac_apps.call({"op": "chat", "app": APPS["slack"],
+            self.mac_apps.call({"op": "chat", "app": SLACK,
                                 "url": f"slack://channel?team={match[1]}&id={match[2]}"})
         elif path.startswith("/chat/"):
             parts = path.split("/")
@@ -762,8 +747,6 @@ class Deck:
             self.focus_tab(path[5:])
         elif path.startswith("/apps/"):
             self.mac_target(path)
-        elif path.startswith("/app/"):
-            self.activate(path[5:])
         elif path.startswith("/window/") and TARGET.fullmatch(path[8:]):
             target = path[8:]
             client, clients = self.window_client(target, source, pinned[1] if pinned else None, session)
@@ -777,7 +760,7 @@ class Deck:
             else:
                 run("tmux", "switch-client", "-c", client, "-t", target)
             if not source:
-                self.activate("terminal")
+                self.mac_apps.call({"op": "focus", "name": self.terminal})
         else:
             raise ValueError("Unknown action")
 
@@ -884,7 +867,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, self.server.deck.mac_apps.call({"op": "icon", "app": icon[1]}))
             elif self.path in ("/slack/current", "/slack/clipboard"):
                 def current():
-                    return self.server.deck.mac_apps.call({"op": "slackLocation", "app": APPS["slack"]})
+                    return self.server.deck.mac_apps.call({"op": "slackLocation", "app": SLACK})
                 if self.path == "/slack/current":
                     location = current()
                     target = slack_targets.channel_link(location["url"], lambda: location["team"])
