@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -46,6 +48,8 @@ class OpenCodeTest(unittest.TestCase):
                                              {"id": DOCS, "name": "Docs", "project": "site"},
                                              {"id": IDLE, "name": "Fix login", "project": "old"}])
         activity = opencode.OpenCodeActivity()
+        # Requests answer from the last background read. Read once first.
+        activity.refresh()
         self.assertEqual(activity.by_session({FIX, IDLE}), {FIX: "busy", IDLE: "idle"})
         self.assertEqual(activity.by_session(None), {FIX: "busy", DOCS: "waiting", IDLE: "idle"})
         # The most recent session with a shared title owns a terminal showing that title.
@@ -57,9 +61,30 @@ class OpenCodeTest(unittest.TestCase):
     @patch.object(opencode, "get", side_effect=lambda endpoint, path: service(path))
     def test_an_app_window_title_names_the_most_recent_session_with_that_title(self, get, endpoint):
         activity = opencode.OpenCodeActivity()
+        activity.refresh()
         self.assertEqual([activity.shown_in_app(title) for title in
                           ("Fix login · OpenCode", "Docs · OpenCode ", "Gone · OpenCode", "OpenCode", "Fix login")],
                          [FIX, DOCS, None, None, None])
+
+    @patch.object(opencode, "endpoint", return_value=("http://127.0.0.1:1", "Basic x"))
+    def test_polls_answer_at_once_while_the_service_is_slow(self, endpoint):
+        began, finish = threading.Event(), threading.Event()
+
+        def slow(endpoint, path):
+            began.set()
+            finish.wait(3)
+            return service(path)
+
+        activity = opencode.OpenCodeActivity()
+        with patch.object(opencode, "get", side_effect=slow):
+            self.assertEqual(activity.by_session(None), {})
+            self.assertTrue(began.wait(1))
+            self.assertEqual(activity.by_title("OC | Fix login"), "idle")
+            finish.set()
+            deadline = time.monotonic() + 2
+            while activity.updating and time.monotonic() < deadline:
+                time.sleep(.005)
+        self.assertEqual(activity.by_session({FIX}), {FIX: "busy"})
 
     @patch.object(opencode, "endpoint", return_value=None)
     def test_a_stopped_service_reports_nothing(self, endpoint):

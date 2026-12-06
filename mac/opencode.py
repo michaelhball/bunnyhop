@@ -7,7 +7,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 
 SESSION_ID = re.compile(r"ses_[0-9A-Za-z]{26}")
 REGISTRATION = Path.home() / ".local" / "state" / "opencode" / "service.json"
@@ -80,55 +80,57 @@ def terminal_title(title):
 
 
 class OpenCodeActivity:
-    """Cache session titles and statuses for one second, so phone polls reach the service at most once a second."""
+    """Read session titles and statuses in the background about once a second, so phone polls never wait for the
+    OpenCode service."""
 
     def __init__(self):
         self.lock = Lock()
-        self.read_at = 0
+        self.updating = False
+        self.read_at = float("-inf")
         self.states, self.titles = {}, {}
 
-    def _read(self):
-        # Callers hold the lock.
-        now = time.monotonic()
-        if now - self.read_at < 1:
-            return
-        self.read_at = now
-        self.states, self.titles = {}, {}
-        service = endpoint()
-        if not service:
-            return
+    def _current(self):
+        """Start a read when the last one is a second old, and return the latest statuses and titles."""
+        with self.lock:
+            if not self.updating and time.monotonic() - self.read_at >= 1:
+                self.updating = True
+                Thread(target=self.refresh, daemon=True).start()
+            return self.states, self.titles
+
+    def refresh(self):
+        states, titles = {}, {}
         try:
-            found = sessions(service)
-            states = statuses(service)
+            if service := endpoint():
+                found = sessions(service)
+                active = statuses(service)
+                states = {s["id"]: active.get(s["id"], "idle") for s in found}
+                states.update(active)
+                for s in reversed(found):  # The most recent session wins a shared title.
+                    if s.get("title"):
+                        titles[s["title"]] = s["id"]
         except (OSError, ValueError, KeyError, TypeError, urllib.error.URLError):
-            return  # A stopped or older OpenCode service shows no status.
-        self.states = {s["id"]: states.get(s["id"], "idle") for s in found}
-        self.states.update(states)
-        for s in reversed(found):  # The most recent session wins a shared title.
-            if s.get("title"):
-                self.titles[s["title"]] = s["id"]
+            states, titles = {}, {}  # A stopped or older OpenCode service shows no status.
+        finally:
+            with self.lock:
+                self.states, self.titles = states, titles
+                self.read_at = time.monotonic()
+                self.updating = False
 
     def by_session(self, wanted):
         """Return the status of each requested session, or of every session when wanted is None."""
-        with self.lock:
-            self._read()
-            return {k: v for k, v in self.states.items() if wanted is None or k in wanted}
+        states, _ = self._current()
+        return {k: v for k, v in states.items() if wanted is None or k in wanted}
 
     def shown_in_app(self, title):
         """Return the ID of the session an OpenCode app window title names, or None."""
         match = APP_TITLE.fullmatch(title.strip())
-        if not match:
-            return None
-        with self.lock:
-            self._read()
-            return self.titles.get(match[1])
+        return self._current()[1].get(match[1]) if match else None
 
     def by_title(self, title):
         """Return the status of the session an OpenCode terminal shows, or None for a terminal running something else."""
         session = terminal_title(title)
         if session is None:
             return None
-        with self.lock:
-            self._read()
-            match = self.titles.get(session) or self.titles.get(session.removesuffix(" (opencode)"))
-            return self.states.get(match, "idle")
+        states, titles = self._current()
+        match = titles.get(session) or titles.get(session.removesuffix(" (opencode)"))
+        return states.get(match, "idle")
