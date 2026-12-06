@@ -189,7 +189,6 @@ struct MacEntry: Decodable, Identifiable, Hashable {
     var project: String? = nil
     var pinned: Bool? = nil
     var pinnedProjectID: String? = nil
-    var slackActivity: Bool? = nil
     var browserTabs: Bool? = nil
     /// A browser window's tab count and given name, or a browser tab's window heading and window ID.
     var detail: String? = nil
