@@ -60,7 +60,7 @@ class TmuxIntegrationTest(unittest.TestCase):
                     self.assertEqual([w["name"] for w in deck.state()["windows"] if w["active"]], ["Renamed"])
                     tmux("kill-window", "-t", second)
                     with patch.object(deck, "focus_tab") as focus:
-                        with self.assertRaisesRegex(ValueError, "window is no longer available"):
+                        with self.assertRaisesRegex(ValueError, "window has closed"):
                             deck.action("/window/" + second, source="closed-window-tab")
                         focus.assert_not_called()
                     with self.assertRaises(ValueError):
@@ -142,7 +142,8 @@ class TmuxIntegrationTest(unittest.TestCase):
                     deck.action(path, source, session)
                     self.assertEqual(tmux("display", "-p", "#{window_name}"), "logs")
                     tmux("rename-window", "-t", "work:logs", "renamed")
-                    self.assertEqual(deck.follow_restart(route, None, key)[0], route)
+                    with self.assertRaisesRegex(bridge.MissingTarget, "No tmux window called “logs” is open in the session “work”"):
+                        deck.follow_restart(route, None, key)
             finally:
                 subprocess.run(cmd + ["kill-server"], env=env, capture_output=True, timeout=5)
                 for master, slave, client in opened:

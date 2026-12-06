@@ -69,6 +69,13 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(self.send("GET", "/state")[1]["macVersion"], version)
         self.assertRegex(version, r"^0\.0\.[0-9]+$")
 
+    def test_a_button_whose_target_is_gone_gets_410_so_the_phone_offers_to_pick_again(self):
+        tab = "/tab/AAAAAAAA-0000-0000-0000-000000000001"
+        with patch.object(self.server.deck, "action", side_effect=bridge.MissingTarget("That iTerm tab has closed.")):
+            self.assertEqual(self.send("POST", tab), (410, {"error": "That iTerm tab has closed.", "missing": True}))
+        with patch.object(self.server.deck, "action", side_effect=ValueError("Open iTerm and try again.")):
+            self.assertEqual(self.send("POST", tab), (400, {"error": "Open iTerm and try again."}))
+
     def test_codex_status_requires_authentication_and_explicit_page_interest(self):
         chat = "abcdefab-0123-4567-89ab-cdef12345678"
         headers = {"X-Bunny-Hop-Codex": chat.upper()}
@@ -327,7 +334,7 @@ class BridgeTest(unittest.TestCase):
     @patch.object(bridge, "run")
     def test_pinned_tmux_window_rejects_recycled_ids_after_restart(self, run):
         run.return_value = "42-101\n/dev/test\t$1:@1\t57/9"
-        with self.assertRaisesRegex(ValueError, "server restarted"):
+        with self.assertRaisesRegex(ValueError, "tmux restarted"):
             self.server.deck.action("/tmux/41-100/$1:@1")
         self.assertEqual(run.call_count, 1)
 

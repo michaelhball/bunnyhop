@@ -16,12 +16,12 @@ from typing import NamedTuple
 if __package__:
     from . import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
     from .dictation import Dictation
-    from .iterm_focus import ItermFocus, ScriptWorker, SessionStatus
+    from .iterm_focus import ItermFocus, MissingTarget, ScriptWorker, SessionStatus
     from .target_names import TargetNames
 else:
     import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
     from dictation import Dictation
-    from iterm_focus import ItermFocus, ScriptWorker, SessionStatus
+    from iterm_focus import ItermFocus, MissingTarget, ScriptWorker, SessionStatus
     from target_names import TargetNames
 
 TARGET = re.compile(r"\$[0-9]+:@[0-9]+")
@@ -161,9 +161,9 @@ class Deck:
         # part of a name and must not break its association with the client tty.
         rows = run("tmux", *args).split("\n")
         if expected_server and (not rows or rows.pop(0) != expected_server):
-            raise ValueError("This tmux server restarted. Pin the window again.")
+            raise MissingTarget("tmux restarted, so this button’s window is gone.")
         if target and (not rows or rows.pop(0) != target):
-            raise ValueError("This tmux window is no longer available. Choose another window.")
+            raise MissingTarget("This tmux window has closed.")
         return self.parse_clients(rows)
 
     @staticmethod
@@ -251,8 +251,11 @@ class Deck:
             windows = self.tmux_windows()
             if pinned:
                 route = f"/tmux/{pinned[1]}/{pinned[2]}"
-                if (live := self.current_route(route, windows)) and live != route:
+                live = self.current_route(route, windows)
+                if live and live != route:
                     path = live + path[len(route):]
+                elif not live and (name := self.names.name("window:" + route[len("/tmux/"):])):
+                    raise MissingTarget(f"No tmux window called “{name[1]}” is open in the session “{name[0]}”.")
             session = self.current_session(session, windows)
         return path, self.current_tab(source), session
 
@@ -373,7 +376,15 @@ class Deck:
             raise ValueError("Invalid iTerm session")
         source = self.current_tab(source)
         tab = (self.tabs or {}).get(source)
-        return self.focus.select(source, tab or {})
+        try:
+            return self.focus.select(source, tab or {})
+        except MissingTarget:
+            name = self.names.name("tab:" + source.lower())
+            if name and name[0] == "tmux":
+                raise MissingTarget(f"No iTerm tab shows the tmux session “{name[1]}”.") from None
+            if name:
+                raise MissingTarget(f"No iTerm tab has the title “{name[1]}”.") from None
+            raise
 
     def foreground(self, details):
         try:
@@ -890,6 +901,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, self.server.deck.discover_tabs())
             else:
                 self.reply(404, {"error": "Unknown route"})
+        except MissingTarget as exc:
+            # The button's target is gone. Phones offer to pick the target again.
+            self.reply(410, {"error": str(exc), "missing": True})
         except ValueError as exc:
             self.reply(400, {"error": str(exc)})
 

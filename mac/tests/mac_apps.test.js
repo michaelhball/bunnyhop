@@ -122,7 +122,7 @@ test("Brave tab and window buttons find their tab and window again after a resta
     focus(tabs[0]);
     assert.deepEqual([f.focused(), f.windows[0].active], [1, 10]);
     // Without its remembered details, an old button still reports that its tab is gone.
-    assert.throws(() => f.call("focus", tabs[0].id), /no longer open/);
+    assert.throws(() => f.call("focus", tabs[0].id), error => error.missing && /no longer open/.test(error.message));
     focus(windows[1]);
     assert.equal(f.focused(), 2);
     f.windows[0].given = "Research";

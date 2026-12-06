@@ -92,7 +92,7 @@ function accessTab(argv) {
             }
         }
     }
-    if (argv.length) throw Error("That iTerm tab has closed. Choose a new tab in Setup.");
+    if (argv.length) throw Object.assign(Error("That iTerm tab has closed."), {missing: true});
     return JSON.stringify(tabs);
 }
 

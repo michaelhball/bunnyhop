@@ -12,6 +12,10 @@ ITERM_STATUS = {"working": "busy", "background": "busy", "waiting": "waiting", "
                 "done": "idle", "idle": "idle"}
 
 
+class MissingTarget(ValueError):
+    """A button's tab, window, or session no longer exists. The phone offers to pick its target again."""
+
+
 class ScriptWorker:
     def __init__(self, script):
         self.script = script
@@ -69,7 +73,7 @@ class ScriptWorker:
                 self._stop()
                 raise ValueError(f"Mac automation unavailable: {exc}") from exc
         if "error" in result:
-            raise ValueError(result["error"])
+            raise (MissingTarget if result.get("missing") else ValueError)(result["error"])
         return result
 
 

@@ -34,6 +34,8 @@ function addressHash(url) {
     return hash.toString(16).padStart(8, "0");
 }
 const safariTabID = (windowID, index, url) => "s" + windowID + "-" + index + "-" + addressHash(url);
+// An error for a button whose tab or window no longer exists. The phone offers to pick the target again.
+const missing = message => Object.assign(Error(message), {missing: true});
 
 const processStarts = new Map();
 // App instances that were asked to expose their page to accessibility.
@@ -288,7 +290,7 @@ function focusSafariTab(owner, browser, windows, match, sameProcess) {
         }
     }
     if (!target && pinned && browser.urls(windowID).length >= index) target = {w: windowID, index};
-    if (!target) throw Error("This Safari tab is no longer open. Pin the tab again.");
+    if (!target) throw missing("This Safari tab is no longer open.");
     browser.show(target.w, target.index);
     if (browser.current(target.w) !== target.index) throw Error("The tab moved. Try the button again.");
     return raiseBrowserWindow(owner, browser, target.w);
@@ -354,12 +356,12 @@ function focusWindow(owner, target, remembered) {
             }
         }
         if (remembered && focusRemembered(owner, browser, windows, remembered)) return;
-        throw Error(target.startsWith("tab_") ? "This browser tab is no longer open. Pin the tab again."
-                                             : "This browser window has closed. Pin its replacement in Settings.");
+        throw missing(target.startsWith("tab_") ? "This browser tab is no longer open."
+                                               : "This browser window has closed.");
     }
     const entry = (axWindows.get(owner.instance) || []).find(item => item.id === target);
     if (!entry || !readAX(entry.window, "AXRole"))
-        throw Error("This window is unavailable. Pin it again in Settings.");
+        throw missing("This window has closed.");
     const minimized = readAX(entry.window, "AXMinimized");
     if (minimized && ObjC.unwrap(minimized)) {
         if (Number($.AXUIElementSetAttributeValue(entry.window, $("AXMinimized"), $.kCFBooleanFalse)) !== 0)

@@ -14,6 +14,8 @@ function run(argv) {
                 result = handleRequest(JSON.parse(pending.slice(0, end)));
             } catch (error) {
                 result = {error: error.message};
+                // The button's tab, window, or session no longer exists, so the phone offers to pick it again.
+                if (error.missing) result.missing = true;
             }
             pending = pending.slice(end + 1);
             const line = $(JSON.stringify(result) + "\n").dataUsingEncoding($.NSUTF8StringEncoding);
