@@ -84,7 +84,9 @@ function accessTab(argv) {
                     const stable = app.windows.byId(Number(window.id()));
                     return focusSession(app, owner, stable, stable.tabs[t], stable.tabs[t].sessions.byId(id), id);
                 }
-                tabs.push({id, tty: session.tty(), name: session.name(),
+                // A title the person set on the tab stays the same when iTerm restores the tab after a restart.
+                const title = session.variable({named: "tab.titleOverride"});
+                tabs.push({id, tty: session.tty(), name: session.name(), title: typeof title === "string" ? title : "",
                            windowId: window.id(), tabIndex: t,
                            location: "Window " + (w + 1) + " · Tab " + (t + 1)});
             }

@@ -17,10 +17,12 @@ if __package__:
     from . import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
     from .dictation import Dictation
     from .iterm_focus import ItermFocus, ScriptWorker, SessionStatus
+    from .target_names import TargetNames
 else:
     import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
     from dictation import Dictation
     from iterm_focus import ItermFocus, ScriptWorker, SessionStatus
+    from target_names import TargetNames
 
 TARGET = re.compile(r"\$[0-9]+:@[0-9]+")
 RENAME = re.compile(r"/window/(" + TARGET.pattern + r")/rename")
@@ -102,11 +104,31 @@ class TmuxClient(NamedTuple):
         return f"{self.instance}/{self.session_id}"
 
 
+class LiveWindow(NamedTuple):
+    instance: str
+    target: str
+    index: str
+    session: str
+    name: str
+
+    @property
+    def route(self):
+        return f"/tmux/{self.instance}/{self.target}"
+
+    @property
+    def session_key(self):
+        return f"{self.instance}/{self.target.partition(':')[0]}"
+
+
 class Deck:
-    def __init__(self, client, terminal, browser):
+    def __init__(self, client, terminal, browser, names=None):
         self.client = client
         self.terminal = terminal
         self.browser = browser
+        # Names behind tmux and iTerm IDs, so buttons pinned before a restart find the same-named targets.
+        self.names = names or TargetNames()
+        self.live_windows = []
+        self.live_windows_at = 0
         self.action_lock = Lock()
         self.tabs = None
         self.tabs_read_at = 0
@@ -160,6 +182,78 @@ class Deck:
             raise ValueError("Attach a tmux client on the Mac.")
         raise ChooseTmuxClient("Multiple tmux clients are attached.")
 
+    def tmux_windows(self, fresh_for=0):
+        """List every window on the tmux server, or none when no server runs. A list read in the last fresh_for
+        seconds is reused."""
+        if fresh_for and time.monotonic() - self.live_windows_at < fresh_for:
+            return self.live_windows
+        fields = (TMUX_SERVER, "#{session_id}:#{window_id}", "#{window_index}", "#{session_name}", "#{window_name}")
+        try:
+            rows = run("tmux", "list-windows", "-a", "-F", "\t".join(fields)).split("\n")
+        except ValueError:
+            rows = []
+        return self.remember_windows([LiveWindow(*parts) for row in rows if len(parts := row.split("\t", 4)) == 5])
+
+    def remember_windows(self, windows):
+        windows = [window for window in windows if INSTANCE.fullmatch(window.instance) and TARGET.fullmatch(window.target)]
+        names = {}
+        for window in windows:
+            names["window:" + window.route[len("/tmux/"):]] = (window.session, window.name, window.index)
+            names["session:" + window.session_key] = (window.session,)
+        servers = {window.instance for window in windows}
+        self.names.remember(names, server=servers.pop() if len(servers) == 1 else None)
+        self.live_windows, self.live_windows_at = windows, time.monotonic()
+        return windows
+
+    def current_route(self, route, windows):
+        """Return the pin route of the live window a tmux button leads to: its own window while that exists,
+        otherwise the window with the remembered session name and window name, the remembered position breaking
+        a tie. Return None when no window matches."""
+        live = {window.route for window in windows}
+        if route in live:
+            return route
+        name = self.names.name("window:" + route[len("/tmux/"):])
+        if not name:
+            return None
+        session, window_name_, index = name
+        found = [window for window in windows if window.session == session and window.name == window_name_]
+        if len(found) > 1:
+            found = [window for window in found if window.index == index]
+        return found[0].route if len(found) == 1 else None
+
+    def current_session(self, key, windows):
+        """Return the live session key for a page's tmux session: its own while that session exists, otherwise the
+        session with the remembered name. Keep the key when nothing matches, so the usual notice explains."""
+        if key in (None, "auto") or any(window.session_key == key for window in windows):
+            return key
+        name = self.names.name("session:" + key)
+        found = {window.session_key for window in windows if name and window.session == name[0]}
+        return found.pop() if len(found) == 1 else key
+
+    def former_routes(self, windows):
+        """Return {route: live route} for buttons pinned on recent earlier tmux servers whose window has the same
+        names now."""
+        current = windows[0].instance if windows else None
+        former = {}
+        for server in self.names.earlier_servers(current):
+            for key in self.names.keys(f"window:{server}/"):
+                route = "/tmux/" + key[len("window:"):]
+                if (live := self.current_route(route, windows)) and live != route:
+                    former[route] = live
+        return former
+
+    def follow_restart(self, path, source, session):
+        """Replace tmux and iTerm IDs from before a restart with the IDs of the same-named live targets."""
+        pinned = PINNED_WINDOW.fullmatch(path) or PINNED_RENAME.fullmatch(path)
+        if pinned or session not in (None, "auto"):
+            windows = self.tmux_windows()
+            if pinned:
+                route = f"/tmux/{pinned[1]}/{pinned[2]}"
+                if (live := self.current_route(route, windows)) and live != route:
+                    path = live + path[len(route):]
+            session = self.current_session(session, windows)
+        return path, self.current_tab(source), session
+
     def discover_tabs(self, clients=None):
         rows = json.loads(run("osascript", "-l", "JavaScript", ITERM_SCRIPT))
         if clients is None:
@@ -167,7 +261,14 @@ class Deck:
                 clients = self.clients(include_session_name=True)
             except ValueError:
                 clients = {}
-        items = []
+        named = clients
+        if any(not client.session_name for client in clients.values()):
+            try:
+                # Passed-in clients may lack session names, which identify a tab that shows tmux after a restart.
+                named = self.clients(include_session_name=True)
+            except ValueError:
+                named = {}
+        items, names = [], {}
         for tab in rows:
             client = clients.get(tab["tty"])
             tab["client"] = client.identity if client else None
@@ -177,9 +278,54 @@ class Deck:
             if client and SESSION_KEY.fullmatch(client.session_key):
                 item["sessionKey"] = client.session_key
             items.append(item)
+            # A tab is known by the tmux session it shows, or else by a title the person gave it.
+            shown = named.get(tab["tty"])
+            if shown and shown.session_name:
+                tab["tabName"] = ("tmux", shown.session_name)
+            elif tab.get("title"):
+                tab["tabName"] = ("title", tab["title"])
+            if "tabName" in tab:
+                names["tab:" + tab["id"].lower()] = tab["tabName"]
+        self.names.remember(names)
         self.tabs = {tab["id"]: tab for tab in rows}
         self.tabs_read_at = time.monotonic()
         return {"tabs": items}
+
+    def current_tab(self, tab_id, discover=True):
+        """Return the live iTerm tab ID for a tab button or a page's tmux tab: its own tab while that exists,
+        otherwise the one tab that shows the same tmux session or has the same title. Keep the ID when nothing
+        matches, so the usual notice explains."""
+        if not tab_id:
+            return tab_id
+        name = None
+        for attempt in range(2):
+            live = {key.lower(): key for key in self.tabs or {}}
+            if tab_id.lower() in live:
+                return live[tab_id.lower()]
+            name = name or self.names.name("tab:" + tab_id.lower())
+            if not name:
+                return tab_id
+            found = [key for key, tab in (self.tabs or {}).items() if tab.get("tabName") == name]
+            if len(found) == 1:
+                return found[0]
+            # The tab list may predate the restart. Read it again, at most every 15 seconds.
+            if attempt or not discover or time.monotonic() - self.tabs_read_at < 15 or self.reading_tabs.locked():
+                return tab_id
+            try:
+                with self.reading_tabs:
+                    self.discover_tabs()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return tab_id
+        return tab_id
+
+    def former_tabs(self, tab_id):
+        """Return the uppercase IDs of tabs remembered from before a restart that lead to this live tab now."""
+        tab = (self.tabs or {}).get(tab_id)
+        if not tab or "tabName" not in tab:
+            return []
+        live = {key.lower() for key in self.tabs}
+        return [key[len("tab:"):].upper() for key, name in self.names.keys("tab:").items()
+                if name == tab["tabName"] and key[len("tab:"):] not in live]
 
     def source_tab(self, source, clients):
         if self.tabs is None:
@@ -223,6 +369,7 @@ class Deck:
     def focus_tab(self, source):
         if not SESSION_ID.fullmatch(source):
             raise ValueError("Invalid iTerm session")
+        source = self.current_tab(source)
         tab = (self.tabs or {}).get(source)
         return self.focus.select(source, tab or {})
 
@@ -265,7 +412,7 @@ class Deck:
                 self.add_focused_tmux(routes, self.clients().get(tty))
             except ValueError:
                 pass  # iTerm may be in front without an attached tmux server.
-        return routes
+        return self.with_former_routes(routes, self.tmux_windows(fresh_for=5) if self.names.keys("window:") else [])
 
     def state(self, source=None, session=None, focus=None):
         response = {"windows": [], "notice": "", "dictationControl": True}
@@ -274,11 +421,17 @@ class Deck:
             response["focusRoutes"], tty_in_focus = self.foreground(focus)
         if session is not None:
             response["pinWindows"] = []
+        live = []
         try:
             # tmux executes both queries with a single connection to its server.
             rows = run("tmux", "list-clients", "-F", "client\t" + CLIENT_FORMAT, ";",
                        "list-windows", "-a", "-F", "\t".join(("window", WINDOW_FORMAT, TMUX_SERVER,
                                                                 ACTIVE_TERMINAL, "#{pane_title}"))).split("\n")
+            live = self.remember_windows([LiveWindow(fields[5], fields[0], fields[2], fields[1], fields[3])
+                                          for row in rows if row.startswith("window\t")
+                                          and len(fields := row[7:].split("\t", 7)) >= 7])
+            # A page's tmux session and tab may date from before a restart.
+            session, source = self.current_session(session, live), self.current_tab(source)
             clients = self.parse_clients(row[7:] for row in rows if row.startswith("client\t"))
             if tty_in_focus:
                 self.add_focused_tmux(response["focusRoutes"], clients.get(tty_in_focus))
@@ -298,6 +451,10 @@ class Deck:
                                                                      "program")
                                            if k in w}
                                           for w in windows if "pinRoute" in w]
+                # Buttons pinned before a tmux restart show the window that has their names now.
+                pins = {pin["pinRoute"]: pin for pin in response["pinWindows"]}
+                response["pinWindows"] += [{**pins[now], "pinRoute": route}
+                                           for route, now in self.former_routes(live).items() if now in pins]
                 if selected:
                     response["sessionKey"] = selected.session_key
                     response["windows"] = [w for w in windows if w["target"].partition(":")[0] == selected.session_id]
@@ -307,7 +464,24 @@ class Deck:
             response["notice"] = str(exc)
             if session is not None:
                 response["needsTmuxClient"] = True
+        if "focusRoutes" in response:
+            response["focusRoutes"] = self.with_former_routes(response["focusRoutes"], live)
         return response
+
+    def with_former_routes(self, routes, windows):
+        """Follow each focused route with the routes of buttons pinned before a restart that lead to it now, so
+        those buttons get the outline too."""
+        former = {}
+        if any(route.startswith("/tmux/") for route in routes):
+            for route, now in self.former_routes(windows).items():
+                former.setdefault(now, []).append(route)
+        result = []
+        for route in routes:
+            result.append(route)
+            result += former.get(route, [])
+            if route.startswith("/tab/"):
+                result += ["/tab/" + tab for tab in self.former_tabs(route[len("/tab/"):])]
+        return result
 
     def read_windows(self, rows, active, sessions):
         windows, terminals, window_panes, window_ttys, codex, openers = [], {}, {}, {}, {}, {}
@@ -357,13 +531,15 @@ class Deck:
         while another program runs."""
         tabs = {key.lower(): tab for key, tab in (self.tabs or {}).items()}
         sessions = {key.lower(): key for key in self.tabs or {}}
+        # A tab button pinned before a restart reports the tab that has its tmux session or title now.
+        current = {i: self.current_tab(i, discover=False).lower() for i in ids}
         now = time.monotonic()
-        stale = now - self.tabs_read_at > (15 if any(i not in tabs for i in ids) else 60)
+        stale = now - self.tabs_read_at > (15 if any(i not in tabs for i in current.values()) else 60)
         if stale and not self.reading_tabs.locked():
             # Reading iTerm takes a moment, so pinned tabs learn their terminals in the background.
             self.tabs_read_at = now
             Thread(target=self.read_tabs, daemon=True).start()
-        ttys = {tabs[i]["tty"]: i for i in ids if i in tabs}
+        ttys = {tabs[i]["tty"]: i for i in set(current.values()) if i in tabs}
         claude = self.claude.by_terminal(ttys)
         programs = self.programs.snapshot(ttys)
         # Claude Code and Codex report their status to iTerm. iTerm keeps a status after the agent quits, so it
@@ -385,7 +561,7 @@ class Deck:
                                  "agent": "opencode"}
             elif program and program not in terminal_activity.OWN_STATUS:
                 activity[key] = {"status": "busy", "agent": "program", "program": program}
-        return activity
+        return {requested: activity[live] for requested, live in current.items() if live in activity}
 
     def read_tabs(self):
         with self.reading_tabs:
@@ -598,12 +774,14 @@ class Handler(BaseHTTPRequestHandler):
                     if not self.authorized():
                         self.close_connection = True
                         return self.reply(401, {"error": "The Mac disconnected this phone."})
+                    path, source, session = self.server.deck.follow_restart(self.path, source, session)
+                    pinned = PINNED_RENAME.fullmatch(path) if pinned else None
                     if pinned:
                         response["name"] = self.server.deck.rename_window(pinned[2], data["name"], source, pinned[1], session)
                     elif rename:
                         response["name"] = self.server.deck.rename_window(rename[1], data["name"], source, session=session)
                     else:
-                        self.server.deck.action(self.path, source, session)
+                        self.server.deck.action(path, source, session)
                 self.reply(200, response)
             elif self.path in ("/state", "/focus"):
                 details = self.headers.get("X-Bunny-Hop-Focus", "")

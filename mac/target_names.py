@@ -1,0 +1,109 @@
+"""Remember the names behind tmux window, tmux session, and iTerm tab IDs, so buttons survive restarts.
+
+tmux and iTerm give every window, session, and tab a new ID when they start again, and a button keeps the ID it
+was pinned with. This memory keeps the names behind each ID it sees: a tmux window's session name, window name,
+and position; a tmux session's name; and an iTerm tab's own title or the tmux session it shows. A button whose ID
+is gone finds the target that has the same names now.
+"""
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+from threading import Lock
+
+# Names that no button has used, and no live target has had, for this long are forgotten.
+KEEP_FOR = 90 * 24 * 3600
+# Seeing a name again refreshes its age at most this often, so polling does not rewrite the file.
+REFRESH_AFTER = 24 * 3600
+SAVE_EVERY = 10
+# Status and outlines follow buttons from this many earlier tmux servers. A tap follows any remembered button.
+EARLIER_SERVERS = 3
+
+
+class TargetNames:
+    def __init__(self, path=None, clock=time.time):
+        self.path = Path(path) if path else None
+        self.clock = clock
+        self.lock = Lock()
+        self.names = {}
+        self.servers = {}
+        self.dirty = False
+        self.saved_at = 0
+        if self.path and self.path.exists():
+            try:
+                saved = json.loads(self.path.read_text())
+                self.names = {key: value for key, value in saved.get("names", {}).items()
+                              if isinstance(value, list) and len(value) >= 2}
+                self.servers = {key: value for key, value in saved.get("servers", {}).items()
+                                if isinstance(value, (int, float))}
+            except (OSError, ValueError, AttributeError):
+                pass  # A damaged file costs only the names it held.
+
+    def remember(self, names, server=None):
+        """Store {ID: [name, ...]} for targets seen alive, and the tmux server they belong to."""
+        now = self.clock()
+        with self.lock:
+            for key, parts in names.items():
+                entry = self.names.get(key)
+                if entry is None or entry[:-1] != list(parts) or now - entry[-1] > REFRESH_AFTER:
+                    self.names[key] = [*parts, now]
+                    self.dirty = True
+            if server and now - self.servers.get(server, 0) > REFRESH_AFTER:
+                self.servers[server] = now
+                self.dirty = True
+        self.save()
+
+    def name(self, key):
+        """Return the remembered name parts for an ID, or None. Looking a name up keeps it from being forgotten."""
+        with self.lock:
+            entry = self.names.get(key)
+            if entry is None:
+                return None
+            now = self.clock()
+            if now - entry[-1] > REFRESH_AFTER:
+                entry[-1] = now
+                self.dirty = True
+            parts = tuple(entry[:-1])
+        self.save()
+        return parts
+
+    def keys(self, prefix):
+        """Return {ID: name parts} for every remembered ID that starts with prefix."""
+        with self.lock:
+            return {key: tuple(entry[:-1]) for key, entry in self.names.items() if key.startswith(prefix)}
+
+    def earlier_servers(self, current):
+        """Return the most recently seen tmux servers other than the current one."""
+        with self.lock:
+            ordered = sorted((server for server in self.servers if server != current),
+                             key=self.servers.get, reverse=True)
+        return ordered[:EARLIER_SERVERS]
+
+    def save(self, force=False):
+        now = self.clock()
+        with self.lock:
+            if not self.path or (not force and (not self.dirty or now - self.saved_at < SAVE_EVERY)):
+                return
+            cutoff = now - KEEP_FOR
+            names = {key: entry for key, entry in self.names.items() if entry[-1] >= cutoff}
+            servers = {key: seen for key, seen in self.servers.items() if seen >= cutoff}
+            if len(names) != len(self.names) or len(servers) != len(self.servers):
+                self.dirty = True
+            self.names, self.servers = names, servers
+            if not self.dirty:
+                return
+            data = json.dumps({"names": self.names, "servers": self.servers}).encode()
+            self.dirty = False
+            self.saved_at = now
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(dir=self.path.parent, prefix=".names-")
+            with os.fdopen(fd, "wb") as file:
+                file.write(data)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, self.path)
+        except OSError:
+            with self.lock:
+                self.dirty = True  # Try again on the next save.

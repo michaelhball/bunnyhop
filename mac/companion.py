@@ -18,8 +18,10 @@ from urllib.parse import urlencode
 
 if __package__:
     from .bunny_hop import Deck, Handler, ThreadingHTTPServer
+    from .target_names import TargetNames
 else:
     from bunny_hop import Deck, Handler, ThreadingHTTPServer
+    from target_names import TargetNames
 
 DATA = Path.home() / "Library/Application Support/bunny hop"
 PORT = 47832
@@ -248,7 +250,8 @@ def main():
     os.umask(0o077)
     context, fingerprint = identity(DATA)
     devices = Devices(DATA / "devices.json")
-    deck = Deck(None, "iTerm" if Path("/Applications/iTerm.app").exists() else "Terminal", None)
+    deck = Deck(None, "iTerm" if Path("/Applications/iTerm.app").exists() else "Terminal", None,
+                TargetNames(DATA / "names.json"))
     with LANServer(("0.0.0.0", PORT), context, devices, deck) as server:
         server.on_pair = lambda: emit(paired=True, **devices.status())
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -278,6 +281,7 @@ def main():
                     emit(error=str(exc))
         finally:
             server.shutdown()
+            deck.names.save(force=True)
             deck.dictation.close()
             deck.focus.close()
             deck.mac_apps.close()

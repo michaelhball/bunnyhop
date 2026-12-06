@@ -90,3 +90,62 @@ class TmuxIntegrationTest(unittest.TestCase):
                 os.close(slave)
                 if client:
                     client.wait(timeout=5)
+
+    def test_buttons_follow_same_named_windows_after_the_tmux_server_restarts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            socket = str(Path(folder) / "tmux.sock")
+            cmd = ["tmux", "-S", socket, "-f", "/dev/null"]
+            env = dict(os.environ, TERM="xterm-256color")
+            env.pop("TMUX", None)
+
+            def tmux(*args):
+                return subprocess.check_output(cmd + list(args), env=env, text=True, timeout=5).strip()
+
+            def start(*windows):
+                """Start a server with session "work" and the named windows, and attach a client to it."""
+                master, slave = pty.openpty()
+                tmux("new-session", "-d", "-s", "work", "-n", windows[0], "sleep 60")
+                for name in windows[1:]:
+                    tmux("new-window", "-d", "-t", "work:", "-n", name, "sleep 60")
+                client = subprocess.Popen(cmd + ["attach", "-t", "work"], env=env,
+                                          stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+                for _ in range(50):
+                    if tmux("list-clients"):
+                        break
+                    time.sleep(.05)
+                return master, slave, client
+
+            original_run = bridge.run
+
+            def isolated_run(binary, *args):
+                return original_run("tmux", "-S", socket, *args) if binary == "tmux" else original_run(binary, *args)
+
+            deck = bridge.Deck(None, "Terminal", None)
+            opened = []
+            try:
+                with patch.object(bridge, "run", isolated_run), patch.object(deck, "activate"), \
+                        patch.object(deck.claude, "snapshot", return_value={}):
+                    opened.append(start("editor", "logs"))
+                    before = deck.state(session="auto")
+                    key = before["sessionKey"]
+                    route = next(pin["pinRoute"] for pin in before["pinWindows"] if pin["name"] == "logs")
+                    tmux("kill-server")
+                    opened[-1][2].wait(timeout=5)
+                    # The windows come back in another order, so tmux gives them other IDs.
+                    opened.append(start("logs", "editor"))
+                    after = deck.state(session=key)
+                    self.assertNotEqual(after["sessionKey"], key)
+                    pins = {pin["pinRoute"]: pin["name"] for pin in after["pinWindows"]}
+                    self.assertEqual(pins[route], "logs")
+                    path, source, session = deck.follow_restart(route, None, key)
+                    self.assertNotEqual(path, route)
+                    deck.action(path, source, session)
+                    self.assertEqual(tmux("display", "-p", "#{window_name}"), "logs")
+                    tmux("rename-window", "-t", "work:logs", "renamed")
+                    self.assertEqual(deck.follow_restart(route, None, key)[0], route)
+            finally:
+                subprocess.run(cmd + ["kill-server"], env=env, capture_output=True, timeout=5)
+                for master, slave, client in opened:
+                    os.close(master)
+                    os.close(slave)
+                    client.wait(timeout=5)

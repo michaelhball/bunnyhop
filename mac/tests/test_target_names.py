@@ -1,0 +1,118 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mac import bunny_hop as bridge
+from mac import target_names
+from mac.target_names import TargetNames
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1_000_000.0
+
+    def __call__(self):
+        return self.now
+
+
+class TargetNamesTest(unittest.TestCase):
+    def test_names_persist_refresh_rarely_and_expire_unused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, clock = Path(folder, "names.json"), Clock()
+            names = TargetNames(path, clock)
+            names.remember({"window:1-1/$1:@1": ("work", "editor", "0")}, server="1-1")
+            self.assertEqual(TargetNames(path, clock).name("window:1-1/$1:@1"), ("work", "editor", "0"))
+            clock.now += 1
+            names.remember({"window:1-1/$1:@2": ("work", "logs", "1")})
+            # Saving waits a few seconds, so a burst of polls writes the file once.
+            self.assertIsNone(TargetNames(path, clock).name("window:1-1/$1:@2"))
+            clock.now += target_names.SAVE_EVERY
+            names.save()
+            self.assertEqual(TargetNames(path, clock).name("window:1-1/$1:@2"), ("work", "logs", "1"))
+            clock.now += target_names.KEEP_FOR - 10
+            self.assertEqual(names.name("window:1-1/$1:@1"), ("work", "editor", "0"))
+            clock.now += 20
+            names.save(force=True)
+            saved = json.loads(path.read_text())["names"]
+            self.assertEqual(sorted(saved), ["window:1-1/$1:@1"])
+
+    def test_earlier_servers_are_the_most_recent_others(self):
+        clock = Clock()
+        names = TargetNames(None, clock)
+        for server in ("1-1", "2-2", "3-3", "4-4", "5-5"):
+            clock.now += target_names.REFRESH_AFTER + 1
+            names.remember({}, server=server)
+        self.assertEqual(names.earlier_servers("5-5"), ["4-4", "3-3", "2-2"])
+
+    def test_a_damaged_file_starts_empty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "names.json")
+            path.write_text("{not json")
+            self.assertIsNone(TargetNames(path).name("tab:a"))
+
+
+class FollowRestartTest(unittest.TestCase):
+    def setUp(self):
+        self.deck = bridge.Deck(None, "iTerm", None)
+
+    def windows(self, server, *rows):
+        return [bridge.LiveWindow(server, f"$1:@{i}", str(index), session, name)
+                for i, (index, session, name) in enumerate(rows, start=1)]
+
+    def test_tmux_buttons_and_pages_follow_same_named_windows_after_a_restart(self):
+        before = self.deck.remember_windows(self.windows("10-100", (0, "work", "editor"), (1, "work", "logs"),
+                                                         (2, "work", "logs")))
+        after = self.deck.remember_windows([bridge.LiveWindow("20-200", "$4:@9", "2", "work", "logs"),
+                                            bridge.LiveWindow("20-200", "$4:@8", "1", "work", "logs"),
+                                            bridge.LiveWindow("20-200", "$4:@7", "0", "work", "editor")])
+        self.assertEqual(self.deck.current_route(before[0].route, after), "/tmux/20-200/$4:@7")
+        # Two windows share a name, so each button keeps its own position.
+        self.assertEqual(self.deck.current_route(before[1].route, after), "/tmux/20-200/$4:@8")
+        self.assertEqual(self.deck.current_route(before[2].route, after), "/tmux/20-200/$4:@9")
+        self.assertIsNone(self.deck.current_route("/tmux/10-100/$1:@99", after))
+        self.assertEqual(self.deck.current_session("10-100/$1", after), "20-200/$4")
+        self.assertEqual(self.deck.current_session("10-100/$7", after), "10-100/$7")
+        self.assertEqual(self.deck.former_routes(after), {before[0].route: "/tmux/20-200/$4:@7",
+                                                          before[1].route: "/tmux/20-200/$4:@8",
+                                                          before[2].route: "/tmux/20-200/$4:@9"})
+        renamed = [after[0], after[1], bridge.LiveWindow("20-200", "$4:@7", "0", "work", "notes")]
+        self.assertIsNone(self.deck.current_route(before[0].route, renamed))
+        with patch.object(self.deck, "tmux_windows", return_value=after):
+            path, source, session = self.deck.follow_restart(before[1].route + "/rename", None, "10-100/$1")
+        self.assertEqual((path, session), ("/tmux/20-200/$4:@8/rename", "20-200/$4"))
+        focused = self.deck.with_former_routes(["/tmux/20-200/$4:@7", "/apps/com.googlecode.iterm2"], after)
+        self.assertEqual(focused, ["/tmux/20-200/$4:@7", before[0].route, "/apps/com.googlecode.iterm2"])
+
+    def test_tab_buttons_follow_the_tab_with_the_same_tmux_session_or_title(self):
+        old_tabs = [{"id": "AAAAAAAA-0000-0000-0000-000000000001", "tty": "/dev/ttys001", "name": "zsh", "title": "",
+                     "location": "Window 1 · Tab 1"},
+                    {"id": "AAAAAAAA-0000-0000-0000-000000000002", "tty": "/dev/ttys002", "name": "claude",
+                     "title": "Review", "location": "Window 1 · Tab 2"},
+                    {"id": "AAAAAAAA-0000-0000-0000-000000000003", "tty": "/dev/ttys003", "name": "zsh", "title": "",
+                     "location": "Window 1 · Tab 3"}]
+        new_tabs = [{**old_tabs[1], "id": "BBBBBBBB-0000-0000-0000-000000000002", "tty": "/dev/ttys012"},
+                    {**old_tabs[0], "id": "BBBBBBBB-0000-0000-0000-000000000001", "tty": "/dev/ttys011"}]
+        work = "/dev/ttys001\t$1:@1\t1/1\t10-100\twork"
+        with patch.object(bridge, "run", side_effect=[json.dumps(old_tabs), work]):
+            self.deck.discover_tabs()
+        with patch.object(bridge, "run", side_effect=[json.dumps(new_tabs), work.replace("ttys001", "ttys011")]):
+            self.deck.discover_tabs()
+        old, new = old_tabs[0]["id"], new_tabs[1]["id"]
+        self.assertEqual(self.deck.current_tab(old), new)
+        self.assertEqual(self.deck.current_tab(old.lower()), new)
+        self.assertEqual(self.deck.current_tab(old_tabs[1]["id"]), new_tabs[0]["id"])
+        # A tab with neither a tmux session nor its own title keeps its old ID, so the usual notice explains.
+        self.assertEqual(self.deck.current_tab(old_tabs[2]["id"], discover=False), old_tabs[2]["id"])
+        self.assertEqual(self.deck.with_former_routes(["/tab/" + new], []), ["/tab/" + new, "/tab/" + old])
+        with patch.object(self.deck.programs, "snapshot", return_value={"/dev/ttys011": "python3"}), \
+             patch.object(self.deck.claude, "by_terminal", return_value={}), \
+             patch.object(self.deck.session_status, "snapshot", return_value={}):
+            activity = self.deck.tab_activity([old.lower(), new.lower()])
+        busy = {"status": "busy", "agent": "program", "program": "python3"}
+        self.assertEqual(activity, {old.lower(): busy, new.lower(): busy})
+
+
+if __name__ == "__main__":
+    unittest.main()
