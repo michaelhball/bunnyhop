@@ -242,7 +242,7 @@ def run(device, derived, skip_build):
                    TEST_RUNNER_BUNNYHOP_UI_INVITE=ui_link, TEST_RUNNER_BUNNYHOP_RECOVERY_INVITE=recovery_link,
                    TEST_RUNNER_BUNNYHOP_SECOND_MAC_INVITE=second_mac_link)
         subprocess.run(args + ["test-without-building"], env=env, check=True)
-        if model.pair_attempts != [True, True] or not model.devices.phone:
+        if model.pair_attempts != [True, True] or not model.devices.status()["devices"]:
             raise RuntimeError("Expected one pairing and one replayed-invite rejection after checking the wrong certificate.")
         if model.deck.actions != [(TARGET, *PERSONAL[:2]), ("/mic", None, None)]:
             raise RuntimeError("The simulator did not send the expected authenticated hop and microphone commands.")

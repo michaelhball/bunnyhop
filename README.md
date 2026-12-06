@@ -8,7 +8,7 @@ Turn an Android phone, iPhone, or iPad into a deck of buttons for your Mac. Tap 
 2. Connect your phone or iPad to the same local network. Open bunnyhop and scan the QR code on the Mac.
 3. Follow the first-hop guide to pin an open app and try its button. Use **+** beside the page names to create a page, or **+** inside a page to add a destination.
 
-The Mac accepts one paired controller at a time. If you switch controllers, pair the returning device again. Its pages and buttons stay on that device. A different Mac gets its own deck. When the same Mac changes Wi-Fi, bunnyhop looks for its new address on the local network.
+The Mac keeps every paired phone and iPad, so a device that is offline stays paired while another one pairs. The bunny menu lists each paired device with whether it is connected, and **Disconnect** removes one device at a time. Pages and buttons stay on each device. A different Mac gets its own deck. When the same Mac changes Wi-Fi, bunnyhop looks for its new address on the local network.
 
 ## What you can pin
 

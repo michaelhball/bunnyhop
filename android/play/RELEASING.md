@@ -16,7 +16,7 @@ The command builds the release AAB, signs it with the upload key and verifies it
 
 In Play Console, open **Testing → Internal testing**, select a tester list containing your Google account, and create a release. Keep Google’s default Play App Signing key. Upload the signed AAB and roll it out to internal testing. Open the tester opt-in link on the phone with the same account and install from Google Play.
 
-If the Mac menu still shows the sideloaded phone pairing, choose **Disconnect…**, then **Pair phone…** and scan the code using the Play copy.
+If the Mac menu still lists the sideloaded phone, choose **Disconnect** and that phone, then **Pair a device…** and scan the code using the Play copy.
 
 ## Tagged internal updates
 

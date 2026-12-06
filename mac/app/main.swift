@@ -1,12 +1,20 @@
 import AppKit
 import CoreImage
 
+private struct PairedDevice: Equatable {
+    let id: String
+    let name: String
+    let connected: Bool
+}
+
 final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
     private let state = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
-    private let connection = NSMenuItem()
-    private var phone = ""
+    private let pairItem = NSMenuItem(title: "Pair a device…", action: #selector(Companion.pair), keyEquivalent: "")
+    private let disconnectItem = NSMenuItem(title: "Disconnect", action: nil, keyEquivalent: "")
+    private var deviceItems = [NSMenuItem]()
+    private var devices = [PairedDevice]()
     private let input = Pipe()
     private let output = Pipe()
     private let bridge = Process()
@@ -32,8 +40,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         menu.delegate = self
         menu.addItem(state)
         menu.addItem(.separator())
-        connection.target = self
-        menu.addItem(connection)
+        pairItem.target = self
+        menu.addItem(pairItem)
+        menu.addItem(disconnectItem)
         updateConnection()
         entry("Settings…", #selector(settings), key: ",")
         menu.addItem(.separator())
@@ -58,7 +67,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                 self?.service?.stop()
                 self?.state.image = nil
                 self?.state.title = "Bridge stopped · quit and reopen bunnyhop"
-                self?.connection.action = nil
+                self?.state.isHidden = false
+                self?.deviceItems.forEach { $0.isHidden = true }
+                self?.pairItem.action = nil
+                self?.disconnectItem.isHidden = true
             }
         }
         do { try bridge.run() } catch { state.title = error.localizedDescription }
@@ -92,17 +104,17 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             if let addresses = json["addresses"] as? [String] {
                 settingsWindow?.addresses.values = addresses
             }
-            if let name = json["phone"] as? String {
-                if phone.isEmpty && !name.isEmpty { service?.publish() }
-                if !phone.isEmpty && name.isEmpty { service?.stop() }
-                phone = name
-                let online = json["connected"] as? Bool == true
-                state.title = name.isEmpty ? "Ready to pair" : name + (online ? " · Connected" : " paired · Offline")
-                state.image = name.isEmpty ? nil : NSImage(named: online ? NSImage.statusAvailableName : NSImage.statusNoneName)
-                updateConnection()
+            if let list = json["devices"] as? [[String: Any]] {
+                let paired = list.compactMap { entry -> PairedDevice? in
+                    guard let id = entry["id"] as? String, let name = entry["name"] as? String else { return nil }
+                    return PairedDevice(id: id, name: name, connected: entry["connected"] as? Bool == true)
+                }
+                if devices.isEmpty && !paired.isEmpty { service?.publish() }
+                if !devices.isEmpty && paired.isEmpty { service?.stop() }
+                showDevices(paired)
                 if needsInitialPairingCheck {
                     needsInitialPairingCheck = false
-                    if name.isEmpty { pair() }
+                    if paired.isEmpty { pair() }
                 }
             }
             if json["paired"] as? Bool == true { panel?.close() }
@@ -111,9 +123,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
                 pairingRequested = false
                 state.title = error
                 state.image = nil
+                state.isHidden = false
                 if wasPairing {
                     let alert = NSAlert()
-                    alert.messageText = "Pair your phone"
+                    alert.messageText = "Pair a device"
                     alert.informativeText = error
                     NSApp.activate(ignoringOtherApps: true)
                     alert.runModal()
@@ -132,17 +145,39 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
             settingsWindow.present()
             return true
         }
-        if phone.isEmpty { pair() } else { item.button?.performClick(nil) }
+        if devices.isEmpty { pair() } else { item.button?.performClick(nil) }
         return true
     }
 
+    private func showDevices(_ paired: [PairedDevice]) {
+        state.title = "Ready to pair"
+        state.image = nil
+        state.isHidden = !paired.isEmpty
+        guard paired != devices else { return }
+        devices = paired
+        deviceItems.forEach(menu.removeItem)
+        deviceItems = paired.map { device in
+            let row = NSMenuItem(title: device.name + (device.connected ? " · Connected" : " · Offline"), action: nil, keyEquivalent: "")
+            row.image = NSImage(named: device.connected ? NSImage.statusAvailableName : NSImage.statusNoneName)
+            return row
+        }
+        for (offset, row) in deviceItems.enumerated() { menu.insertItem(row, at: menu.index(of: state) + 1 + offset) }
+        updateConnection()
+    }
+
     private func updateConnection() {
-        connection.title = phone.isEmpty ? "Pair phone…" : "Disconnect…"
-        connection.action = phone.isEmpty ? #selector(pair) : #selector(disconnect)
+        let choices = NSMenu()
+        for device in devices {
+            let choice = NSMenuItem(title: device.name + "…", action: #selector(disconnect(_:)), keyEquivalent: "")
+            choice.target = self
+            choice.representedObject = device.id
+            choices.addItem(choice)
+        }
+        disconnectItem.submenu = choices
+        disconnectItem.isHidden = devices.isEmpty
     }
 
     @objc func pair() {
-        guard phone.isEmpty else { return }
         if let panel {
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
@@ -158,9 +193,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         image.imageScaling = .scaleProportionallyUpOrDown
         image.wantsLayer = true
         image.layer?.backgroundColor = NSColor.white.cgColor
-        let title = NSTextField(labelWithString: "Pair your phone")
+        let title = NSTextField(labelWithString: "Pair a device")
         title.font = .systemFont(ofSize: 24, weight: .semibold)
-        let hint = NSTextField(wrappingLabelWithString: "Connect your phone to the same local network and tap Scan Mac QR code in bunnyhop. This code works once and expires in 3 minutes.")
+        let hint = NSTextField(wrappingLabelWithString: "Connect your phone or iPad to the same local network and tap Scan Mac QR code in bunnyhop. This code works once and expires in 3 minutes.")
         hint.preferredMaxLayoutWidth = 300
         let copy = NSButton(title: "Copy pairing link", target: self, action: #selector(copyLink))
         networkLinks = networks.compactMap { $0["link"] }
@@ -230,13 +265,14 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         settingsWindow = window
         window.present()
     }
-    @objc func disconnect() {
+    @objc func disconnect(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let device = devices.first(where: { $0.id == id }) else { return }
         let alert = NSAlert()
-        alert.messageText = "Disconnect " + phone + "?"
-        alert.informativeText = "Scan a new QR code to reconnect. Your buttons stay on your phone."
+        alert.messageText = "Disconnect " + device.name + "?"
+        alert.informativeText = "Scan a new QR code on that device to reconnect. Its buttons stay on the device. Other paired devices stay connected."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Disconnect")
-        if alert.runModal() == .alertSecondButtonReturn { panel?.close(); send("revoke") }
+        if alert.runModal() == .alertSecondButtonReturn { send("revoke " + id) }
     }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {

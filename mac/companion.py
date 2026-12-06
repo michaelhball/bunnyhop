@@ -35,33 +35,31 @@ def atomic_write(path, data):
 
 
 class Devices:
+    """Paired phones and tablets, saved as the hashes of their tokens with each device's name."""
+
     def __init__(self, path):
         self.path = path
         self.lock = threading.Lock()
         self.invite = ""
         self.deadline = 0
-        self.last_contact = None
+        self.contacts = {}
         saved = json.loads(path.read_text()) if path.exists() else {}
         self.hashes = dict.fromkeys(saved, "Android phone") if isinstance(saved, list) else saved
 
-    @property
-    def phone(self):
-        with self.lock:
-            return next(iter(self.hashes.values()), "")
-
     def status(self):
+        """List paired devices in pairing order, each with an ID to disconnect it by, its name, and whether it is online."""
         with self.lock:
-            online = self.last_contact is not None and time.monotonic() - self.last_contact < CONTACT_TIMEOUT
-            return {"phone": next(iter(self.hashes.values()), ""), "connected": online}
+            now = time.monotonic()
+            return {"devices": [{"id": digest[:16], "name": name,
+                                 "connected": now - self.contacts.get(digest, -CONTACT_TIMEOUT) < CONTACT_TIMEOUT}
+                                for digest, name in self.hashes.items()]}
 
-    def save(self, phones):
-        atomic_write(self.path, json.dumps(phones).encode())
-        self.hashes = phones
+    def save(self, devices):
+        atomic_write(self.path, json.dumps(devices).encode())
+        self.hashes = devices
 
     def issue(self):
         with self.lock:
-            if self.hashes:
-                raise ValueError("Disconnect the paired phone first.")
             self.invite = secrets.token_urlsafe(32)
             self.deadline = time.monotonic() + 180
             return self.invite
@@ -72,8 +70,9 @@ class Devices:
                 return None
             self.invite = ""
             token = secrets.token_urlsafe(32)
-            self.save({hashlib.sha256(token.encode()).hexdigest(): model or "Phone"})
-            self.last_contact = time.monotonic()
+            digest = hashlib.sha256(token.encode()).hexdigest()
+            self.save({**self.hashes, digest: model or "Phone"})
+            self.contacts[digest] = time.monotonic()
             return token
 
     def accepts(self, token, model=""):
@@ -81,18 +80,23 @@ class Devices:
             digest = hashlib.sha256(token).hexdigest()
             if digest not in self.hashes:
                 return False
-            self.last_contact = time.monotonic()
-            # Keep the first returning authorized phone when upgrading a legacy
-            # installation with several pairings. A single pairing survives as-is.
-            if len(self.hashes) > 1 or (model and model != self.hashes[digest]):
-                self.save({digest: model or self.hashes[digest]})
+            self.contacts[digest] = time.monotonic()
+            if model and model != self.hashes[digest]:
+                self.save({**self.hashes, digest: model})
             return True
 
-    def revoke(self):
+    def revoke(self, device=None):
+        """Disconnect the device with the ID that status() reported, or every device. Return whether any was paired."""
         with self.lock:
-            self.save({})
-            self.invite = ""
-            self.last_contact = None
+            gone = [digest for digest in self.hashes if device is None or digest[:16] == device]
+            if device is not None and len(gone) != 1:
+                return False
+            self.save({digest: name for digest, name in self.hashes.items() if digest not in gone})
+            for digest in gone:
+                self.contacts.pop(digest, None)
+            if device is None:
+                self.invite = ""
+            return bool(gone)
 
 
 class LANHandler(Handler):
@@ -250,23 +254,24 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         emit(ready=True, service="bunny-hop-" + fingerprint[:24], port=PORT, **devices.status())
         try:
-            for command in sys.stdin:
+            for line in sys.stdin:
+                command, _, argument = line.strip().partition(" ")
                 try:
-                    if command.strip() == "pair":
+                    if command == "pair":
                         emit(networks=pairing_networks(devices, fingerprint))
-                    elif command.strip() == "revoke":
+                    elif command == "revoke" and argument:
                         with deck.action_lock:
-                            devices.revoke()
+                            devices.revoke(argument)
                             deck.dictation.close()
                         emit(ready=True, **devices.status())
-                    elif command.strip() == "status":
+                    elif command == "status":
                         emit(ready=True, **devices.status())
-                    elif command.strip() == "addresses":
+                    elif command == "addresses":
                         try:
                             emit(addresses=list(current_addresses()))
                         except ValueError:
                             emit(addresses=[])
-                    elif command.strip() == "cancel":
+                    elif command == "cancel":
                         with devices.lock:
                             devices.invite = ""
                 except (OSError, ValueError) as exc:

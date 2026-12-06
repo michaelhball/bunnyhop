@@ -58,25 +58,30 @@ en7: flags=8863<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST>
             self.assertFalse(server.verify_request(None, ("127.0.0.1", 1234)))
             self.assertFalse(server.verify_request(None, ("127.0.0.2", 1234)))
 
-    def test_one_phone_survives_upgrade_and_disconnect_revokes_it(self):
+    def test_devices_stay_paired_together_until_each_is_disconnected(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp, "phones")
             old = [hashlib.sha256(token).hexdigest() for token in (b"phone-a", b"phone-b")]
             path.write_text(json.dumps(old))
             devices = companion.Devices(path)
-            self.assertEqual(devices.phone, "Android phone")
+            names = lambda store: [device["name"] for device in store.status()["devices"]]
+            self.assertEqual(names(devices), ["Android phone", "Android phone"])
             self.assertFalse(devices.accepts(b"unknown", "Other"))
             self.assertTrue(devices.accepts(b"phone-b", "Moto"))
-            self.assertFalse(devices.accepts(b"phone-a"))
-            self.assertEqual(companion.Devices(path).phone, "Moto")
-            with self.assertRaisesRegex(ValueError, "Disconnect"):
-                devices.issue()
-            devices.revoke()
-            self.assertEqual(devices.phone, "")
+            self.assertTrue(devices.accepts(b"phone-a"))
+            self.assertEqual(names(companion.Devices(path)), ["Android phone", "Moto"])
+            ipad = devices.redeem(devices.issue().encode(), "Michael’s iPad")
+            self.assertEqual(names(devices), ["Android phone", "Moto", "Michael’s iPad"])
+            moto = devices.status()["devices"][1]["id"]
+            self.assertTrue(devices.revoke(moto))
+            self.assertFalse(devices.revoke(moto))
             self.assertFalse(devices.accepts(b"phone-b"))
-            invitation = devices.issue()
-            self.assertIsNotNone(devices.redeem(invitation.encode(), "Pixel"))
-            self.assertEqual(devices.phone, "Pixel")
+            self.assertTrue(devices.accepts(b"phone-a"))
+            self.assertTrue(devices.accepts(ipad.encode()))
+            self.assertEqual(names(companion.Devices(path)), ["Android phone", "Michael’s iPad"])
+            self.assertTrue(devices.revoke())
+            self.assertEqual(names(devices), [])
+            self.assertFalse(devices.accepts(ipad.encode()))
 
     def test_tls12_compatibility_offers_forward_secret_aead_only(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -85,20 +90,23 @@ en7: flags=8863<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST>
             self.assertTrue(compatibility)
             self.assertTrue(all(c["aead"] and c["kea"] == "kx-ecdhe" for c in compatibility))
 
-    def test_only_recent_authenticated_contact_marks_a_paired_phone_online(self):
+    def test_only_recent_authenticated_contact_marks_a_paired_device_online(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(companion.time, "monotonic", return_value=100) as clock:
             path = Path(temp, "phones")
             devices = companion.Devices(path)
-            token = devices.redeem(devices.issue().encode(), "QA phone")
-            self.assertEqual(devices.status(), {"phone": "QA phone", "connected": True})
-            self.assertFalse(companion.Devices(path).status()["connected"])
+            online = lambda store: [(device["name"], device["connected"]) for device in store.status()["devices"]]
+            phone = devices.redeem(devices.issue().encode(), "QA phone")
+            self.assertEqual(online(devices), [("QA phone", True)])
+            self.assertEqual(online(companion.Devices(path)), [("QA phone", False)])
             clock.return_value += companion.CONTACT_TIMEOUT
+            tablet = devices.redeem(devices.issue().encode(), "QA tablet")
             self.assertFalse(devices.accepts(b"wrong"))
-            self.assertEqual(devices.status(), {"phone": "QA phone", "connected": False})
-            self.assertTrue(devices.accepts(token.encode()))
-            self.assertTrue(devices.status()["connected"])
-            devices.revoke()
-            self.assertEqual(devices.status(), {"phone": "", "connected": False})
+            self.assertEqual(online(devices), [("QA phone", False), ("QA tablet", True)])
+            self.assertTrue(devices.accepts(phone.encode()))
+            self.assertEqual(online(devices), [("QA phone", True), ("QA tablet", True)])
+            devices.revoke(devices.status()["devices"][0]["id"])
+            self.assertEqual(online(devices), [("QA tablet", True)])
+            self.assertTrue(devices.accepts(tablet.encode()))
 
     def test_pair_replay_rotate_revoke_and_authenticate(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -138,9 +146,9 @@ en7: flags=8863<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST>
                         encoded = base64.urlsafe_b64encode(name.encode()).decode().rstrip("=")
                         self.assertEqual(send("GET", "/state", "Bearer " + token,
                                               {"X-Bunny-Hop-Device-Name": encoded, "X-Bunny-Hop-Model": "Model"})[0], 200)
-                        self.assertEqual(devices.phone, name)
+                        self.assertEqual([device["name"] for device in devices.status()["devices"]], [name])
                         self.assertTrue(companion.Devices(path / "phones").accepts(token.encode()))
-                        devices.revoke()
+                        devices.revoke(devices.status()["devices"][0]["id"])
                         self.assertEqual(send("GET", "/state", "Bearer " + token)[0], 401)
                 finally:
                     server.shutdown()
