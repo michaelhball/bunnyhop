@@ -295,7 +295,7 @@ final class DeckStore: ObservableObject {
                 guard let self, self.revision == version, let connection = self.mac else { return }
                 let source = self.page?.source ?? TmuxSource()
                 do {
-                    if self.connected && self.snapshot.focusPolling == true && ProcessInfo.processInfo.systemUptime < nextFullState {
+                    if self.connected && ProcessInfo.processInfo.systemUptime < nextFullState {
                         let response = try await connection.request("/focus", focusApps: self.focusApps)
                         guard !Task.isCancelled, self.revision == version else { return }
                         let routes = self.confirmedFocus(response["focusRoutes"] as? [String])
@@ -328,7 +328,7 @@ final class DeckStore: ObservableObject {
                 let delay: UInt64
                 if !self.connected { delay = 3_000_000_000 }
                 else if self.awaitingFocus != nil { delay = 90_000_000 }
-                else if self.snapshot.focusPolling == true && self.page.map({ $0.live || !$0.pins.isEmpty }) == true {
+                else if self.page.map({ $0.live || !$0.pins.isEmpty }) == true {
                     delay = 350_000_000
                 } else { delay = 1_500_000_000 }
                 do { try await Task.sleep(nanoseconds: delay) }

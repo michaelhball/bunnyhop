@@ -159,7 +159,6 @@ struct DeckSnapshot: Decodable, Equatable {
     var sourceTab: String?
     var macVersion: String?
 
-    var focusPolling: Bool?
     var focusRoutes: [String]?
     func focusedButton(on routes: [String]) -> String? {
         let visible = Dictionary(routes.map { (Self.focusKey($0), $0) }, uniquingKeysWith: { first, _ in first })
