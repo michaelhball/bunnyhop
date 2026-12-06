@@ -36,6 +36,8 @@ function addressHash(url) {
 const safariTabID = (windowID, index, url) => "s" + windowID + "-" + index + "-" + addressHash(url);
 
 const processStarts = new Map();
+// App instances that were asked to expose their page to accessibility.
+const pageExposed = new Set();
 function launchStamp(app, pid) {
     const timestamp = Number(app.launchDate.timeIntervalSince1970);
     if (Number.isFinite(timestamp) && timestamp > 0) return timestamp.toFixed(3);
@@ -502,6 +504,11 @@ function currentFocus(owner, details) {
             if ($.AXIsProcessTrusted() && ["com.openai.codex", "com.anthropic.claudefordesktop", "com.tinyspeck.slackmacgap"].includes(owner.bundle)) {
                 const app = $.AXUIElementCreateApplication(owner.pid);
                 $.AXUIElementSetMessagingTimeout(app, 0.25);
+                if (owner.bundle === "com.anthropic.claudefordesktop" && !pageExposed.has(owner.instance)) {
+                    // Electron apps build their page's accessibility tree only for a program that asks for it.
+                    $.AXUIElementSetAttributeValue(app, $("AXManualAccessibility"), $.kCFBooleanTrue);
+                    pageExposed.add(owner.instance);
+                }
                 const w = slackAttribute(app, "AXFocusedWindow");
                 if (w) {
                     if (owner.bundle === "com.openai.codex") result.codexTitle = text(slackAttribute(w, "AXTitle"));
@@ -517,7 +524,10 @@ function currentFocus(owner, details) {
                         if (match) result.chat = ["codex", match[1]];
                     } else if (owner.bundle === "com.anthropic.claudefordesktop") {
                         const match = /^(?:https|claude):\/\/claude\.ai\/chat\/([0-9a-f-]{36})\/?$/i.exec(url || "");
+                        // The Claude app shows a Claude Code session at an address that names its local session ID.
+                        const code = /^https:\/\/claude\.ai\/epitaxy\/local_([0-9a-f-]{36})\/?$/i.exec(url || "");
                         if (match) result.chat = ["claude", match[1]];
+                        else if (code) result.chat = ["claude-code", code[1]];
                     } else {
                         const match = /^https:\/\/app\.slack\.com\/client\/(T[A-Z0-9]{2,31})\/([CG][A-Z0-9]{2,31})(?:[/?#]|$)/.exec(url || "");
                         if (match) result.routes.unshift("/slack/channel/" + match[1] + "/" + match[2]);
