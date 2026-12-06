@@ -24,17 +24,13 @@ final class DeckStore: ObservableObject {
         didSet { defaults.set(sendDictation, forKey: "sendDictation") }
     }
     @Published private(set) var recording: String?
-    private var dictationControl = false
     private var keepRecording: Task<Void, Never>?
 
     func dictateTap() {
-        if recording != nil { finishDictation() }
-        else if !dictationControl && !holdToDictate && !sendDictation { tap("/mic") }
-        else { startDictation() }
+        if recording != nil { finishDictation() } else { startDictation() }
     }
     func startDictation() {
         guard active, connected, recording == nil else { return }
-        guard dictationControl else { actionNotice = "Update bunnyhop on your Mac to use dictation settings."; return }
         let token = UUID().uuidString.lowercased()
         recording = token
         let verb = sendDictation ? "start-send" : "start"
@@ -276,7 +272,7 @@ final class DeckStore: ObservableObject {
     }
     func forget() throws { try MacConnection.forget(); replace(nil) }
     private func replace(_ connection: MacConnection?) {
-        abandonDictation(); dictationControl = false
+        abandonDictation()
         connectionID += 1; commandEpoch += 1; mac = connection; host = connection?.host
         if let connection { openDeck(for: connection.identityFingerprint) }
         clearQueue()
@@ -383,7 +379,6 @@ final class DeckStore: ObservableObject {
         return try decodePayload(DeckSnapshot.self, response)
     }
     private func apply(_ state: DeckSnapshot) {
-        dictationControl = state.dictationControl == true
         let update = MacVersion.isCurrent(state.macVersion) ? "" : "Update bunnyhop on your Mac to version \(MacVersion.required) or later."
         if macNotice != update { macNotice = update }
         if !connected { connected = true }
@@ -464,7 +459,7 @@ final class DeckStore: ObservableObject {
             guard !firstHopSending else { return }
             firstHopSending = true
         }
-        if route != "/mic" && !route.hasPrefix("/mic/") {
+        if !route.hasPrefix("/mic/") {
             awaitingFocus = DeckSnapshot.focusKey(route)
             focusDeadline = ProcessInfo.processInfo.systemUptime + 1.2
             snapshot.focusRoutes = confirmedFocus(snapshot.focusRoutes)

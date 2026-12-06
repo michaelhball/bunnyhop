@@ -91,8 +91,9 @@ final class CompanionFlowTests: XCTestCase {
         XCTAssertEqual(reopened.activity(for: openCode), AgentActivity(agent: "opencode", status: "busy"))
         XCTAssertEqual(openCode.appID, "ai.opencode.desktop")
         reopened.tap(pin.route, source: pin.source)
-        reopened.tap("/mic")
+        reopened.dictateTap()
         try await waitUntil { reopened.snapshot.notice == "Fixture hop then dictate complete." }
+        reopened.dictateTap()
         XCTAssertTrue(reopened.actionNotice.isEmpty)
         XCTAssertEqual(reopened.activity(for: chat)?.status, "idle")
         // The companion acknowledges the chat hop, then reports its old focus

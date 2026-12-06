@@ -44,6 +44,8 @@ class FixtureDeck:
         self.actions = []
         self.selections = set()
         self.app_taps = 0
+        # Whether a recording started after the window hop, as an immediate Dictate tap must.
+        self.dictated_after_hop = False
         self.chat_taps = 0
         self.old_focus_samples = 0
         self.record_events = []
@@ -97,7 +99,7 @@ class FixtureDeck:
         selected = next((item for item in (WORK, PERSONAL) if (source, session) == item[:2]), None)
         with self.lock:
             self.selections.add((source, session))
-            done = self.actions == [(TARGET, *PERSONAL[:2]), ("/mic", None, None)]
+            done = self.actions == [(TARGET, *PERSONAL[:2])] and self.dictated_after_hop
         if selected is None and (source, session) not in ((None, "auto"), (None, None)):
             raise ValueError("Unexpected session headers in fixture.")
         return {
@@ -129,6 +131,8 @@ class FixtureDeck:
                 return
             if match := MIC.fullmatch(path):
                 assert (source, session) == (None, None)
+                if match[2] in ("start", "start-send"):
+                    self.dictated_after_hop = self.actions == [(TARGET, *PERSONAL[:2])]
                 self.dictation.command(match[1], match[2])
                 return
             if path == FIRST_APP:
@@ -138,7 +142,7 @@ class FixtureDeck:
                     raise ValueError("Open Notes on your Mac and try again.")
                 return
             self.actions.append((path, source, session))
-            if self.actions != [(TARGET, *PERSONAL[:2]), ("/mic", None, None)][:len(self.actions)]:
+            if self.actions != [(TARGET, *PERSONAL[:2])][:len(self.actions)]:
                 raise ValueError("Unexpected action order or source headers in the simulator fixture.")
 
 
@@ -171,7 +175,7 @@ class LocalHandler(companion.LANHandler):
             else:
                 self.server.deck.offline = self.path.endswith("/offline")
             return self.reply(200, {})
-        if self.path not in {"/pair", TARGET, TARGET + "/rename", "/mic", FIRST_APP, CHAT_ROUTE} and not MIC.fullmatch(self.path):
+        if self.path not in {"/pair", TARGET, TARGET + "/rename", FIRST_APP, CHAT_ROUTE} and not MIC.fullmatch(self.path):
             self.close_connection = True
             return self.reply(404, {"error": "Unsupported fixture route."})
         if self.path == "/pair":
@@ -249,7 +253,7 @@ def run(device, derived, skip_build):
         subprocess.run(args + ["test-without-building"], env=env, check=True)
         if model.pair_attempts != [True, True] or not model.devices.status()["devices"]:
             raise RuntimeError("Expected one pairing and one replayed-invite rejection after checking the wrong certificate.")
-        if model.deck.actions != [(TARGET, *PERSONAL[:2]), ("/mic", None, None)]:
+        if model.deck.actions != [(TARGET, *PERSONAL[:2])] or not model.deck.dictated_after_hop:
             raise RuntimeError("The simulator did not send the expected authenticated hop and microphone commands.")
         if not {WORK[:2], PERSONAL[:2]} <= model.deck.selections:
             raise RuntimeError("The simulator did not verify both page and pin session headers.")
