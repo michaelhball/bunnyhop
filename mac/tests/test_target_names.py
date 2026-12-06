@@ -56,7 +56,7 @@ class TargetNamesTest(unittest.TestCase):
 
 class FollowRestartTest(unittest.TestCase):
     def setUp(self):
-        self.deck = bridge.Deck(None, "iTerm", None)
+        self.deck = bridge.Deck("iTerm")
 
     def windows(self, server, *rows):
         return [bridge.LiveWindow(server, f"$1:@{i}", str(index), session, name)

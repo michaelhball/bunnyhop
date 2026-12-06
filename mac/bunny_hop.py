@@ -122,10 +122,8 @@ class LiveWindow(NamedTuple):
 
 
 class Deck:
-    def __init__(self, client, terminal, browser, names=None):
-        self.client = client
+    def __init__(self, terminal, names=None):
         self.terminal = terminal
-        self.browser = browser
         # Names behind tmux and iTerm IDs, so buttons pinned before a restart find the same-named targets.
         self.names = names or TargetNames()
         self.live_windows = []
@@ -175,9 +173,7 @@ class Deck:
         return clients
 
     def choose_client(self, clients):
-        if self.client in clients:
-            return self.client
-        if not self.client and len(clients) == 1:
+        if len(clients) == 1:
             return next(iter(clients))
         if not clients:
             raise ValueError("Attach a tmux client on the Mac.")

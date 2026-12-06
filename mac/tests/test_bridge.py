@@ -21,7 +21,7 @@ class BridgeTest(unittest.TestCase):
         self.server.devices = companion.Devices(Path(folder.name, "devices.json"))
         self.server.on_pair = None
         self.token = self.server.devices.redeem(self.server.devices.issue().encode(), "Test phone")
-        self.server.deck = bridge.Deck(None, "Terminal", None)
+        self.server.deck = bridge.Deck("Terminal")
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(self.server.server_close)
@@ -391,7 +391,7 @@ class BridgeTest(unittest.TestCase):
 
     @patch.object(bridge, "run")
     def test_single_iterm_client_finds_host_tab_without_setup(self, run):
-        deck = bridge.Deck(None, "iTerm", None)
+        deck = bridge.Deck("iTerm")
         deck.tabs = {"asession": {"id": "asession", "tty": "/dev/test", "client": "42/7"}}
         run.return_value = "$1:@2\n/dev/test\t$1:@1\t42/7"
         with patch.object(deck, "focus_tab", return_value="/dev/test") as focus:

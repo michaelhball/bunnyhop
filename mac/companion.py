@@ -250,8 +250,7 @@ def main():
     os.umask(0o077)
     context, fingerprint = identity(DATA)
     devices = Devices(DATA / "devices.json")
-    deck = Deck(None, "iTerm" if Path("/Applications/iTerm.app").exists() else "Terminal", None,
-                TargetNames(DATA / "names.json"))
+    deck = Deck("iTerm" if Path("/Applications/iTerm.app").exists() else "Terminal", TargetNames(DATA / "names.json"))
     with LANServer(("0.0.0.0", PORT), context, devices, deck) as server:
         server.on_pair = lambda: emit(paired=True, **devices.status())
         threading.Thread(target=server.serve_forever, daemon=True).start()

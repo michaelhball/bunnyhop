@@ -113,7 +113,7 @@ en7: flags=8863<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST>
             path = Path(temp)
             ctx, pin = companion.identity(path)
             devices = companion.Devices(path / "phones")
-            deck = Deck(None, "Terminal", None)
+            deck = Deck("Terminal")
             with LocalPeerServer(("127.0.0.1", 0), ctx, devices, deck) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()

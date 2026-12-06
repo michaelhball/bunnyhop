@@ -43,7 +43,7 @@ class TmuxIntegrationTest(unittest.TestCase):
                     self.assertEqual(binary, "tmux")
                     return original_run("tmux", "-S", socket, *args)
 
-                deck = bridge.Deck(None, "Terminal", None)
+                deck = bridge.Deck("Terminal")
                 with patch.object(bridge, "run", isolated_run), patch.object(deck.mac_apps, "call"), \
                         patch.object(deck.claude, "snapshot", return_value={}):
                     self.assertEqual([w["target"] for w in deck.state()["windows"]], [first, second])
@@ -120,7 +120,7 @@ class TmuxIntegrationTest(unittest.TestCase):
             def isolated_run(binary, *args):
                 return original_run("tmux", "-S", socket, *args) if binary == "tmux" else original_run(binary, *args)
 
-            deck = bridge.Deck(None, "Terminal", None)
+            deck = bridge.Deck("Terminal")
             opened = []
             try:
                 with patch.object(bridge, "run", isolated_run), patch.object(deck.mac_apps, "call"), \
