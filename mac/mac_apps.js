@@ -444,6 +444,26 @@ function slackUnread(owner, app, threads) {
         "Slack’s unread filter is unavailable in this view.");
 }
 
+// Name the pinnable Slack view the window shows: unread threads, unread activity, or To-dos. These views read the
+// same selected states that opening them confirms.
+function slackView(window) {
+    const named = (root, roles, label) => root && findSlackElement(root, roles, node => slackLabel(node) === label);
+    const activity = named(window, slackTabRoles, "Activity");
+    if (activity && slackState(activity) === true) {
+        const group = named(window, ["AXTabGroup"], "Activity");
+        for (const [view, route] of [["Threads", "unread-threads"], ["All", "unread-activity"]]) {
+            const tab = named(group, slackTabRoles, view);
+            if (tab && slackState(tab) === true) {
+                const filter = named(named(window, ["AXToolbar"], view), ["AXCheckBox", "AXSwitch"], "Filter unread messages");
+                return filter && slackState(filter) === true ? route : null;
+            }
+        }
+        return null;
+    }
+    const todos = findSlackElement(window, slackTabRoles, node => /^to[-‑ ]?dos$/i.test(slackLabel(node)));
+    return todos && slackState(todos) === true ? "todos" : null;
+}
+
 function slackNavigation(owner, target) {
     if (!$.AXIsProcessTrusted()) throw Error("Allow bunnyhop in Mac Accessibility settings to use Slack navigation.");
     const app = $.AXUIElementCreateApplication(owner.pid);
@@ -530,7 +550,9 @@ function currentFocus(owner, details) {
                         else if (code) result.chat = ["claude-code", code[1]];
                     } else {
                         const match = /^https:\/\/app\.slack\.com\/client\/(T[A-Z0-9]{2,31})\/([CG][A-Z0-9]{2,31})(?:[/?#]|$)/.exec(url || "");
+                        const view = match ? null : slackView(w);
                         if (match) result.routes.unshift("/slack/channel/" + match[1] + "/" + match[2]);
+                        else if (view) result.routes.unshift("/slack/" + view);
                     }
                 }
             }
