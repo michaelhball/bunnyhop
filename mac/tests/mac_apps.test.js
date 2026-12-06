@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-function fixture(bundle) {
+function fixture(bundle, dictionary = "") {
     // Model the public AX and browser APIs at their boundary, including two
     // windows with identical titles and a title change after discovery.
     const windows = [1, 2].map(n => ({number: n, title: "Untitled", alive: true, tabs: [n * 10, n * 10 + 1], active: n * 10}));
@@ -22,7 +22,11 @@ function fixture(bundle) {
             array(running.filter(app => app.bundleIdentifier === id))},
         NSWorkspace: {sharedWorkspace: {get runningApplications() { return array(running); },
             get frontmostApplication() { return {processIdentifier: foreground}; },
-            URLForApplicationWithBundleIdentifier: () => ({path: null})}},
+            URLForApplicationWithBundleIdentifier: () => ({path: dictionary ? "/Applications/Demo.app" : null})}},
+        NSFileManager: {defaultManager: {contentsOfDirectoryAtPathError: folder =>
+            folder === "/Applications/Demo.app/Contents/Resources" ? ["Info.plist", "scripting.sdef"] : null}},
+        NSString: {stringWithContentsOfFileEncodingError: file =>
+            file === "/Applications/Demo.app/Contents/Resources/scripting.sdef" ? dictionary : null},
         AXIsProcessTrusted: () => trusted, AXUIElementCreateApplication: () => owner,
         AXUIElementSetMessagingTimeout: () => 0, CFEqual: (a, b) => a === b,
         AXUIElementCopyAttributeValue: (element, key, out) => {
@@ -40,7 +44,11 @@ function fixture(bundle) {
         tabIDs: id => get(id).tabs.map(String), titles: id => get(id).tabs.map(() => "Same title"),
         name: id => get(id).title, active: id => String(get(id).active),
         select: (id, index) => { get(id).active = get(id).tabs[index - 1]; },
-        minimized: () => false, raise: id => { focused = Number(id); }, front: () => String(focused)
+        minimized: () => false, raise: id => { focused = Number(id); }, front: () => String(focused),
+        // Safari exposes each tab's address and position, but no tab ID.
+        urls: id => get(id).tabs.map(n => (get(id).pages || {})[n] || "https://example.com/" + n),
+        current: id => get(id).tabs.indexOf(get(id).active) + 1,
+        show: (id, index) => { get(id).active = get(id).tabs[index - 1]; }
     };
     const env = vm.createContext({ObjC: {import() {}, unwrap: v => v}, $, Ref: () => ({})});
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../mac_apps.js"), "utf8"), env);
@@ -123,6 +131,41 @@ test("a bundle pin stays ambiguous while two regular instances are running", () 
     assert.throws(() => f.call("focus"), /app is closed/);
     f.request({op: "focus", app: apps[1].id});
 });
+test("any browser whose scripting dictionary has Chromium tabs offers tab buttons", () => {
+    const chromium = fixture("org.chromium.Chromium", '<class name="tab" code="CrTb">');
+    assert.equal(chromium.call("apps").items[0].browserTabs, true);
+    assert.equal(chromium.call("browserTabs").items.length, 4);
+    const other = fixture("org.example.Reader", '<class name="document" code="docu">');
+    assert.equal(other.call("apps").items[0].browserTabs, undefined);
+    assert.throws(() => other.call("browserTabs"), /does not support browser tab buttons/);
+});
+
+test("Safari tabs follow their address across moves and keep their position after navigation", () => {
+    const bundle = "com.apple.Safari";
+    const f = fixture(bundle);
+    assert.equal(f.call("apps").items[0].browserTabs, true);
+    const list = f.call("browserTabs").items;
+    assert.equal(list.length, 4);
+    assert.match(list[1].id, /^tab_42_123\.000_s1-2-[0-9a-f]{8}$/);
+    const pin = list[1].id;
+    const observe = () => Array.from(f.request({op: "currentFocus", details: [bundle]}).routes);
+    f.windows[0].tabs.reverse(); // The pinned tab moves to the first position.
+    f.call("focus", pin);
+    assert.deepEqual([f.windows[0].active, f.focused()], [11, 1]);
+    assert.ok(observe().includes("/apps/" + bundle + "/browser_42_123.000_1"));
+    f.windows[0].tabs.reverse();
+    f.call("focus", list[0].id);
+    f.call("focus", pin);
+    assert.ok(observe().includes("/apps/" + bundle + "/" + pin));
+    f.windows[0].pages = {11: "https://example.com/elsewhere"}; // The pinned tab navigates.
+    f.call("focus", list[0].id);
+    f.call("focus", pin);
+    assert.equal(f.windows[0].active, 11);
+    assert.ok(!observe().includes("/apps/" + bundle + "/" + pin));
+    f.windows[0].alive = false;
+    assert.throws(() => f.call("focus", pin), /no longer open/);
+});
+
 test("the open-app list refreshes after quit and an existing pin reports closure", () => {
     const f = fixture("com.google.Chrome");
     const window = f.call("windows").items[0].id;

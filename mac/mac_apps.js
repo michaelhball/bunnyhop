@@ -4,8 +4,36 @@ ObjC.import("AppKit");
 ObjC.import("ApplicationServices");
 
 const axWindows = new Map();
-const browsers = new Set(["com.brave.Browser", "com.google.Chrome", "com.microsoft.edgemac"]);
 const text = value => ObjC.unwrap(value) || "";
+// Browsers whose scripting dictionary has Chromium's tab element support tab buttons: Chrome, Brave, Edge,
+// Chromium, Vivaldi, and their beta builds. The common ones skip reading the dictionary.
+const knownBrowsers = new Set(["com.brave.Browser", "com.google.Chrome", "com.microsoft.edgemac"]);
+const scriptedBrowsers = new Map();
+function chromiumTabs(bundle) {
+    if (knownBrowsers.has(bundle)) return true;
+    if (!scriptedBrowsers.has(bundle)) {
+        let found = false;
+        try {
+            const app = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(bundle);
+            const folder = app && text(app.path) ? text(app.path) + "/Contents/Resources" : "";
+            const names = folder ? ObjC.unwrap($.NSFileManager.defaultManager.contentsOfDirectoryAtPathError(folder, null)) : [];
+            found = (names || []).map(text).filter(name => name.endsWith(".sdef")).some(name => text(
+                $.NSString.stringWithContentsOfFileEncodingError(folder + "/" + name, $.NSUTF8StringEncoding, null)
+            ).includes('code="CrTb"'));
+        } catch (_) { /* An app without a readable scripting dictionary has no browser tabs. */ }
+        scriptedBrowsers.set(bundle, found);
+    }
+    return scriptedBrowsers.get(bundle);
+}
+// Safari's tabs have no IDs. A Safari tab button names its window, its position and a hash of its address.
+const SAFARI = "com.apple.Safari";
+const scriptedTabs = bundle => bundle === SAFARI || chromiumTabs(bundle);
+function addressHash(url) {
+    let hash = 0x811c9dc5;  // 32-bit FNV-1a
+    for (const c of url || "") hash = Math.imul(hash ^ c.charCodeAt(0), 0x01000193) >>> 0;
+    return hash.toString(16).padStart(8, "0");
+}
+const safariTabID = (windowID, index, url) => "s" + windowID + "-" + index + "-" + addressHash(url);
 
 const processStarts = new Map();
 function launchStamp(app, pid) {
@@ -63,8 +91,8 @@ function readAX(element, key) {
 }
 
 function windowList(owner) {
-    if (browsers.has(owner.bundle)) {
-        const browser = browserEvents(owner.pid);
+    if (scriptedTabs(owner.bundle)) {
+        const browser = browserEvents(owner.pid, owner.bundle);
         return browser.windowIDs().map(id => ({
             id: "browser_" + owner.instance + "_" + id, name: browser.name(id) || "Untitled window"
         }));
@@ -138,7 +166,7 @@ function openChat(owner, url) {
 function fourCC(code) {
     return Array.from(code).reduce((n, c) => n * 256 + c.charCodeAt(0), 0);
 }
-function browserEvents(pid) {
+function browserEvents(pid, bundle) {
     const ae = $.NSAppleEventDescriptor;
     const type = code => ae.descriptorWithTypeCode(fourCC(code));
     const direct = fourCC("----");
@@ -171,24 +199,43 @@ function browserEvents(pid) {
     const string = descriptor => ObjC.unwrap(descriptor.stringValue);
     const list = descriptor => Array.from({length: Number(descriptor.numberOfItems)},
         (_, index) => string(descriptor.descriptorAtIndex(index + 1)));
-    return {
+    const windows = {
         windowIDs: () => list(get("ID  ", all("cwin"))),
-        tabIDs: id => list(get("ID  ", all("CrTb", window(id)))),
-        titles: id => list(get("pnam", all("CrTb", window(id)))),
         front: () => string(get("ID  ", object("cwin", "indx", ae.descriptorWithInt32(1)))),
-        active: id => string(get("ID  ", property("acTa", window(id)))),
-        select: (id, index) => set("acTI", window(id), ae.descriptorWithInt32(index)),
         name: id => string(get("pnam", window(id))),
         minimized: id => Boolean(get("pmnd", window(id)).booleanValue),
         restore: id => set("pmnd", window(id), ae.descriptorWithBoolean(false)),
         raise: id => set("pidx", window(id), ae.descriptorWithInt32(1))
     };
+    if (bundle === SAFARI) {
+        const tab = (id, index) => object("bTab", "indx", ae.descriptorWithInt32(index), window(id));
+        return Object.assign(windows, {
+            urls: id => list(get("pURL", all("bTab", window(id)))).map(url => url || ""),
+            titles: id => list(get("pnam", all("bTab", window(id)))),
+            current: id => Number(get("pidx", property("cTab", window(id))).int32Value),
+            show: (id, index) => set("cTab", window(id), tab(id, index))
+        });
+    }
+    return Object.assign(windows, {
+        tabIDs: id => list(get("ID  ", all("CrTb", window(id)))),
+        titles: id => list(get("pnam", all("CrTb", window(id)))),
+        active: id => string(get("ID  ", property("acTa", window(id)))),
+        select: (id, index) => set("acTI", window(id), ae.descriptorWithInt32(index))
+    });
 }
 
 function browserTabs(owner) {
-    if (!browsers.has(owner.bundle)) throw Error("This app does not support browser tab buttons.");
-    const items = [], browser = browserEvents(owner.pid);
+    if (!scriptedTabs(owner.bundle)) throw Error("This app does not support browser tab buttons.");
+    const items = [], browser = browserEvents(owner.pid, owner.bundle);
     browser.windowIDs().forEach((windowID, index) => {
+        if (owner.bundle === SAFARI) {
+            const urls = browser.urls(windowID), titles = browser.titles(windowID), confirmed = browser.urls(windowID);
+            if (titles.length !== urls.length || confirmed.join("\n") !== urls.join("\n"))
+                throw Error("The tabs changed while loading. Refresh and try again.");
+            urls.forEach((url, i) => items.push({id: "tab_" + owner.instance + "_" + safariTabID(windowID, i + 1, url),
+                name: titles[i] || "Untitled tab", location: "Window " + (index + 1) + " · Tab " + (i + 1)}));
+            return;
+        }
         const ids = browser.tabIDs(windowID), titles = browser.titles(windowID), confirmed = browser.tabIDs(windowID);
         if (titles.length !== ids.length || confirmed.length !== ids.length || !ids.every((id, i) => id === confirmed[i]))
             throw Error("The tabs changed while loading. Refresh and try again.");
@@ -211,14 +258,38 @@ function raiseBrowserWindow(owner, browser, windowID, tabID) {
     throw Error("macOS couldn’t bring that browser destination forward. Try the button again.");
 }
 
+function focusSafariTab(owner, browser, windows, match) {
+    const [windowID, index, hash] = [match[2], Number(match[3]), match[4]];
+    // The pinned address wins, nearest the pinned position, first in the pinned window. A tab that has since
+    // navigated elsewhere is found by its position alone.
+    const order = windows.includes(windowID) ? [windowID, ...windows.filter(w => w !== windowID)] : windows;
+    let target;
+    for (const w of order) {
+        const found = browser.urls(w).map((url, i) => addressHash(url) === hash ? i + 1 : 0).filter(Boolean);
+        if (found.length) {
+            target = {w, index: found.sort((a, b) => Math.abs(a - index) - Math.abs(b - index))[0]};
+            break;
+        }
+    }
+    if (!target && windows.includes(windowID) && browser.urls(windowID).length >= index) target = {w: windowID, index};
+    if (!target) throw Error("This Safari tab is no longer open. Pin the tab again.");
+    browser.show(target.w, target.index);
+    if (browser.current(target.w) !== target.index) throw Error("The tab moved. Try the button again.");
+    return raiseBrowserWindow(owner, browser, target.w);
+}
+
 function focusWindow(owner, target) {
-    if (browsers.has(owner.bundle)) {
-        const browser = browserEvents(owner.pid), windows = browser.windowIDs();
+    if (scriptedTabs(owner.bundle)) {
+        const browser = browserEvents(owner.pid, owner.bundle), windows = browser.windowIDs();
+        const safari = /^tab_([0-9]+_[0-9.]+)_s([0-9]+)-([0-9]+)-([0-9a-f]{8})$/.exec(target);
+        if (owner.bundle === SAFARI && safari && safari[1] === owner.instance) {
+            return focusSafariTab(owner, browser, windows, safari);
+        }
         const match = /^(browser|tab)_([0-9]+_[0-9.]+)_([0-9]+)$/.exec(target);
         if (match && match[2] === owner.instance) {
             const id = match[3];
             if (match[1] === "browser" && windows.includes(id)) return raiseBrowserWindow(owner, browser, id);
-            if (match[1] === "tab") {
+            if (match[1] === "tab" && owner.bundle !== SAFARI) {
                 for (const w of windows) {
                     const index = browser.tabIDs(w).indexOf(id);
                     if (index < 0) continue;
@@ -412,11 +483,16 @@ function currentFocus(owner, details) {
     const result = {routes: [base]};
     if (!details.includes(owner.bundle) && !details.includes("process_" + owner.instance)) return result;
     try {
-        if (browsers.has(owner.bundle)) {
-            const browser = browserEvents(owner.pid), w = browser.front();
+        if (scriptedTabs(owner.bundle)) {
+            const browser = browserEvents(owner.pid, owner.bundle), w = browser.front();
             const prefix = owner.instance + "_";
             result.routes.unshift(base + "/browser_" + prefix + w);
-            result.routes.unshift(base + "/tab_" + prefix + browser.active(w));
+            if (owner.bundle === SAFARI) {
+                const index = browser.current(w);
+                result.routes.unshift(base + "/tab_" + prefix + safariTabID(w, index, browser.urls(w)[index - 1]));
+            } else {
+                result.routes.unshift(base + "/tab_" + prefix + browser.active(w));
+            }
         } else if (owner.bundle === "com.googlecode.iterm2") {
             const session = Application(owner.pid).currentWindow.currentSession;
             result.routes.unshift("/tab/" + session.id());
@@ -501,7 +577,7 @@ function handleRequest(request) {
         return {items: apps.map(({id, name, bundle}) => {
             const item = {id, name, running: true};
             if (id === "com.tinyspeck.slackmacgap") item.slackActivity = true;
-            if (browsers.has(bundle)) item.browserTabs = true;
+            if (scriptedTabs(bundle)) item.browserTabs = true;
             return item;
         })};
     }
