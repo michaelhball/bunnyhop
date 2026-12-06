@@ -294,7 +294,7 @@ def run():
             pins = [{k: row[k] for k in ("pinRoute", "name", "agentStatus", "agent") if k in row} for row in [*windows, play]]
             if selected not in keys or not selected:
                 return {"focusRoutes": list(foreground) if focus else [], "windows": [], "pinWindows": pins, "needsTmuxClient": True, "notice": "Choose a tmux session."}
-            return {"focusRoutes": list(foreground) if focus else [], "dictationControl": True, "windows": windows if selected == work_key else [play], "pinWindows": pins,
+            return {"focusRoutes": list(foreground) if focus else [], "windows": windows if selected == work_key else [play], "pinWindows": pins,
                     "sessionKey": selected, "notice": ""}
         deck.state.side_effect = state
         deck.action_lock = threading.Lock()

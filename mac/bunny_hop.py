@@ -406,7 +406,7 @@ class Deck:
         return self.with_former_routes(routes, self.tmux_windows(fresh_for=5) if self.names.keys("window:") else [])
 
     def state(self, source=None, session="auto", focus=None):
-        response = {"windows": [], "pinWindows": [], "notice": "", "dictationControl": True}
+        response = {"windows": [], "pinWindows": [], "notice": ""}
         tty_in_focus = None
         if focus is not None:
             response["focusRoutes"], tty_in_focus = self.foreground(focus)
@@ -434,9 +434,7 @@ class Deck:
                 response.update(notice=str(exc), needsTmuxClient=True)
             sessions = {c.session_id for c in clients.values() if SESSION_KEY.fullmatch(c.session_key)}
             windows = self.read_windows(rows, selected.target if selected else None, sessions)
-            response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "claudeStatus", "agentStatus", "agent",
-                                                                 "program")
-                                       if k in w}
+            response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "agentStatus", "agent", "program") if k in w}
                                       for w in windows if "pinRoute" in w]
             # Buttons pinned before a tmux restart show the window that has their names now.
             pins = {pin["pinRoute"]: pin for pin in response["pinWindows"]}
@@ -498,9 +496,8 @@ class Deck:
         activity = self.claude.snapshot(terminals)
         programs = self.programs.snapshot(window_ttys.values())
         for item in windows:
-            # Phones that predate the agent field read Claude Code's status from claudeStatus.
             if status := activity.get(window_panes.get(item["target"])):
-                item.update(claudeStatus=status, agentStatus=status, agent="claude")
+                item.update(agentStatus=status, agent="claude")
             elif status := codex.get(item["target"]):
                 item.update(agentStatus=status, agent="codex")
             elif status := openers.get(item["target"]):
@@ -790,7 +787,6 @@ class Handler(BaseHTTPRequestHandler):
                 openers = opencode_ids(self.headers.get_all("X-Bunny-Hop-OpenCode", []))
                 if details:
                     state = self.server.deck.state(source, session or "auto", focus=details.split(","))
-                    state["focusPolling"] = True
                 else:
                     state = self.server.deck.state(source, session or "auto")
                 # Phones compare this with the companion version they need and ask for an update when it is older.

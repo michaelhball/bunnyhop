@@ -263,7 +263,7 @@ class BridgeTest(unittest.TestCase):
                                                                  ("41-100", "%2"): "waiting"}) as snapshot:
             windows = deck.state("chosen")["windows"]
         self.assertEqual([(w["name"], w["active"]) for w in windows], [("One", True)])
-        self.assertEqual(windows[0]["claudeStatus"], "idle")
+        self.assertEqual((windows[0]["agentStatus"], windows[0]["agent"]), ("idle", "claude"))
         snapshot.assert_called_once_with({"/dev/tty1": ("41-100", "%1")})
 
     @patch.object(bridge, "run")
@@ -278,10 +278,9 @@ class BridgeTest(unittest.TestCase):
         with patch.object(deck.claude, "snapshot", return_value={("41-100", "%5"): "waiting"}), \
              patch.object(deck.programs, "snapshot", return_value={"/dev/p4": "python3", "/dev/p5": "x"}) as programs:
             status = deck.state(None, "41-100/$1")
-        agents = [(w["name"], w.get("agentStatus"), w.get("agent"), w.get("claudeStatus")) for w in status["windows"]]
-        self.assertEqual(agents, [("api", "busy", "codex", None), ("web", "waiting", "codex", None),
-                                  ("docs", "idle", "codex", None), ("shell", "busy", "program", None),
-                                  ("claude", "waiting", "claude", "waiting")])
+        agents = [(w["name"], w.get("agentStatus"), w.get("agent")) for w in status["windows"]]
+        self.assertEqual(agents, [("api", "busy", "codex"), ("web", "waiting", "codex"), ("docs", "idle", "codex"),
+                                  ("shell", "busy", "program"), ("claude", "waiting", "claude")])
         self.assertEqual(sorted(programs.call_args.args[0]), ["/dev/p1", "/dev/p2", "/dev/p3", "/dev/p4", "/dev/p5"])
         self.assertEqual(status["pinWindows"][1], {"pinRoute": "/tmux/41-100/$1:@2", "name": "web",
                                                    "agentStatus": "waiting", "agent": "codex"})
@@ -355,8 +354,8 @@ class BridgeTest(unittest.TestCase):
                 self.assertEqual(status.get("sessionKey"), key if target else None)
                 self.assertEqual(bool(status.get("needsTmuxClient")), target is None)
                 self.assertEqual(status["pinWindows"], [{"pinRoute": "/tmux/41-100/$1:@1", "name": "Same"},
-                                 {"pinRoute": "/tmux/41-100/$2:@2", "name": "Same", "claudeStatus": "busy",
-                                  "agentStatus": "busy", "agent": "claude"}])
+                                 {"pinRoute": "/tmux/41-100/$2:@2", "name": "Same", "agentStatus": "busy",
+                                  "agent": "claude"}])
             self.assertEqual((run.call_count, snapshot.call_count), (4, 4))
 
     def test_ambiguous_clients_require_a_matching_tab_and_actions_reject_another_session(self):

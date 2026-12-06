@@ -708,7 +708,6 @@ function handleRequest(request) {
     if (request.op === "apps") {
         return {items: apps.map(({id, name, bundle}) => {
             const item = {id, name, running: true};
-            if (id === "com.tinyspeck.slackmacgap") item.slackActivity = true;
             if (scriptedTabs(bundle)) item.browserTabs = true;
             return item;
         })};

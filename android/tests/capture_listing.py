@@ -191,7 +191,7 @@ def run():
     deck.action_lock = threading.Lock()
     # The fixture's buttons never date from before a restart.
     deck.follow_restart.side_effect = lambda path, source, session: (path, source, session)
-    deck.state.return_value = dict(windows=rows, pinWindows=rows, sessionKey=SESSION, dictationControl=True, notice="")
+    deck.state.return_value = dict(windows=rows, pinWindows=rows, sessionKey=SESSION, notice="")
     deck.mac_target.side_effect = mac_target
     deck.mac_apps.call.side_effect = lambda request: icons[request["app"]]
     deck.codex.snapshot.side_effect = lambda wanted: {key: state for key, state in CODEX_STATES.items()
