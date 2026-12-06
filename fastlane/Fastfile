@@ -38,17 +38,12 @@ platform :android do
     UI.user_error!("A newer Android version is already on internal testing.") if published.any? { |other| other > code }
     if published.include?(code)
       UI.success("android-v#{version} is already available on internal testing.")
-    else
-      # The bundle and its release notes go up in their own Play edit, so a listing that Play refuses
-      # cannot hold back the app.
-      upload_to_play_store(track: "internal", release_status: "completed",
-                           aab: File.expand_path(options.fetch(:bundle), ROOT), skip_upload_apk: true,
-                           skip_upload_metadata: true, skip_upload_images: true, skip_upload_screenshots: true)
+      next
     end
-    # The listing's text, icon, feature graphic, and screenshots go up in a second edit, on every run, so a
-    # rerun of a published version retries a listing that Play refused. Images upload only when they changed.
-    # fastlane looks up the release with this version code on the internal track before it uploads a listing.
-    upload_to_play_store(track: "internal", version_code: code, skip_upload_apk: true, skip_upload_aab: true,
-                         skip_upload_changelogs: true, sync_image_upload: true)
+    # The listing's text, icon, feature graphic, and screenshots go up in the same Play edit as the bundle,
+    # so a listing that Play rejects also stops the release. Images upload only when they changed.
+    upload_to_play_store(track: "internal", release_status: "completed",
+                         aab: File.expand_path(options.fetch(:bundle), ROOT),
+                         skip_upload_apk: true, sync_image_upload: true)
   end
 end
