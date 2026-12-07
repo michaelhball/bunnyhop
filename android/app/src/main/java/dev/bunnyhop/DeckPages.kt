@@ -146,13 +146,12 @@ class DeckPages(private val prefs: SharedPreferences) {
             pins(page).put(entry); save()
         }
     }
-    fun updateWindowNames(windows: List<JSONObject>): Boolean {
-        val names = windows.filter { it.has("pinRoute") && it.has("name") }
-            .associate { it.string("pinRoute") to it.string("name") }
+    /** Give each tmux button the name the Mac reports for its window, by pin route. */
+    fun updateWindowNames(names: Map<String, String>): Boolean {
         var changed = false
         for (page in 0 until count) for (entry in pins(page).objects()) {
-            val name = names[entry.string("route")] ?: continue
-            if (name != entry.string("label")) { entry.put("label", name); changed = true }
+            val name = names[entry.string("route")]
+            if (!name.isNullOrEmpty() && name != entry.string("label")) { entry.put("label", name); changed = true }
         }
         if (changed) save()
         return changed

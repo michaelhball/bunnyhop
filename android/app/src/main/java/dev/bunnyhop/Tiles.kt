@@ -8,7 +8,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
-import org.json.JSONObject
 
 /** A deck button: a card that reads as a button to accessibility services. */
 internal open class Tile(context: Context) : LinearLayout(context) {
@@ -48,6 +47,8 @@ internal open class ActivityTile(context: Context, private var provider: String)
         }
         describe()
     }
+    /** Show the agent of a window or tab, or no status for none. */
+    fun showAgent(agent: Agent?) = showActivity(agent?.status, agent?.name ?: "Claude")
     private fun describe() {
         contentDescription = description + (activity?.let { ", $provider " + it.label } ?: "")
     }
@@ -75,10 +76,10 @@ internal class WindowTile(context: Context, val target: String) : TmuxTile(conte
         private set
     var name = ""
         private set
-    fun update(window: JSONObject) {
-        pinRoute = window.string("pinRoute")
-        name = window.string("name")
-        bind(name, window.string("detail"))
-        showActivity(agentStatus(window), agentName(window))
+    fun update(window: TmuxWindow) {
+        pinRoute = window.pinRoute
+        name = window.name
+        bind(name, window.detail)
+        showAgent(window.agent)
     }
 }

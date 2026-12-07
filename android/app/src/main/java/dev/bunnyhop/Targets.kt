@@ -43,17 +43,6 @@ enum class AgentStatus(val label: String, val color: Int) {
     }
 }
 
-/** The status the Mac reports for a tmux window. */
-fun agentStatus(window: JSONObject?) = AgentStatus.parse(window?.string("agentStatus").orEmpty())
-
-/** Who works in a window or tab. A program other than an agent is named by its command, such as python3. */
-fun agentName(window: JSONObject?) = when (window?.string("agent")) {
-    "codex" -> "Codex"
-    "opencode" -> "OpenCode"
-    "program" -> window.string("program").ifEmpty { "Program" }
-    else -> "Claude"
-}
-
 fun tabLabel(tab: JSONObject) = tab.string("name") + " · " + tab.string("location")
 
 /** An iTerm tab that shows tmux, named by its session and its place, such as "work · Window 1 · Tab 2". */

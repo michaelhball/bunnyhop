@@ -111,7 +111,7 @@ class DeckPagesTest {
 
     @Test fun buttonsTakeTheNamesTheMacReportsForTheirWindows() {
         val deck = workPage()
-        val reply = listOf(JSONObject().put("pinRoute", editor).put("name", "server"), JSONObject().put("name", "stray"))
+        val reply = mapOf(editor to "server", notes to "")
         assertTrue(deck.updateWindowNames(reply))
         assertEquals(listOf("Notes", "Board", "server"), deck.labels(0))
         assertFalse(deck.updateWindowNames(reply))

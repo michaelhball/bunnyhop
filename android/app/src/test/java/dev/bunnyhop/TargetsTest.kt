@@ -37,14 +37,13 @@ class TargetsTest {
     }
 
     @Test fun windowsShowTheStatusAndAgentTheMacReports() {
-        val window = JSONObject().put("agentStatus", "waiting").put("agent", "codex")
-        assertEquals(AgentStatus.WAITING, agentStatus(window))
-        assertEquals("Codex", agentName(window))
-        assertEquals("Claude", agentName(JSONObject().put("agentStatus", "busy")))
-        assertEquals("python3", agentName(JSONObject().put("agent", "program").put("program", "python3")))
-        assertEquals("Program", agentName(JSONObject().put("agent", "program")))
-        assertNull(agentStatus(JSONObject().put("agentStatus", "sleeping")))
-        assertNull(agentStatus(null))
+        fun agent(json: JSONObject?) = Agent.of(json, "agentStatus")
+        assertEquals(Agent("Codex", AgentStatus.WAITING), agent(JSONObject().put("agentStatus", "waiting").put("agent", "codex")))
+        assertEquals(Agent("Claude", AgentStatus.BUSY), agent(JSONObject().put("agentStatus", "busy")))
+        assertEquals("python3", agent(JSONObject().put("agent", "program").put("program", "python3")).name)
+        assertEquals("Program", agent(JSONObject().put("agent", "program")).name)
+        assertNull(agent(JSONObject().put("agentStatus", "sleeping")).status)
+        assertEquals(Agent("Claude", null), agent(null))
     }
 
     @Test fun tmuxTabsAreNamedBySessionAndPlace() {

@@ -52,7 +52,9 @@ class DeckActivity : Activity() {
     private var sending = false
     private var generation = 0
     private var revision = 0L
-    private var previous = ""
+    /** The last state reply whose windows the page shows, and the last reply of all. */
+    private var previous: MacState? = null
+    private var latest: MacState? = null
     private var actionNotice = ""
     private var tmuxNotice = ""
     /** A button whose target is being picked again: its page, place, route, and name. */
@@ -92,17 +94,12 @@ class DeckActivity : Activity() {
     private lateinit var pageContent: LinearLayout
     private lateinit var grid: LinearLayout
     private var pinTiles: List<Tile> = emptyList()
-    private var pinState: Map<String, JSONObject> = emptyMap()
     private val windowTiles = mutableMapOf<String, WindowTile>()
     private val pinnedWindows = mutableMapOf<String, TmuxTile>()
     private val pinnedChats = mutableMapOf<String, ActivityTile>()
     private val pinnedSessions = mutableMapOf<String, ActivityTile>()
     private val pinnedTabs = mutableMapOf<String, ActivityTile>()
     private val pinnedOpenCode = mutableMapOf<String, ActivityTile>()
-    private var chatStates: JSONObject? = null
-    private var sessionStates: JSONObject? = null
-    private var tabStates: JSONObject? = null
-    private var openCodeStates: JSONObject? = null
     private lateinit var dictation: Dictation
     private var columns = 1
 
@@ -405,7 +402,7 @@ class DeckActivity : Activity() {
     }
 
     private fun resetPageState() {
-        revision++; previous = ""; tmuxNotice = ""; actionNotice = ""; macNotice = ""; needsClient = false
+        revision++; previous = null; tmuxNotice = ""; actionNotice = ""; macNotice = ""; needsClient = false
         focusRoutes = emptyList()
         windowTiles.clear()
     }
@@ -512,22 +509,12 @@ class DeckActivity : Activity() {
     }
 
     private fun updatePinnedActivity() {
-        for ((id, tile) in pinnedChats) {
-            tile.showActivity(AgentStatus.parse(chatStates?.string(id).orEmpty()))
-        }
-        for ((id, tile) in pinnedSessions) {
-            tile.showActivity(AgentStatus.parse(sessionStates?.string(id).orEmpty()))
-        }
-        for ((id, tile) in pinnedOpenCode) {
-            tile.showActivity(AgentStatus.parse(openCodeStates?.string(id).orEmpty()))
-        }
-        for ((id, tile) in pinnedTabs) {
-            val tab = tabStates?.optJSONObject(id)
-            tile.showActivity(AgentStatus.parse(tab?.string("status").orEmpty()), agentName(tab))
-        }
-        for ((route, tile) in pinnedWindows) {
-            tile.showActivity(agentStatus(pinState[route]), agentName(pinState[route]))
-        }
+        val state = latest
+        for ((id, tile) in pinnedChats) tile.showActivity(state?.codex?.get(id))
+        for ((id, tile) in pinnedSessions) tile.showActivity(state?.claudeCode?.get(id))
+        for ((id, tile) in pinnedOpenCode) tile.showActivity(state?.openCode?.get(id))
+        for ((id, tile) in pinnedTabs) tile.showAgent(state?.tabs?.get(id))
+        for ((route, tile) in pinnedWindows) tile.showAgent(state?.pinWindows?.get(route)?.agent)
     }
 
     private fun tryFirstHop(entry: JSONObject) {
@@ -748,15 +735,13 @@ class DeckActivity : Activity() {
 
     private fun chooseTmuxWindow(target: Int, selected: TmuxSource) {
         load("/state", selected) { data ->
-            val windows = data.getJSONArray("windows").objects()
-            if (windows.isEmpty()) {
-                message("tmux windows", data.string("notice").ifEmpty { "No tmux windows are available." })
+            val state = MacState(data)
+            if (state.windows.isEmpty()) {
+                message("tmux windows", state.notice.ifEmpty { "No tmux windows are available." })
                 return@load
             }
-            menu("Choose tmux window", windows.map { window ->
-                (window.string("name") + " · " + window.string("detail")) to {
-                    add(target, window.string("name"), "tmux window", window.string("pinRoute"), selected.tabId)
-                }
+            menu("Choose tmux window", state.windows.map { window ->
+                (window.name + " · " + window.detail) to { add(target, window.name, "tmux window", window.pinRoute, selected.tabId) }
             })
         }
     }
@@ -1042,7 +1027,7 @@ class DeckActivity : Activity() {
             }
         }
     }
-    private fun useConnection(connection: MacConnection?, state: JSONObject? = null) {
+    private fun useConnection(connection: MacConnection?, state: MacState? = null) {
         discovery.stop(); discoverAfter = 0
         if (connection?.fingerprint != mac?.fingerprint) { missedHop = false; networkChanged = false }
         dictation.abandon()
@@ -1054,7 +1039,7 @@ class DeckActivity : Activity() {
             return
         }
         mac = connection
-        resetPageState(); pinState = emptyMap(); controls(false)
+        resetPageState(); latest = null; controls(false)
         setup.text = if (mac == null) "Pair Mac" else "Settings"
         notice(""); renderPins()
         if (state == null) refreshState() else { render(state); schedule(1500) }
@@ -1104,7 +1089,7 @@ class DeckActivity : Activity() {
                 val result = runCatching {
                     val candidate = original.atAddress(address)
                     val state = candidate.request("/state", source = selected.tabId, tmuxSession = selected.sessionKey.ifEmpty { "auto" })
-                    Triple(candidate, state, candidate.encryptedPairing())
+                    Triple(candidate, MacState(state), candidate.encryptedPairing())
                 }
                 val verified = result.getOrNull()
                 if (verified != null) {
@@ -1178,8 +1163,7 @@ class DeckActivity : Activity() {
                 if (visible && generation == session) {
                     if (failure != null) discardPending()
                     if (failure == null && command.name != null && command.route.startsWith("/tmux/")) {
-                        val renamed = JSONObject().put("pinRoute", command.route.removeSuffix("/rename")).put("name", command.name)
-                        if (deck.updateWindowNames(listOf(renamed))) renderPins()
+                        if (deck.updateWindowNames(mapOf(command.route.removeSuffix("/rename") to command.name))) renderPins()
                     }
                     // The Mac reports 410 when a button's tab, window, or session is gone.
                     val gone = failure is MacError && failure.status == 410 && command.finished == null && command.name == null
@@ -1211,10 +1195,10 @@ class DeckActivity : Activity() {
             .map(::routeApp).filter(String::isNotEmpty).forEach(focusApps::add)
         reader.execute {
             val result = runCatching {
-                connection.request("/state", source = selected.tabId,
+                MacState(connection.request("/state", source = selected.tabId,
                     tmuxSession = selected.sessionKey.ifEmpty { "auto" }, codexIDs = chats,
                     claudeCodeIDs = sessions, tabIDs = tabs, openCodeIDs = openCodeSessions,
-                    focusApps = focusApps.toList())
+                    focusApps = focusApps.toList()))
             }
             ui.post {
                 reading = false
@@ -1234,50 +1218,36 @@ class DeckActivity : Activity() {
             }
         }
     }
-    private fun render(data: JSONObject) {
+    private fun render(state: MacState) {
         networkChanged = false
         if (!connected) {
             discovery.stop(); discoverAfter = 0
             if (missedHop) { actionNotice = "Reconnected. Tap your button again."; missedHop = false }
         }
-        macNotice = if (MacVersion.isCurrent(data.string("macVersion"))) ""
+        macNotice = if (MacVersion.isCurrent(state.macVersion)) ""
             else "Update bunnyhop on your Mac to version ${MacVersion.REQUIRED} or later."
-        tmuxNotice = data.string("notice")
-        needsClient = data.optBoolean("needsTmuxClient")
-        val list = data.getJSONArray("windows")
-        val pinWindows = data.getJSONArray("pinWindows")
-        val reportedKey = data.string("sessionKey")
-        val focus = data.optJSONArray("focusRoutes")
-        focusRoutes = if (focus == null) emptyList() else (0 until focus.length()).map(focus::optString)
+        tmuxNotice = state.notice
+        needsClient = state.needsClient
+        focusRoutes = state.focusRoutes
         updateFocus()
-        chatStates = data.optJSONObject("codexActivity")
-        sessionStates = data.optJSONObject("claudeCodeActivity")
-        tabStates = data.optJSONObject("tabActivity")
-        openCodeStates = data.optJSONObject("openCodeActivity")
-        val snapshot = list.toString() + pinWindows.toString() + reportedKey
-        if (previous != snapshot) {
-            previous = snapshot
-            val entries = list.objects()
+        latest = state
+        if (!state.sameWindows(previous)) {
+            previous = state
             // The Mac decides which tmux session a live page shows. After tmux or iTerm restarts it follows the
             // page's session to its new key and to the iTerm tab that shows it, so the page keeps what it reports.
             if (deck.live(page)) {
-                deck.setSource(page, source.copy(tabId = data.string("sourceTab").ifEmpty { source.tabId },
-                                                 sessionKey = reportedKey.ifEmpty { source.sessionKey }))
+                deck.setSource(page, source.copy(tabId = state.sourceTab.ifEmpty { source.tabId },
+                                                 sessionKey = state.sessionKey.ifEmpty { source.sessionKey }))
             }
-            val targets = entries.map { it.string("target") }
+            val targets = state.windows.map { it.target }
             val changed = windowTiles.keys.toList() != targets ||
-                entries.any { windowTiles[it.string("target")]?.pinRoute != it.string("pinRoute") }
-            val tiles = entries.map { window ->
-                val target = window.string("target")
-                (windowTiles[target] ?: windowTile(target)).apply { update(window) }
-            }
+                state.windows.any { windowTiles[it.target]?.pinRoute != it.pinRoute }
+            val tiles = state.windows.map { window -> (windowTiles[window.target] ?: windowTile(window.target)).apply { update(window) } }
             if (changed) {
                 windowTiles.clear(); tiles.associateByTo(windowTiles) { it.target }
                 if (deck.live(page)) layoutPageTiles()
             }
-            val metadata = pinWindows.objects()
-            pinState = metadata.associateBy { it.string("pinRoute") }
-            if (deck.updateWindowNames(metadata)) renderPins()
+            if (deck.updateWindowNames(state.pinWindows.mapValues { it.value.name })) renderPins()
         }
         updatePinnedActivity()
         if (deck.live(page) && windowTiles.isEmpty()) {
@@ -1302,12 +1272,8 @@ class DeckActivity : Activity() {
         val changed = connected != enabled
         if (!enabled && connected) {
             dictation.abandon()
-            previous = ""
-            pinState = emptyMap()
-            chatStates = null
-            sessionStates = null
-            tabStates = null
-            openCodeStates = null
+            previous = null
+            latest = null
             windowTiles.values.forEach { it.showActivity(null) }
             updatePinnedActivity()
         }

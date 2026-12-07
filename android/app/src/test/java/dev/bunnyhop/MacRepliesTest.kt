@@ -16,33 +16,34 @@ class MacRepliesTest {
     private fun status(name: String) = replies.getJSONObject(name).getInt("status")
 
     @Test fun aLivePageShowsItsSessionsWindowsAndTheirAgents() {
-        val state = reply("state")
-        val windows = state.getJSONArray("windows").objects()
-        assertEquals(listOf("editor", "api", "review", "tests"), windows.map { it.string("name") })
-        assertEquals("work · window 0 · zsh", windows[0].string("detail"))
-        assertEquals(listOf(null, AgentStatus.WAITING, AgentStatus.WAITING, AgentStatus.BUSY), windows.map(::agentStatus))
-        assertEquals(listOf("Codex", "python3"), windows.drop(2).map(::agentName))
-        assertEquals(setOf(state.string("sessionKey")), windows.map { sessionKey(it.string("pinRoute")) }.toSet())
-        assertEquals(5, state.getJSONArray("pinWindows").length())
-        assertEquals("/tmux/42-100/\$0:@1", state.getJSONArray("focusRoutes").getString(0))
-        assertTrue(MacVersion.isCurrent(state.string("macVersion")))
-        assertFalse(state.optBoolean("needsTmuxClient"))
+        val state = MacState(reply("state"))
+        assertEquals(listOf("editor", "api", "review", "tests"), state.windows.map { it.name })
+        assertEquals("work · window 0 · zsh", state.windows[0].detail)
+        assertEquals(listOf(null, AgentStatus.WAITING, AgentStatus.WAITING, AgentStatus.BUSY), state.windows.map { it.agent.status })
+        assertEquals(listOf("Codex", "python3"), state.windows.drop(2).map { it.agent.name })
+        assertEquals(setOf(state.sessionKey), state.windows.map { sessionKey(it.pinRoute) }.toSet())
+        assertEquals(5, state.pinWindows.size)
+        assertEquals("editor", state.pinWindows.getValue("/tmux/42-100/\$0:@1").name)
+        assertEquals(listOf("/tmux/42-100/\$0:@1"), state.focusRoutes)
+        assertTrue(MacVersion.isCurrent(state.macVersion))
+        assertFalse(state.needsClient)
+        assertTrue(state.sameWindows(MacState(reply("state"))))
+        assertFalse(state.sameWindows(MacState(reply("chooseSession"))))
     }
 
     @Test fun buttonsShowTheirChatsSessionsAndTabsStatus() {
-        val state = reply("state")
-        assertEquals("busy", state.getJSONObject("codexActivity").string("cccccccc-1111-4111-8111-0123456789ab"))
-        assertEquals("waiting", state.getJSONObject("claudeCodeActivity").string("dddddddd-2222-4222-8222-0123456789ab"))
-        assertEquals("idle", state.getJSONObject("openCodeActivity").string("ses_Op3nC0deOp3nC0deOp3nC0deAb"))
-        val tab = state.getJSONObject("tabActivity").getJSONObject("aaaaaaaa-0000-4000-8000-000000000003")
-        assertEquals(AgentStatus.BUSY to "python3", AgentStatus.parse(tab.string("status")) to agentName(tab))
+        val state = MacState(reply("state"))
+        assertEquals(AgentStatus.BUSY, state.codex["cccccccc-1111-4111-8111-0123456789ab"])
+        assertEquals(AgentStatus.WAITING, state.claudeCode["dddddddd-2222-4222-8222-0123456789ab"])
+        assertEquals(AgentStatus.IDLE, state.openCode["ses_Op3nC0deOp3nC0deOp3nC0deAb"])
+        assertEquals(Agent("python3", AgentStatus.BUSY), state.tabs["aaaaaaaa-0000-4000-8000-000000000003"])
     }
 
     @Test fun aPageWithoutASessionAsksForOne() {
-        val state = reply("chooseSession")
-        assertTrue(state.optBoolean("needsTmuxClient"))
-        assertEquals(0, state.getJSONArray("windows").length())
-        assertTrue(state.string("notice").isNotEmpty())
+        val state = MacState(reply("chooseSession"))
+        assertTrue(state.needsClient)
+        assertTrue(state.windows.isEmpty())
+        assertTrue(state.notice.isNotEmpty())
     }
 
     @Test fun iTermTabsNameTheirTmuxSessions() {
