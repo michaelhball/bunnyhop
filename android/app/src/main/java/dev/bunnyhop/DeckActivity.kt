@@ -43,11 +43,6 @@ import kotlin.math.roundToInt
 private const val claudeCodeChoice = "Choose a Claude Code session…"
 
 class DeckActivity : Activity() {
-    private val paper = Color.rgb(25, 22, 30)
-    private val card = Color.rgb(54, 46, 60)
-    private val wine by lazy { getColor(R.color.hop_wine) }
-    private val cream by lazy { getColor(R.color.hop_cream) }
-    private val muted = Color.rgb(207, 193, 208)
     private val prefs by lazy { getSharedPreferences("DeckActivity", MODE_PRIVATE) }
     private val deckPrefs by lazy { layoutPreferences(mac?.fingerprint) }
     private val deck by lazy { DeckPages(deckPrefs) }
@@ -116,22 +111,6 @@ class DeckActivity : Activity() {
     private var openCodeStates: JSONObject? = null
     private lateinit var dictate: Button
     private var columns = 1
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
-    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    private fun label(value: String, size: Int, color: Int = Color.WHITE) = TextView(this).apply {
-        text = value; textSize = size.toFloat(); setTextColor(color)
-    }
-    private fun background(color: Int, radius: Int = 12) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(radius).toFloat()
-    }
-    private fun button(value: String, color: Int = card, click: () -> Unit) = Button(this).apply {
-        text = value; isAllCaps = false; setTextColor(if (color == wine) cream else Color.WHITE)
-        minWidth = 0; minimumWidth = 0
-        setPadding(dp(13), dp(6), dp(13), dp(6))
-        background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), background(color), null)
-        setOnClickListener { click() }
-    }
-    private fun params(w: Int = -1, h: Int = -2) = LinearLayout.LayoutParams(w, h)
 
     private fun layoutPreferences(fingerprint: String?): SharedPreferences {
         val first = prefs.getString("firstDeckMac", null)
@@ -481,10 +460,6 @@ class DeckActivity : Activity() {
             isFocusable = true
         }
         override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
-    }
-
-    private fun tileTitle() = label("", 18).apply {
-        setTypeface(typeface, Typeface.BOLD); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
     }
 
     private open inner class ActivityTile(private var provider: String) : Tile() {
