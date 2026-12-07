@@ -198,7 +198,9 @@ final class DeckUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertEqual(field.value as? String, "Notes draft")
         XCUIDevice.shared.orientation = .portrait
+        XCTAssertEqual(field.value as? String, "Notes draft")
         app.buttons["Cancel"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "Cancel should close the rename editor.")
         try exerciseChatAndDictation(app)
         app.buttons["setup"].tap()
         app.buttons["Disconnect"].tap()
