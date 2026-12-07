@@ -84,7 +84,7 @@ struct ConnectionSettings: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Disconnect", role: .destructive) {
                     do { try store.forget(); showPair = true }
-                    catch { problem = error.localizedDescription }
+                    catch { problem = describe(error) }
                 }
             } message: { Text("Your pages and buttons stay on this device for this Mac. To pair again, disconnect in the Mac menu bar and show a new pairing code.") }
             .onAppear {
@@ -98,14 +98,14 @@ struct ConnectionSettings: View {
     private func preview(_ text: String) {
         pasting = false; raw = ""; problem = ""; invite = nil
         do { invite = try PairingInvite.parse(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        catch { problem = error.localizedDescription }
+        catch { problem = describe(error) }
     }
     private func establish(_ invite: PairingInvite) {
         guard !pairing else { return }
         pairing = true; problem = ""
         Task {
             do { try await store.pair(invite); self.invite = nil; dismiss() }
-            catch { problem = error.localizedDescription }
+            catch { problem = describe(error) }
             pairing = false
         }
     }

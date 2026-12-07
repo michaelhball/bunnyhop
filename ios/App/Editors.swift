@@ -43,7 +43,7 @@ struct NameEditor: View {
         saving = true; problem = ""
         Task {
             do { try await save(value) }
-            catch { problem = error.localizedDescription; focused = true }
+            catch { problem = describe(error); focused = true }
             saving = false
         }
     }

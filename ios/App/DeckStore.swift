@@ -36,7 +36,7 @@ final class DeckStore: ObservableObject {
             guard let self else { return }
             if case .failure(let failure) = result {
                 if self.recording == token { self.clearRecording() }
-                if self.active { self.actionNotice = failure.localizedDescription }
+                if self.active { self.actionNotice = describe(failure) }
             } else if self.recording == token { self.scheduleKeep(token) }
         }
     }
@@ -46,7 +46,7 @@ final class DeckStore: ObservableObject {
             guard let self, self.recording == token, self.active else { return }
             self.enqueue("/mic/\(token)/keep", source: nil, name: nil) { [weak self] result in
                 guard let self, self.recording == token else { return }
-                if case .failure(let problem) = result { self.clearRecording(); self.actionNotice = problem.localizedDescription }
+                if case .failure(let problem) = result { self.clearRecording(); self.actionNotice = describe(problem) }
                 else { self.scheduleKeep(token) }
             }
         }
@@ -87,7 +87,7 @@ final class DeckStore: ObservableObject {
         do {
             mac = try MacConnection.saved()
             host = mac?.host
-        } catch { connectionNotice = error.localizedDescription }
+        } catch { connectionNotice = describe(error) }
         openDeck(for: mac?.identityFingerprint)
     }
 
@@ -217,7 +217,7 @@ final class DeckStore: ObservableObject {
     }
     private func revoked() {
         do { try forget(); connectionNotice = "Disconnected by your Mac. Pair again to reconnect." }
-        catch { replace(nil); connectionNotice = error.localizedDescription }
+        catch { replace(nil); connectionNotice = describe(error) }
     }
     private func restartPoll() {
         revision += 1; let version = revision
@@ -245,7 +245,7 @@ final class DeckStore: ObservableObject {
                     if (error as? MacHTTPError)?.status == 401 { self.revoked(); return }
                     self.awaitingFocus = nil
                     self.abandonDictation(); self.connected = false
-                    self.connectionNotice = self.connectionMessage(error)
+                    self.connectionNotice = describe(error)
                     if self.nextDiscovery <= Date(), !(error is MacHTTPError) {
                         self.nextDiscovery = Date().addingTimeInterval(30)
                         do {
@@ -268,16 +268,6 @@ final class DeckStore: ObservableObject {
                 do { try await Task.sleep(nanoseconds: delay) }
                 catch { return }
             }
-        }
-    }
-    private func connectionMessage(_ error: Error) -> String {
-        guard let error = error as? URLError else { return error.localizedDescription }
-        switch error.code {
-        case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet, .timedOut:
-            return "Mac unavailable. Check your local Wi-Fi and that your VPN allows local connections."
-        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate:
-            return "Couldn’t verify the Mac’s certificate. Check its address or scan a fresh pairing code."
-        default: return error.localizedDescription
         }
     }
     private var focusApps: [String] {
@@ -407,9 +397,9 @@ final class DeckStore: ObservableObject {
                    let page = self.layout.pages.first(where: { $0.pins.contains { $0.id == pinID } }),
                    let pin = page.pins.first(where: { $0.id == pinID }) {
                     self.actionNotice = ""
-                    self.missingTarget = MissingTarget(page: page.id, pin: pin, problem: failure.localizedDescription)
+                    self.missingTarget = MissingTarget(page: page.id, pin: pin, problem: describe(failure))
                 } else {
-                    self.actionNotice = failure.localizedDescription
+                    self.actionNotice = describe(failure)
                 }
             case .success where guided && self.layout.firstHop?.pinID == pinID:
                 self.edit { $0.firstHop = nil }
@@ -467,7 +457,7 @@ final class DeckStore: ObservableObject {
                 clearQueue()
                 command.finish(.failure(error))
                 if (error as? MacHTTPError)?.status == 401 { revoked() }
-                if !(error is MacHTTPError) { connected = false; connectionNotice = connectionMessage(error) }
+                if !(error is MacHTTPError) { connected = false; connectionNotice = describe(error) }
                 return
             }
         }

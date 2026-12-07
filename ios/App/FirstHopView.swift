@@ -109,7 +109,7 @@ private struct FirstButtonForm: View {
                 if selected == nil { store.editFirstHop { $0.appID = nil } }
             } catch {
                 guard !Task.isCancelled else { return }
-                problem = error.localizedDescription
+                problem = describe(error)
             }
             loading = false
         }

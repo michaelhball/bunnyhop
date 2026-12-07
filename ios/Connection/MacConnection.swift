@@ -228,3 +228,14 @@ final class MacConnection {
     }
 }
 
+/// The text a person sees for a failed Mac request.
+func describe(_ error: Error) -> String {
+    guard let error = error as? URLError else { return error.localizedDescription }
+    switch error.code {
+    case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet, .timedOut:
+        return "Mac unavailable. Check your local Wi-Fi and that your VPN allows local connections."
+    case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate:
+        return "Couldn’t verify the Mac’s certificate. Check its address or scan a fresh pairing code."
+    default: return error.localizedDescription
+    }
+}

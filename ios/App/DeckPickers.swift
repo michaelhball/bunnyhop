@@ -74,7 +74,7 @@ private struct RemoteList<Row: Identifiable, Content: View, Extra: View>: View {
             rows = result
         } catch {
             guard !Task.isCancelled, generation == id else { return }
-            rows = []; problem = error.localizedDescription
+            rows = []; problem = describe(error)
         }
         loading = false
     }
@@ -356,7 +356,7 @@ private struct MacAppTargets: View {
                       route.range(of: #"^/slack/channel/T[A-Z0-9]{2,31}/[CG][A-Z0-9]{2,31}$"#, options: .regularExpression) != nil
                 else { throw DeckFailure("Open a channel in Slack and try again.") }
                 edit(DraftPin(initial: result["name"] as? String ?? "Slack channel", kind: "Slack channel", route: route))
-            } catch { problem = error.localizedDescription }
+            } catch { problem = describe(error) }
         }
     }
     private func clipboard(_ kind: String) -> some View {
@@ -371,7 +371,7 @@ private struct MacAppTargets: View {
                             throw DeckFailure("Copy a link to this app’s chat on your Mac first.")
                         }
                         edit(DraftPin(initial: app.name + " chat", kind: app.name + " chat", route: "/chat/" + kind + "/" + id))
-                    } catch { problem = error.localizedDescription }
+                    } catch { problem = describe(error) }
                 }
             }.disabled(readingLink)
             if !problem.isEmpty { Text(problem).foregroundColor(.orange) }

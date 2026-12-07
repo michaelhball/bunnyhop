@@ -87,6 +87,14 @@ final class ConnectionTests: XCTestCase {
         }
     }
 
+    func testFailedRequestsReadAsWhatAPersonCanDo() {
+        XCTAssertEqual(describe(URLError(.timedOut)),
+                       "Mac unavailable. Check your local Wi-Fi and that your VPN allows local connections.")
+        XCTAssertEqual(describe(URLError(.serverCertificateUntrusted)),
+                       "Couldn’t verify the Mac’s certificate. Check its address or scan a fresh pairing code.")
+        XCTAssertEqual(describe(MacHTTPError(status: 410, errorDescription: "The tmux window is gone.")), "The tmux window is gone.")
+    }
+
     // Public, self-signed test certificate. No private key is part of the fixture.
     private let certificate = """
 MIICwjCCAaoCCQCdNYRjiTr/SjANBgkqhkiG9w0BAQsFADAjMSEwHwYDVQQDDBhidW5ueS1ob3At
