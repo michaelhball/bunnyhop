@@ -6,10 +6,11 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /**
- * A button tap, a window rename, or a dictation request for the Mac. A rename carries the new name. A command
- * with a finished callback reports its outcome there, as null or a problem, rather than on the page.
+ * A button tap, a window rename, or a dictation request for the Mac. A tmux window's command names the iTerm tab
+ * that shows the window's session, or "". A rename carries the new name. A command with a finished callback reports
+ * its outcome there, as null or a problem, rather than on the page.
  */
-internal data class Command(val route: String, val source: TmuxSource, val name: String?, val finished: ((String?) -> Unit)?)
+internal data class Command(val route: String, val sourceTab: String, val name: String?, val finished: ((String?) -> Unit)?)
 
 /**
  * Sends commands to the Mac one at a time, in the order they were made, off the UI thread. A rename checks that
@@ -57,7 +58,7 @@ internal class CommandQueue(
         worker.execute {
             val result = runCatching {
                 val body = command.name?.let { JSONObject().put("name", it) }
-                val reply = connection.request(command.route, true, command.source.tabId, body, tmuxSession = command.source.sessionKey)
+                val reply = connection.request(command.route, true, command.sourceTab, body)
                 // The Mac replies to a rename with the name tmux kept.
                 if (command.name != null && reply.string("name") != command.name) {
                     throw MacError("Couldn’t confirm the window name on your Mac. Try again.", 409)

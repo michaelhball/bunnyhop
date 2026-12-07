@@ -23,6 +23,7 @@ import android.view.WindowManager
 import android.widget.*
 import android.text.TextUtils
 import com.google.zxing.client.android.Intents
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -39,14 +40,14 @@ class DeckActivity : Activity() {
     private var page = 0
     private var visible = false
     private var connected = false
-    private var reading = false
     private var pairingMac = false
     private val finder by lazy { MacFinder(this) }
     private var generation = 0
-    private var revision = 0L
-    /** The last state reply whose windows the page shows, and the last reply of all. */
+    /** The last state whose windows the page shows, the last state of all, and a state that arrived while a tap was
+     *  on its way to the Mac. */
     private var previous: MacState? = null
     private var latest: MacState? = null
+    private var waiting: MacState? = null
     private var actionNotice = ""
     private var tmuxNotice = ""
     private val picker by lazy {
@@ -58,15 +59,14 @@ class DeckActivity : Activity() {
     private var needsClient = false
     private lateinit var clientPrompt: LinearLayout
     private lateinit var clientMessage: TextView
-    private val queue = CommandQueue({ mac }, ::commandDone) { schedule(0) }
+    private val queue = CommandQueue({ mac }, ::commandDone) { waiting?.let { waiting = null; render(it) } }
     private val icons by lazy { AppIcons(java.io.File(cacheDir, "app-icons")) }
-    private val reader = Executors.newSingleThreadExecutor()
     private val config = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private val localNetwork by lazy { LocalNetworkMonitor(getSystemService(ConnectivityManager::class.java), ui, ::onLocalNetworkChanged) }
+    private val stream = StateStream(ui, ::streamed, ::streamFailed)
     private var networkChanged = false
     private var missedHop = false
-    private val refresh = Runnable { refreshState() }
     private lateinit var setup: Button
     private lateinit var brandIcon: ImageView
     private lateinit var guide: FirstHopGuide
@@ -83,11 +83,8 @@ class DeckActivity : Activity() {
     private lateinit var grid: LinearLayout
     private var pinTiles: List<Tile> = emptyList()
     private val windowTiles = mutableMapOf<String, WindowTile>()
-    private val pinnedWindows = mutableMapOf<String, TmuxTile>()
-    private val pinnedChats = mutableMapOf<String, ActivityTile>()
-    private val pinnedSessions = mutableMapOf<String, ActivityTile>()
-    private val pinnedTabs = mutableMapOf<String, ActivityTile>()
-    private val pinnedOpenCode = mutableMapOf<String, ActivityTile>()
+    /** The page's buttons that show an agent's or chat's status, by route. */
+    private val activityTiles = mutableMapOf<String, ActivityTile>()
     private lateinit var dictation: Dictation
     private var columns = 1
 
@@ -160,7 +157,7 @@ class DeckActivity : Activity() {
             notice("Looking for your Mac…", true)
             retry.isEnabled = false
             mac?.let(::findMac)
-            schedule(0)
+            watch(restart = true)
         }
         statusRow.addView(retry, params(-2, dp(48)).apply { marginStart = dp(8) })
         root.addView(statusRow, params().apply { topMargin = dp(6) })
@@ -252,13 +249,15 @@ class DeckActivity : Activity() {
         nav.addView(newPage, params(if (page < 0) -2 else dp(48), dp(48)))
         renderPins()
         guide.update()
-        if (refreshPage) schedule(0)
     }
 
+    /** Forget what the Mac reported for the page, and end its stream. renderPins opens the next one, whose first line
+     *  carries the whole state again. */
     private fun resetPageState() {
-        revision++; previous = null; tmuxNotice = ""; actionNotice = ""; macNotice = ""; needsClient = false
+        previous = null; waiting = null; tmuxNotice = ""; actionNotice = ""; macNotice = ""; needsClient = false
         focusRoutes = emptyList()
         windowTiles.clear()
+        stream.stop()
     }
     private inner class PageSurface : FrameLayout(this@DeckActivity) {
         private var startX = 0f
@@ -299,7 +298,7 @@ class DeckActivity : Activity() {
     }
 
     private fun renderPins() {
-        pinnedWindows.clear(); pinnedChats.clear(); pinnedSessions.clear(); pinnedTabs.clear(); pinnedOpenCode.clear()
+        activityTiles.clear()
         pinTiles = if (page < 0) emptyList() else deck.pins(page).objects().mapIndexed { index, entry ->
             val route = entry.string("route")
             val name = entry.string("label")
@@ -327,7 +326,7 @@ class DeckActivity : Activity() {
             val app = routeApp(route)
             if (tile is TmuxTile) {
                 tile.bind(name, kind)
-                pinnedWindows[route] = tile
+                activityTiles[route] = tile
             } else if (app.isNotEmpty()) {
                 val icon = ImageView(this).apply {
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -338,12 +337,7 @@ class DeckActivity : Activity() {
                 val title = tileTitle().apply { text = name }
                 val labels = if (tile is ActivityTile && (chatID ?: sessionID ?: tabID ?: openCodeID) != null) {
                     tile.describeAs("$name, $kind")
-                    when {
-                        chatID != null -> pinnedChats[chatID] = tile
-                        sessionID != null -> pinnedSessions[sessionID] = tile
-                        tabID != null -> pinnedTabs[tabID] = tile
-                        openCodeID != null -> pinnedOpenCode[openCodeID] = tile
-                    }
+                    activityTiles[route] = tile
                     column().apply { addView(title); addView(tile.activityLabel) }
                 } else title
                 tile.addView(labels, params(0, -2).apply { weight = 1f })
@@ -360,15 +354,15 @@ class DeckActivity : Activity() {
         }
         layoutPageTiles()
         updatePinnedActivity()
+        watch()
     }
 
     private fun updatePinnedActivity() {
         val state = latest
-        for ((id, tile) in pinnedChats) tile.showActivity(state?.codex?.get(id))
-        for ((id, tile) in pinnedSessions) tile.showActivity(state?.claudeCode?.get(id))
-        for ((id, tile) in pinnedOpenCode) tile.showActivity(state?.openCode?.get(id))
-        for ((id, tile) in pinnedTabs) tile.showAgent(state?.tabs?.get(id))
-        for ((route, tile) in pinnedWindows) tile.showAgent(state?.pinWindows?.get(route)?.agent)
+        for ((route, tile) in activityTiles) {
+            val agent = state?.agent(route)
+            if (agent != null) tile.showAgent(agent) else tile.showActivity(state?.status(route))
+        }
     }
 
     private fun tryFirstHop(entry: JSONObject) {
@@ -639,6 +633,7 @@ class DeckActivity : Activity() {
     private fun pair(pairing: Pairing) {
         if (pairingMac) return
         pairingMac = true
+        watch()
         interrupt(); finder.stop()
         val progress = AlertDialog.Builder(this).setMessage("Pairing with your Mac…").setCancelable(false).show()
         config.execute {
@@ -650,13 +645,13 @@ class DeckActivity : Activity() {
                     result.fold(::useConnection) {
                         // The dialog names only the kind of failure. The log keeps the exact cause for tests.
                         Log.w("bunnyhop", "Pairing failed", it)
-                        message("Pairing failed", errorText(it)); schedule(0)
+                        message("Pairing failed", errorText(it)); watch()
                     }
                 }
             }
         }
     }
-    private fun useConnection(connection: MacConnection?, state: MacState? = null) {
+    private fun useConnection(connection: MacConnection?) {
         finder.reset()
         if (connection?.fingerprint != mac?.fingerprint) { missedHop = false; networkChanged = false }
         dictation.abandon()
@@ -671,7 +666,6 @@ class DeckActivity : Activity() {
         resetPageState(); latest = null; controls(false)
         setup.text = if (mac == null) "Pair Mac" else "Settings"
         notice(""); renderPins()
-        if (state == null) refreshState() else { render(state); schedule(1500) }
     }
 
     private fun findMac(connection: MacConnection) = finder.discover(connection) { addresses -> checkAddresses(connection, addresses) }
@@ -682,7 +676,7 @@ class DeckActivity : Activity() {
         if (!initial) networkChanged = true
         if (!visible) return
         if (initial) {
-            if (!connected) schedule(0)
+            if (!connected) watch(restart = true)
             return
         }
         interrupt()
@@ -690,7 +684,7 @@ class DeckActivity : Activity() {
         controls(false)
         offlineNotice("Looking for your Mac…")
         findMac(connection)
-        schedule(0)
+        watch(restart = true)
     }
 
     private fun offlineNotice(detail: String) {
@@ -711,7 +705,7 @@ class DeckActivity : Activity() {
             when (search) {
                 is MacSearch.Found -> if (current) {
                     prefs.edit().putString("pairedMac", search.pairing).apply()
-                    useConnection(search.connection, search.state.takeIf { selected == source })
+                    useConnection(search.connection)
                     finished?.invoke(null)
                 } else finished?.invoke("The connection changed. Open Connection details again.")
                 MacSearch.Revoked -> {
@@ -744,14 +738,12 @@ class DeckActivity : Activity() {
                     missedHop = true
                     offlineNotice("Looking for your Mac…")
                     findMac(connection)
-                    schedule(0)
+                    watch(restart = true)
                 }
             }
             return
         }
-        val scoped = if (route.startsWith("/tmux/")) targetSource.copy(sessionKey = sessionKey(route)) else TmuxSource()
-        revision++; ui.removeCallbacks(refresh)
-        queue.add(Command(route, scoped, name, finished))
+        queue.add(Command(route, if (route.startsWith("/tmux/")) targetSource.tabId else "", name, finished))
     }
     /** Show on the page what a tap or rename did. */
     private fun commandDone(command: Command, failure: Throwable?) {
@@ -764,47 +756,32 @@ class DeckActivity : Activity() {
         notice(actionNotice)
         if (gone) offerPickAgain(command.route, errorText(failure!!))
     }
-    private fun schedule(delay: Long) {
-        ui.removeCallbacks(refresh)
-        if (visible && mac != null) ui.postDelayed(refresh, delay)
+    /** Keep the Mac's stream open for the page on screen while the deck is visible and paired. */
+    private fun watch(restart: Boolean = false) {
+        val connection = mac
+        if (!visible || connection == null || pairingMac) stream.stop()
+        else stream.follow(connection, subscription(), restart)
     }
-    private fun refreshState() {
-        val connection = mac ?: return
-        if (!visible || reading || queue.sending || pairingMac) return
-        reading = true
-        val session = generation; val version = revision; val selected = source
-        val chats = pinnedChats.keys.toList()
-        val sessions = pinnedSessions.keys.toList()
-        val tabs = pinnedTabs.keys.toList()
-        val openCodeSessions = pinnedOpenCode.keys.toList()
-        val focusApps = mutableSetOf("app")
-        if (deck.live(page)) focusApps.add("com.googlecode.iterm2")
-        visibleRoutes.filter { !it.startsWith("/apps/") || it.count { c -> c == '/' } >= 3 }
-            .map(::routeApp).filter(String::isNotEmpty).forEach(focusApps::add)
-        reader.execute {
-            val result = runCatching {
-                MacState(connection.request("/state", source = selected.tabId,
-                    tmuxSession = selected.sessionKey.ifEmpty { "auto" }, codexIDs = chats,
-                    claudeCodeIDs = sessions, tabIDs = tabs, openCodeIDs = openCodeSessions,
-                    focusApps = focusApps.toList()))
-            }
-            ui.post {
-                reading = false
-                if (!visible || queue.sending) return@post
-                if (session != generation || version != revision) { schedule(0); return@post }
-                result.fold(::render) {
-                    if (it is MacError && it.status == 401) {
-                        forgetRevokedMac()
-                    } else {
-                        controls(false)
-                        offlineNotice(errorText(it))
-                        findMac(connection)
-                    }
-                }
-                // Buttons on screen show the Mac's focus outline and activity, so they follow it closely.
-                schedule(if (result.isSuccess && (deck.live(page) || visibleRoutes.isNotEmpty())) 350 else 1500)
-            }
-        }
+    /** The page the Mac's stream reports: a live page's iTerm tab and tmux session, and the routes of its buttons. */
+    private fun subscription(): JSONObject {
+        val routes = if (page < 0) emptyList() else deck.pins(page).objects().map { it.string("route") }
+        return JSONObject().put("source", source.tabId).put("session", source.sessionKey.ifEmpty { "auto" })
+            .put("live", deck.live(page)).put("routes", JSONArray(routes.distinct().take(96)))
+    }
+    private fun streamed(state: MacState) {
+        if (!visible) return
+        // A tap on its way to the Mac changes what the next state shows, so the page waits for that state.
+        if (queue.sending) { waiting = state; return }
+        waiting = null
+        render(state)
+    }
+    private fun streamFailed(failure: Throwable) {
+        if (!visible) return
+        waiting = null
+        if (failure is MacError && failure.status == 401) { forgetRevokedMac(); return }
+        controls(false)
+        offlineNotice(errorText(failure))
+        mac?.let(::findMac)
     }
     private fun render(state: MacState) {
         networkChanged = false
@@ -826,6 +803,7 @@ class DeckActivity : Activity() {
             if (deck.live(page)) {
                 deck.setSource(page, source.copy(tabId = state.sourceTab.ifEmpty { source.tabId },
                                                  sessionKey = state.sessionKey.ifEmpty { source.sessionKey }))
+                watch()
             }
             val targets = state.windows.map { it.target }
             val changed = windowTiles.keys.toList() != targets ||
@@ -835,7 +813,7 @@ class DeckActivity : Activity() {
                 windowTiles.clear(); tiles.associateByTo(windowTiles) { it.target }
                 if (deck.live(page)) layoutPageTiles()
             }
-            if (deck.updateWindowNames(state.pinWindows.mapValues { it.value.name })) renderPins()
+            if (deck.updateWindowNames(state.windowNames)) renderPins()
         }
         updatePinnedActivity()
         if (deck.live(page) && windowTiles.isEmpty()) {
@@ -886,7 +864,7 @@ class DeckActivity : Activity() {
             offlineNotice("Connecting to your Mac…")
         }
         if (connected) guide.reloadApps()
-        refreshState()
+        watch(restart = true)
     }
     override fun onPause() {
         visible = false
@@ -896,8 +874,8 @@ class DeckActivity : Activity() {
         // Dictation stops its recording on the Mac first. Interrupting a waiting renewal would end the recording on
         // the phone only.
         interrupt()
-        ui.removeCallbacks(refresh)
+        stream.stop()
         super.onPause()
     }
-    override fun onDestroy() { localNetwork.stop(); icons.close(); queue.shutdown(); finder.shutdown(); reader.shutdownNow(); config.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { localNetwork.stop(); icons.close(); queue.shutdown(); finder.shutdown(); stream.shutdown(); config.shutdownNow(); super.onDestroy() }
 }

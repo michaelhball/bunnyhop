@@ -22,11 +22,11 @@ from mac.iterm_focus import MissingTarget
 class PairingHandler(companion.LANHandler):
     def reply(self, status, value):
         super().reply(status, value)
-        if self.path == "/state" and status == 200:
+        if status == 200:
             # The HTTP server creates one handler per accepted TLS socket.
-            if getattr(self, "served_state", False):
-                self.server.reused_state_socket.set()
-            self.served_state = True
+            if getattr(self, "served", False):
+                self.server.reused_socket.set()
+            self.served = True
 
     def do_GET(self):
         if self.path == "/state" and self.server.unavailable:
@@ -36,16 +36,49 @@ class PairingHandler(companion.LANHandler):
     def do_POST(self):
         if self.path == "/pair":
             self.server.negotiated = self.connection.version(), self.connection.cipher()[0]
+        if self.path == "/stream" and self.server.unavailable:
+            self.close_connection = True
+            return self.reply(503, {"error": "Test Mac unavailable"})
         super().do_POST()
+
+    def serve_stream(self, subscription):
+        self.server.streamed.set()
+        with self.server.lock:
+            self.server.streams.add(self.connection)
+        try:
+            super().serve_stream(subscription)
+        finally:
+            with self.server.lock:
+                self.server.streams.discard(self.connection)
 
 class EmulatorLANServer(companion.LANServer):
     def __init__(self, address, context, devices, deck):
         super().__init__(address, context, devices, deck)
         self.RequestHandlerClass = PairingHandler
-        # Set when the phone sends a second state request over one TLS connection.
-        self.reused_state_socket = threading.Event()
-        self.unavailable = False   # answer state requests with 503, as a Mac that is unreachable
+        # Set when the phone sends a second request over one TLS connection, and when it opens a stream.
+        self.reused_socket = threading.Event()
+        self.streamed = threading.Event()
+        self.lock = threading.Lock()
+        self.streams = set()       # the sockets of the open streams
+        self._unavailable = False
         self.negotiated = None     # the TLS version and cipher of the last pairing
+
+    @property
+    def unavailable(self):
+        """Whether the Mac answers state requests and streams with 503 and has ended the open streams, as a Mac
+        that is unreachable."""
+        return self._unavailable
+
+    @unavailable.setter
+    def unavailable(self, value):
+        self._unavailable = value
+        if value:
+            with self.lock:
+                for connection in list(self.streams):
+                    try:
+                        connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
 
     def verify_request(self, request, address):
         # QEMU opens the connection on the runner itself. Accept only the local
@@ -257,10 +290,11 @@ def verify_changed_mac_address(original, context, devices, deck):
                 save_text(old, new)
                 wait_for_text("Connected to Mac")
                 if new == address:
+                    moved.streamed.clear()
                     stop_app()
                     adb("shell", "am", "start", "-n", DECK)
                     wait_for_text("Connected to Mac")
-                    assert moved.reused_state_socket.wait(12), "The phone did not keep the new Mac address"
+                    assert moved.streamed.wait(12), "The phone did not keep the new Mac address"
                     original.unavailable = False
         finally:
             original.unavailable = False
@@ -377,7 +411,7 @@ def run():
             tap("Launch", hold=True)
             tap("Delete page")
             tap("Delete")
-            assert server.reused_state_socket.wait(12), "Authenticated polls opened separate TLS connections"
+            assert server.reused_socket.wait(12), "Authenticated requests opened separate TLS connections"
             version, cipher = server.negotiated
             assert version == "TLSv1.3", version
             tap("Settings")

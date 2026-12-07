@@ -156,9 +156,36 @@ class MacConnection private constructor(private val url: String, private val tok
     }
 
     fun request(path: String, post: Boolean = false, source: String = "", body: JSONObject? = null,
-                tmuxSession: String = "", codexIDs: List<String> = emptyList(), claudeCodeIDs: List<String> = emptyList(),
-                tabIDs: List<String> = emptyList(), openCodeIDs: List<String> = emptyList(),
-                focusApps: List<String> = emptyList()): JSONObject {
+                tmuxSession: String = ""): JSONObject {
+        val conn = open(path, post, source, body, tmuxSession, if (!post && path.startsWith("/apps/")) 50000 else 8000)
+        try {
+            val status = conn.responseCode
+            cipherSuite = conn.cipherSuite
+            val stream = if (status == 200) conn.inputStream else conn.errorStream
+            val result = stream?.use { readReply(it, conn.contentLengthLong) }
+                ?: throw MacError("Mac returned HTTP $status", status)
+            if (status != 200) throw MacError(result.optString("error", "Mac returned HTTP $status"), status)
+            return result
+        } catch (e: Exception) { conn.disconnect(); throw e }
+    }
+
+    /** Open the Mac's stream for the page a subscription names: the page's iTerm tab and tmux session, whether it is
+     *  live, and its buttons' routes. The Mac sends a line at least every 5 seconds, so 12 silent seconds fail it. */
+    fun stream(subscription: JSONObject): MacStream {
+        val conn = open("/stream", true, "", subscription, "", 12000)
+        try {
+            val status = conn.responseCode
+            cipherSuite = conn.cipherSuite
+            if (status != 200) {
+                val result = conn.errorStream?.use { readReply(it, conn.contentLengthLong) }
+                throw MacError(result?.optString("error").orEmpty().ifEmpty { "Mac returned HTTP $status" }, status)
+            }
+            return MacStream(conn)
+        } catch (e: Exception) { conn.disconnect(); throw e }
+    }
+
+    private fun open(path: String, post: Boolean, source: String, body: JSONObject?, tmuxSession: String,
+                     readTimeout: Int): HttpsURLConnection {
         require(Pairing.canContactOnLan(host)) { "Connect to the Mac’s local network and retry." }
         require(path.length <= 1024 && path.startsWith("/") && !path.contains("//") &&
             !path.contains("..") && path.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "/-.@\$_:" }) {
@@ -170,35 +197,17 @@ class MacConnection private constructor(private val url: String, private val tok
             // TLS authenticates the exact leaf certificate from the locally scanned QR.
             conn.hostnameVerifier = hostnameVerifier
             conn.connectTimeout = 3000
-            conn.readTimeout = if (!post && path.startsWith("/apps/")) 50000 else 8000
+            conn.readTimeout = readTimeout
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("Authorization", (if (path == "/pair") "Pair " else "Bearer ") + token)
-            if (path == "/pair" || path == "/state") {
+            // The Mac lists each paired phone under the name these headers carry.
+            if (path == "/pair" || path == "/stream") {
                 val model = android.os.Build.MODEL.filter { it in ' '..'~' }.take(64)
                 val name = runCatching { Settings.Global.getString(resolver, Settings.Global.DEVICE_NAME) }
                     .getOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.take(64) ?: model
                 conn.setRequestProperty("X-Bunny-Hop-Model", if (name.all { it in ' '..'~' }) name else model)
                 conn.setRequestProperty("X-Bunny-Hop-Device-Name", Base64.encodeToString(name.toByteArray(Charsets.UTF_8),
                     Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))
-            }
-            if (path == "/state" && focusApps.isNotEmpty()) {
-                val apps = focusApps.filter { it.matches(Regex("[a-zA-Z0-9._-]{1,255}")) }.joinToString(",")
-                conn.setRequestProperty("X-Bunny-Hop-Focus", if (apps.length <= 4096) apps else "app")
-            }
-            if (path == "/state" && codexIDs.isNotEmpty()) {
-                conn.setRequestProperty("X-Bunny-Hop-Codex", if (codexIDs.size > 96) "all" else codexIDs.joinToString(","))
-            }
-            if (path == "/state" && claudeCodeIDs.isNotEmpty()) {
-                conn.setRequestProperty("X-Bunny-Hop-Claude-Code",
-                    if (claudeCodeIDs.size > 96) "all" else claudeCodeIDs.joinToString(","))
-            }
-            // The Mac reports iTerm tabs only by ID, so a page with more tabs reports its first 96.
-            if (path == "/state" && openCodeIDs.isNotEmpty()) {
-                conn.setRequestProperty("X-Bunny-Hop-OpenCode",
-                    if (openCodeIDs.size > 96) "all" else openCodeIDs.joinToString(","))
-            }
-            if (path == "/state" && tabIDs.isNotEmpty()) {
-                conn.setRequestProperty("X-Bunny-Hop-Tabs", tabIDs.take(96).joinToString(","))
             }
             if (source.isNotEmpty()) conn.setRequestProperty("X-Bunny-Hop-Source", source)
             if (tmuxSession.isNotEmpty()) conn.setRequestProperty("X-Bunny-Hop-Session", tmuxSession)
@@ -210,13 +219,7 @@ class MacConnection private constructor(private val url: String, private val tok
                 conn.setFixedLengthStreamingMode(bytes?.size ?: 0)
                 conn.outputStream.use { if (bytes != null) it.write(bytes) }
             }
-            val status = conn.responseCode
-            cipherSuite = conn.cipherSuite
-            val stream = if (status == 200) conn.inputStream else conn.errorStream
-            val result = stream?.use { readReply(it, conn.contentLengthLong) }
-                ?: throw MacError("Mac returned HTTP $status", status)
-            if (status != 200) throw MacError(result.optString("error", "Mac returned HTTP $status"), status)
-            return result
+            return conn
         } catch (e: Exception) { conn.disconnect(); throw e }
     }
 
@@ -263,4 +266,14 @@ class MacConnection private constructor(private val url: String, private val tok
             }.getOrNull()
         }
     }
+}
+
+/** The Mac's stream for one page: the full state on the first line, then one change per line. */
+class MacStream internal constructor(private val conn: HttpsURLConnection) : java.io.Closeable {
+    private val lines = conn.inputStream.bufferedReader(Charsets.UTF_8)
+
+    /** Return the next line from the Mac. Throw when the stream ends or fails, or after close(). */
+    fun next(): JSONObject = JSONObject(lines.readLine() ?: throw IOException("The Mac ended the stream."))
+
+    override fun close() = conn.disconnect()
 }

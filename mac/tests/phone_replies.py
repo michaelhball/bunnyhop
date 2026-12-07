@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from mac import api
+from mac import api, stream
 from mac.tests.stand_in import Client, StandIn, Window
 
 FIXTURE = Path(__file__).parent / "fixtures/mac_replies.json"
@@ -93,6 +93,23 @@ def replies():
                                        "X-Bunny-Hop-OpenCode": OPENCODE})
         ask("chooseSession", "GET", "/state", {"X-Bunny-Hop-Session": "auto"})
         ask("focus", "GET", "/focus", {"X-Bunny-Hop-Focus": FOCUS})
+        # A stream's first line, and the line after Claude Code in the api window starts working.
+        page = {"source": WORK_TAB, "session": "42-100/$0", "live": True,
+                "routes": ["/tmux/42-100/$0:@2", "/tmux/42-100/$1:@5", f"/chat/codex/{CHAT}",
+                           f"/chat/claude-code/{SESSION}", f"/chat/opencode/{OPENCODE}", f"/tab/{LOGS_TAB}",
+                           "/apps/com.apple.Notes"]}
+        subscription = stream.Subscription.parse(page)
+        first = stream.snapshot(mac.deck, subscription)
+        mac.window_status["@2"] = "busy"
+        change = stream.changes(first, stream.snapshot(mac.deck, subscription))
+        mac.window_status["@2"] = "waiting"
+        result["stream"] = {"request": {"method": "POST", "path": "/stream", "headers": {}, "body": page},
+                            "status": 200, "reply": [{"macVersion": api.MAC_VERSION, **first}, change]}
+        # A live page that has no tmux session yet.
+        unset = {"live": True}
+        result["streamChooseSession"] = {
+            "request": {"method": "POST", "path": "/stream", "headers": {}, "body": unset}, "status": 200,
+            "reply": [{"macVersion": api.MAC_VERSION, **stream.snapshot(mac.deck, stream.Subscription.parse(unset))}]}
         ask("hop", "POST", "/tmux/42-100/$0:@2", work)
         ask("rename", "POST", "/tmux/42-100/$0:@1/rename", {**work, "Content-Type": "application/json"},
             {"name": "server"})

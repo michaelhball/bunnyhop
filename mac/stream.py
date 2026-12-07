@@ -18,7 +18,7 @@ STATE_EVERY = 1.5
 TAP_FOCUS_EVERY = 0.09
 TAP_FOCUS_FOR = 2.0
 # A stream with nothing new sends an empty object this often, so the phone can tell the Mac is still there.
-HEARTBEAT_EVERY = 10.0
+HEARTBEAT_EVERY = 5.0
 MAX_BUTTONS = 96
 
 

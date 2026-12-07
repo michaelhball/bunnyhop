@@ -9,7 +9,7 @@ import java.util.concurrent.Executors
 /** What the finder learned at the addresses it checked for the paired Mac. */
 internal sealed interface MacSearch {
     /** The paired Mac answered at a new address, with the page's state and the encrypted pairing to store. */
-    class Found(val connection: MacConnection, val state: MacState, val pairing: String) : MacSearch
+    class Found(val connection: MacConnection, val pairing: String) : MacSearch
     /** The Mac refused the phone's token, because a person disconnected the phone on the Mac. */
     object Revoked : MacSearch
     /** No address answered as the paired Mac, for the reason given. */
@@ -50,8 +50,8 @@ internal class MacFinder(context: Context) {
             for (address in addresses) {
                 val result = runCatching {
                     val candidate = original.atAddress(address)
-                    val state = candidate.request("/state", source = selected.tabId, tmuxSession = selected.sessionKey.ifEmpty { "auto" })
-                    MacSearch.Found(candidate, MacState(state), candidate.encryptedPairing())
+                    candidate.request("/state", source = selected.tabId, tmuxSession = selected.sessionKey.ifEmpty { "auto" })
+                    MacSearch.Found(candidate, candidate.encryptedPairing())
                 }
                 val failure = result.exceptionOrNull()
                 outcome = when {

@@ -203,6 +203,176 @@
    ]
   }
  },
+ "stream": {
+  "request": {
+   "method": "POST",
+   "path": "/stream",
+   "headers": {},
+   "body": {
+    "source": "AAAAAAAA-0000-4000-8000-000000000001",
+    "session": "42-100/$0",
+    "live": true,
+    "routes": [
+     "/tmux/42-100/$0:@2",
+     "/tmux/42-100/$1:@5",
+     "/chat/codex/cccccccc-1111-4111-8111-0123456789ab",
+     "/chat/claude-code/dddddddd-2222-4222-8222-0123456789ab",
+     "/chat/opencode/ses_Op3nC0deOp3nC0deOp3nC0deAb",
+     "/tab/AAAAAAAA-0000-4000-8000-000000000003",
+     "/apps/com.apple.Notes"
+    ]
+   }
+  },
+  "status": 200,
+  "reply": [
+   {
+    "macVersion": "1.0.0",
+    "page": {
+     "windows": [
+      {
+       "target": "$0:@1",
+       "name": "editor",
+       "detail": "work · window 0 · zsh",
+       "active": true,
+       "pinRoute": "/tmux/42-100/$0:@1"
+      },
+      {
+       "target": "$0:@2",
+       "name": "api",
+       "detail": "work · window 1 · claude",
+       "active": false,
+       "pinRoute": "/tmux/42-100/$0:@2",
+       "agentStatus": "waiting",
+       "agent": "claude"
+      },
+      {
+       "target": "$0:@3",
+       "name": "review",
+       "detail": "work · window 2 · codex",
+       "active": false,
+       "pinRoute": "/tmux/42-100/$0:@3",
+       "agentStatus": "waiting",
+       "agent": "codex"
+      },
+      {
+       "target": "$0:@4",
+       "name": "tests",
+       "detail": "work · window 3 · python3",
+       "active": false,
+       "pinRoute": "/tmux/42-100/$0:@4",
+       "agentStatus": "busy",
+       "agent": "program",
+       "program": "python3"
+      }
+     ],
+     "notice": "",
+     "sessionKey": "42-100/$0"
+    },
+    "buttons": {
+     "/tmux/42-100/$0:@2": {
+      "name": "api",
+      "agent": "claude",
+      "status": "waiting"
+     },
+     "/tmux/42-100/$1:@5": {
+      "name": "notes"
+     },
+     "/chat/codex/cccccccc-1111-4111-8111-0123456789ab": {
+      "status": "busy"
+     },
+     "/chat/claude-code/dddddddd-2222-4222-8222-0123456789ab": {
+      "status": "waiting"
+     },
+     "/chat/opencode/ses_Op3nC0deOp3nC0deOp3nC0deAb": {
+      "status": "idle"
+     },
+     "/tab/AAAAAAAA-0000-4000-8000-000000000003": {
+      "status": "busy",
+      "agent": "program",
+      "program": "python3"
+     }
+    },
+    "focus": [
+     "/tmux/42-100/$0:@1"
+    ]
+   },
+   {
+    "page": {
+     "windows": [
+      {
+       "target": "$0:@1",
+       "name": "editor",
+       "detail": "work · window 0 · zsh",
+       "active": true,
+       "pinRoute": "/tmux/42-100/$0:@1"
+      },
+      {
+       "target": "$0:@2",
+       "name": "api",
+       "detail": "work · window 1 · claude",
+       "active": false,
+       "pinRoute": "/tmux/42-100/$0:@2",
+       "agentStatus": "busy",
+       "agent": "claude"
+      },
+      {
+       "target": "$0:@3",
+       "name": "review",
+       "detail": "work · window 2 · codex",
+       "active": false,
+       "pinRoute": "/tmux/42-100/$0:@3",
+       "agentStatus": "waiting",
+       "agent": "codex"
+      },
+      {
+       "target": "$0:@4",
+       "name": "tests",
+       "detail": "work · window 3 · python3",
+       "active": false,
+       "pinRoute": "/tmux/42-100/$0:@4",
+       "agentStatus": "busy",
+       "agent": "program",
+       "program": "python3"
+      }
+     ],
+     "notice": "",
+     "sessionKey": "42-100/$0"
+    },
+    "buttons": {
+     "/tmux/42-100/$0:@2": {
+      "name": "api",
+      "agent": "claude",
+      "status": "busy"
+     }
+    }
+   }
+  ]
+ },
+ "streamChooseSession": {
+  "request": {
+   "method": "POST",
+   "path": "/stream",
+   "headers": {},
+   "body": {
+    "live": true
+   }
+  },
+  "status": 200,
+  "reply": [
+   {
+    "macVersion": "1.0.0",
+    "page": {
+     "windows": [],
+     "notice": "Multiple tmux clients are attached. Choose the iTerm tab for this session.",
+     "needsTmuxClient": true
+    },
+    "buttons": {},
+    "focus": [
+     "/tmux/42-100/$0:@1"
+    ]
+   }
+  ]
+ },
  "hop": {
   "request": {
    "method": "POST",

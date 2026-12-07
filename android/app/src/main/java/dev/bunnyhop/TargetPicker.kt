@@ -60,9 +60,9 @@ internal class TargetPicker(
     }
 
     private fun chooseTmuxWindow(pick: Pick, selected: TmuxSource) = read("/state", selected) { data ->
-        val state = MacState(data)
-        if (state.windows.isEmpty()) activity.message("tmux windows", state.notice.ifEmpty { "No tmux windows are available." })
-        else activity.menu("Choose tmux window", state.windows.map { window ->
+        val windows = data.optJSONArray("windows")?.objects()?.map(::TmuxWindow).orEmpty()
+        if (windows.isEmpty()) activity.message("tmux windows", data.string("notice").ifEmpty { "No tmux windows are available." })
+        else activity.menu("Choose tmux window", windows.map { window ->
             (window.name + " · " + window.detail) to { pick.done(window.name, "tmux window", window.pinRoute, selected.tabId) }
         })
     }
