@@ -233,15 +233,34 @@ def temporary_companion(address, expected_model, label):
             yield server, companion.pairing_link(address, server.server_port, fingerprint, invite)
 
 
+def build(args, log):
+    """Build the test products without Xcode's code index, which the tests do not use. The full build log goes to a
+    file. The run prints the build's warnings and errors and Xcode's summary of where the build spent its time."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    with log.open("w") as output:
+        result = subprocess.run(args, stdout=output, stderr=subprocess.STDOUT)
+    lines = log.read_text(errors="replace").splitlines()
+    for line in dict.fromkeys(line for line in lines if ": warning: " in line or ": error: " in line):
+        print(line)
+    if "Build Timing Summary" in lines:
+        print("\n".join(line for line in lines[lines.index("Build Timing Summary"):] if " | " in line))
+    print(f"The build took {time.monotonic() - started:.0f} s. Its full log is {log}.", flush=True)
+    if result.returncode:
+        print("\n".join(lines[-60:]))
+        raise subprocess.CalledProcessError(result.returncode, args)
+
+
 def run(device, derived, skip_build, results=None):
     args = ["xcodebuild", "-project", str(ROOT / "ios/BunnyHop.xcodeproj"), "-scheme", "BunnyHop",
             "-derivedDataPath", str(derived)]
     # Let the disposable simulator boot while Xcode builds the test products. Xcode waits for a booting simulator
     # before it builds for that simulator, so the build names any simulator of this Mac's architecture instead.
-    with subprocess.Popen(["xcrun", "simctl", "bootstatus", device, "-b"]) as boot:
+    with subprocess.Popen(["xcrun", "simctl", "bootstatus", device, "-b"], stdout=subprocess.DEVNULL) as boot:
         if not skip_build:
-            subprocess.run(args + ["-destination", "generic/platform=iOS Simulator", f"ARCHS={platform.machine()}",
-                                   "-quiet", "build-for-testing"], check=True)
+            build(args + ["-destination", "generic/platform=iOS Simulator", f"ARCHS={platform.machine()}",
+                          "COMPILER_INDEX_STORE_ENABLE=NO", "-showBuildTimingSummary", "build-for-testing"],
+                  derived / "build.log")
         if boot.wait() != 0:
             raise RuntimeError("The simulator could not boot.")
     args += ["-destination", f"platform=iOS Simulator,id={device}", "-parallel-testing-enabled", "NO"]
