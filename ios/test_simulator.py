@@ -2,6 +2,7 @@
 """Build and test on a disposable, unpaired iOS simulator with a temporary TLS companion."""
 import argparse
 import os
+import platform
 import re
 import shutil
 import ssl
@@ -234,14 +235,16 @@ def temporary_companion(address, expected_model, label):
 
 def run(device, derived, skip_build, results=None):
     args = ["xcodebuild", "-project", str(ROOT / "ios/BunnyHop.xcodeproj"), "-scheme", "BunnyHop",
-            "-destination", f"platform=iOS Simulator,id={device}", "-derivedDataPath", str(derived),
-            "-parallel-testing-enabled", "NO"]
-    # Let the disposable simulator boot while Xcode builds the test products.
+            "-derivedDataPath", str(derived)]
+    # Let the disposable simulator boot while Xcode builds the test products. Xcode waits for a booting simulator
+    # before it builds for that simulator, so the build names any simulator of this Mac's architecture instead.
     with subprocess.Popen(["xcrun", "simctl", "bootstatus", device, "-b"]) as boot:
         if not skip_build:
-            subprocess.run(args + ["-quiet", "build-for-testing"], check=True)
+            subprocess.run(args + ["-destination", "generic/platform=iOS Simulator", f"ARCHS={platform.machine()}",
+                                   "-quiet", "build-for-testing"], check=True)
         if boot.wait() != 0:
             raise RuntimeError("The simulator could not boot.")
+    args += ["-destination", f"platform=iOS Simulator,id={device}", "-parallel-testing-enabled", "NO"]
     addresses = companion.current_addresses()
     if not addresses:
         raise RuntimeError("The simulator fixture needs one active local Ethernet or Wi-Fi IPv4 address.")
