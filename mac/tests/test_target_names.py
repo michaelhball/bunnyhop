@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mac import bunny_hop as bridge
-from mac import commands
+from mac import commands, tmux
 from mac import target_names
 from mac.target_names import TargetNames
 
@@ -63,15 +63,15 @@ class FollowRestartTest(unittest.TestCase):
         self.deck = bridge.Deck("iTerm")
 
     def windows(self, server, *rows):
-        return [bridge.LiveWindow(server, f"$1:@{i}", str(index), session, name)
+        return [tmux.LiveWindow(server, f"$1:@{i}", str(index), session, name)
                 for i, (index, session, name) in enumerate(rows, start=1)]
 
     def test_tmux_buttons_and_pages_follow_same_named_windows_after_a_restart(self):
         before = self.deck.remember_windows(self.windows("10-100", (0, "work", "editor"), (1, "work", "logs"),
                                                          (2, "work", "logs")))
-        after = self.deck.remember_windows([bridge.LiveWindow("20-200", "$4:@9", "2", "work", "logs"),
-                                            bridge.LiveWindow("20-200", "$4:@8", "1", "work", "logs"),
-                                            bridge.LiveWindow("20-200", "$4:@7", "0", "work", "editor")])
+        after = self.deck.remember_windows([tmux.LiveWindow("20-200", "$4:@9", "2", "work", "logs"),
+                                            tmux.LiveWindow("20-200", "$4:@8", "1", "work", "logs"),
+                                            tmux.LiveWindow("20-200", "$4:@7", "0", "work", "editor")])
         self.assertEqual(self.deck.current_route(before[0].route, after), "/tmux/20-200/$4:@7")
         # Two windows share a name, so each button keeps its own position.
         self.assertEqual(self.deck.current_route(before[1].route, after), "/tmux/20-200/$4:@8")
@@ -82,7 +82,7 @@ class FollowRestartTest(unittest.TestCase):
         self.assertEqual(self.deck.former_routes(after), {before[0].route: "/tmux/20-200/$4:@7",
                                                           before[1].route: "/tmux/20-200/$4:@8",
                                                           before[2].route: "/tmux/20-200/$4:@9"})
-        renamed = [after[0], after[1], bridge.LiveWindow("20-200", "$4:@7", "0", "work", "notes")]
+        renamed = [after[0], after[1], tmux.LiveWindow("20-200", "$4:@7", "0", "work", "notes")]
         self.assertIsNone(self.deck.current_route(before[0].route, renamed))
         with patch.object(self.deck, "tmux_windows", return_value=after):
             path, source, session = self.deck.follow_restart(before[1].route + "/rename", None, "10-100/$1")
@@ -92,7 +92,7 @@ class FollowRestartTest(unittest.TestCase):
 
     def test_a_live_page_learns_its_session_and_tab_after_a_restart(self):
         old_tab, new_tab = "AAAAAAAA-0000-0000-0000-000000000001", "BBBBBBBB-0000-0000-0000-000000000001"
-        self.deck.remember_windows([bridge.LiveWindow("10-100", "$1:@1", "0", "work", "editor")])
+        self.deck.remember_windows([tmux.LiveWindow("10-100", "$1:@1", "0", "work", "editor")])
         self.deck.names.remember({"tab:" + old_tab.lower(): ("tmux", "work")})
         self.deck.tabs = {new_tab: {"id": new_tab, "tty": "/dev/ttys011", "tabName": ("tmux", "work")}}
         self.deck.tabs_read_at = time.monotonic()

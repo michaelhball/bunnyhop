@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from mac import bunny_hop as bridge
-from mac import commands
+from mac import commands, tmux
 from mac import companion
 
 
@@ -38,7 +38,7 @@ class BridgeTest(unittest.TestCase):
     def test_focus_poll_requires_pairing_and_skips_unrelated_state(self):
         deck = self.server.deck
         with patch.object(deck, "foreground", return_value=(["/apps/demo"], None)) as observe, \
-             patch.object(deck, "state") as state, patch.object(deck, "clients") as clients:
+             patch.object(deck, "state") as state, patch.object(tmux, "clients") as clients:
             self.assertEqual(self.send("GET", "/focus", token="wrong")[0], 401)
             observe.assert_not_called()
             self.assertEqual(self.send("GET", "/focus", headers={"X-Bunny-Hop-Focus": "app"}),
@@ -239,7 +239,7 @@ class BridgeTest(unittest.TestCase):
         for i, name in enumerate(names):
             expected[i].update(sessionName=name, sessionKey=f"41-100/${i + 1}")
         self.assertEqual(response["tabs"], expected)
-        run.assert_called_once_with("tmux", "list-clients", "-F", bridge.CLIENT_FORMAT + "\t#{client_session}")
+        run.assert_called_once_with("tmux", "list-clients", "-F", tmux.CLIENT_FORMAT + "\t#{client_session}")
 
     def test_only_authenticated_rename_accepts_a_bounded_json_name(self):
         route = "/tmux/41-100/$1:@2/rename"
@@ -373,11 +373,11 @@ class BridgeTest(unittest.TestCase):
 
     def test_ambiguous_clients_require_a_matching_tab_and_actions_reject_another_session(self):
         deck = self.server.deck
-        clients = {t: bridge.TmuxClient("$1:@1", t + "/1", "41-100") for t in ("a", "b")}
+        clients = {t: tmux.TmuxClient("$1:@1", t + "/1", "41-100") for t in ("a", "b")}
         deck.tabs = {"second": {"tty": "b", "client": "b/1"}}
         self.assertEqual(deck.session_client(clients, "41-100/$1", "second"), "b")
         for source in (None, "closed"):
-            with self.assertRaises(bridge.ChooseTmuxClient):
+            with self.assertRaises(tmux.ChooseTmuxClient):
                 deck.session_client(clients, "41-100/$1", source)
         with patch.object(commands, "run") as run:
             for key in ["41-100/$2","42-100/$1","auto"]:

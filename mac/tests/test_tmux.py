@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mac import bunny_hop as bridge
-from mac import commands
+from mac import commands, tmux
 
 
 class TmuxIntegrationTest(unittest.TestCase):
@@ -20,20 +20,20 @@ class TmuxIntegrationTest(unittest.TestCase):
             env = dict(os.environ, TERM="xterm-256color")
             env.pop("TMUX", None)
 
-            def tmux(*args):
+            def run_tmux(*args):
                 return subprocess.check_output(cmd + list(args), env=env, text=True, timeout=5).strip()
 
-            first = tmux("new-session", "-dP", "-F", "#{session_id}:#{window_id}",
+            first = run_tmux("new-session", "-dP", "-F", "#{session_id}:#{window_id}",
                          "-s", "test", "-n", "First", "sleep 60")
             master, slave = pty.openpty()
             client = None
             try:
-                second = tmux("new-window", "-dP", "-F", "#{session_id}:#{window_id}",
+                second = run_tmux("new-window", "-dP", "-F", "#{session_id}:#{window_id}",
                               "-t", "test:", "-n", "Second", "sleep 60")
                 client = subprocess.Popen(cmd + ["attach", "-t", "test"], env=env,
                                           stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
                 for _ in range(50):
-                    if tmux("list-clients"):
+                    if run_tmux("list-clients"):
                         break
                     time.sleep(.05)
                 self.assertIsNone(client.poll())
@@ -51,18 +51,18 @@ class TmuxIntegrationTest(unittest.TestCase):
                     self.assertEqual([w["target"] for w in opened["windows"]], [first, second])
                     key = opened["sessionKey"]
                     server = key.partition("/")[0]
-                    tmux("set-option", "-w", "-t", second, "automatic-rename", "on")
+                    run_tmux("set-option", "-w", "-t", second, "automatic-rename", "on")
                     name = r"-bunny #{session_name} 🐇\test;"
                     self.assertEqual(deck.rename_window(second, name, None, server, key), name)
-                    self.assertEqual(tmux("show-options", "-wv", "-t", second, "automatic-rename"), "off")
+                    self.assertEqual(run_tmux("show-options", "-wv", "-t", second, "automatic-rename"), "off")
                     state = deck.state()["windows"]
                     self.assertEqual([(w["name"], w["active"]) for w in state],
                                      [("First", True), (name, False)])
-                    self.assertEqual(tmux("display", "-p", "-t", second, "#{session_name}"), "test")
+                    self.assertEqual(run_tmux("display", "-p", "-t", second, "#{session_name}"), "test")
                     deck.action(state[1]["pinRoute"], None, key)
                     deck.rename_window(second, "Renamed", None, server, key)
                     self.assertEqual([w["name"] for w in deck.state()["windows"] if w["active"]], ["Renamed"])
-                    tmux("kill-window", "-t", second)
+                    run_tmux("kill-window", "-t", second)
                     with patch.object(deck, "focus_tab") as focus:
                         with self.assertRaisesRegex(ValueError, "window has closed"):
                             deck.action(state[1]["pinRoute"], "closed-window-tab", key)
@@ -71,11 +71,11 @@ class TmuxIntegrationTest(unittest.TestCase):
                         deck.rename_window(second, "Already closed", None, server, key)
                     self.assertEqual([w["target"] for w in deck.state()["windows"] if w["active"]], [first])
                     tty = os.ttyname(slave)
-                    original = deck.clients(include_session_name=True)[tty]
+                    original = tmux.clients(include_session_name=True)[tty]
                     self.assertEqual(original.session_name, "test")
                     session = "R&D #1; 資料 🐇"
-                    tmux("rename-session", "-t", first.partition(":")[0], session)
-                    renamed = deck.clients(include_session_name=True)[tty]
+                    run_tmux("rename-session", "-t", first.partition(":")[0], session)
+                    renamed = tmux.clients(include_session_name=True)[tty]
                     self.assertEqual((renamed.session_name, renamed.identity), (session, original.identity))
                     scoped = deck.state(session="auto")
                     key = scoped["sessionKey"]
@@ -86,10 +86,10 @@ class TmuxIntegrationTest(unittest.TestCase):
                     self.assertEqual(deck.rename_window(first, new_name, None, server, key), new_name)
                     for server, ident in [("0-0/" + renamed.session_id, renamed.identity), (key, "0/0")]:
                         with self.assertRaisesRegex(ValueError, "changed"):
-                            deck.change_session_window(first, server, ident, "wrong window")
+                            tmux.change_session_window(first, server, ident, "wrong window")
                     self.assertEqual(deck.state(session=key)["pinWindows"][0]["name"], new_name)
             finally:
-                tmux("kill-server")
+                run_tmux("kill-server")
                 os.close(master)
                 os.close(slave)
                 if client:
@@ -102,19 +102,19 @@ class TmuxIntegrationTest(unittest.TestCase):
             env = dict(os.environ, TERM="xterm-256color")
             env.pop("TMUX", None)
 
-            def tmux(*args):
+            def run_tmux(*args):
                 return subprocess.check_output(cmd + list(args), env=env, text=True, timeout=5).strip()
 
             def start(*windows):
                 """Start a server with session "work" and the named windows, and attach a client to it."""
                 master, slave = pty.openpty()
-                tmux("new-session", "-d", "-s", "work", "-n", windows[0], "sleep 60")
+                run_tmux("new-session", "-d", "-s", "work", "-n", windows[0], "sleep 60")
                 for name in windows[1:]:
-                    tmux("new-window", "-d", "-t", "work:", "-n", name, "sleep 60")
+                    run_tmux("new-window", "-d", "-t", "work:", "-n", name, "sleep 60")
                 client = subprocess.Popen(cmd + ["attach", "-t", "work"], env=env,
                                           stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
                 for _ in range(50):
-                    if tmux("list-clients"):
+                    if run_tmux("list-clients"):
                         break
                     time.sleep(.05)
                 return master, slave, client
@@ -133,7 +133,7 @@ class TmuxIntegrationTest(unittest.TestCase):
                     before = deck.state(session="auto")
                     key = before["sessionKey"]
                     route = next(pin["pinRoute"] for pin in before["pinWindows"] if pin["name"] == "logs")
-                    tmux("kill-server")
+                    run_tmux("kill-server")
                     opened[-1][2].wait(timeout=5)
                     # The windows come back in another order, so tmux gives them other IDs.
                     opened.append(start("logs", "editor"))
@@ -146,8 +146,8 @@ class TmuxIntegrationTest(unittest.TestCase):
                     path, source, session = deck.follow_restart(route, None, key)
                     self.assertNotEqual(path, route)
                     deck.action(path, source, session)
-                    self.assertEqual(tmux("display", "-p", "#{window_name}"), "logs")
-                    tmux("rename-window", "-t", "work:logs", "renamed")
+                    self.assertEqual(run_tmux("display", "-p", "#{window_name}"), "logs")
+                    run_tmux("rename-window", "-t", "work:logs", "renamed")
                     with self.assertRaisesRegex(bridge.MissingTarget, "No tmux window called “logs” is open in the session “work”"):
                         deck.follow_restart(route, None, key)
             finally:

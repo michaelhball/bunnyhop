@@ -3,32 +3,25 @@
 import json
 import plistlib
 import re
-import shlex
 import subprocess
 import time
 import unicodedata
 from pathlib import Path
 from threading import Lock, Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import NamedTuple
 
 if __package__:
-    from . import claude_activity, codex_activity, commands, conversations, opencode, slack_targets, terminal_activity
+    from . import (claude_activity, codex_activity, commands, conversations, opencode, slack_targets,
+                   terminal_activity, tmux)
     from .dictation import Dictation
     from .iterm_focus import ItermFocus, MissingTarget, ScriptWorker, SessionStatus
     from .target_names import TargetNames
 else:
-    import claude_activity, codex_activity, commands, conversations, opencode, slack_targets, terminal_activity
+    import claude_activity, codex_activity, commands, conversations, opencode, slack_targets, terminal_activity, tmux
     from dictation import Dictation
     from iterm_focus import ItermFocus, MissingTarget, ScriptWorker, SessionStatus
     from target_names import TargetNames
 
-TARGET = re.compile(r"\$[0-9]+:@[0-9]+")
-TMUX_SERVER = "#{pid}-#{start_time}"
-INSTANCE = re.compile(r"[0-9]+-[0-9]+")
-SESSION_KEY = re.compile(r"(" + INSTANCE.pattern + r")/(\$[0-9]+)")
-PINNED_WINDOW = re.compile(r"/tmux/(" + INSTANCE.pattern + ")/(" + TARGET.pattern + ")")
-PINNED_RENAME = re.compile(PINNED_WINDOW.pattern + "/rename")
 ITERM_SCRIPT = str(Path(__file__).with_name("iterm.js"))
 # A browser tab or window button: its kind, the browser process it was pinned in, and the tab or window.
 BROWSER_ITEM = re.compile(r"(tab|browser)_([0-9]+_[0-9.]+)_([0-9A-Za-z.-]+)")
@@ -36,10 +29,6 @@ SESSION_ID = re.compile(conversations.UUID)
 # A Mac app's bundle ID, or a process key for an app without one.
 APP_ID = re.compile(r"[a-zA-Z0-9._-]{1,255}")
 SLACK = "com.tinyspeck.slackmacgap"
-CLIENT_IDENTITY = "#{client_pid}/#{client_created}"
-CLIENT_FORMAT = "#{client_tty}\t#{session_id}:#{window_id}\t" + CLIENT_IDENTITY + "\t" + TMUX_SERVER
-WINDOW_FORMAT = "#{session_id}:#{window_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_current_command}"
-ACTIVE_TERMINAL = "#{pane_id}=#{pane_tty}"
 
 
 def companion_version():
@@ -60,11 +49,6 @@ def superwhisper_record(verb):
     commands.run("/usr/bin/open", "-g", "-b", "com.superduper.superwhisper", url)
 
 
-def window_name(value):
-    # tmux vis-escapes a literal backslash and a dollar before a variable name.
-    return re.sub(r"\\\$(?=[a-zA-Z_{])", "$", value.replace("\\\\", "\\"))
-
-
 def watch_ids(headers, pattern, lower=True):
     """Read the IDs of the buttons a phone shows from one comma-separated header: none, "all", or up to 96 IDs.
     Chat, session, and tab IDs are compared in lowercase. OpenCode session IDs are case-sensitive."""
@@ -76,67 +60,6 @@ def watch_ids(headers, pattern, lower=True):
     if len(headers) != 1 or len(ids) > 96 or not all(pattern.fullmatch(s) for s in ids):
         raise ValueError("Invalid button selection")
     return frozenset(ids)
-
-
-class ChooseTmuxClient(ValueError):
-    pass
-
-
-class TmuxClient(NamedTuple):
-    target: str
-    identity: str
-    instance: str = ""
-    session_name: str = ""
-
-    @property
-    def session_id(self):
-        return self.target.partition(":")[0]
-
-    @property
-    def session_key(self):
-        return f"{self.instance}/{self.session_id}"
-
-
-class WindowRow(NamedTuple):
-    """One window from the state query's list-windows rows: WINDOW_FORMAT, the server, the active pane, its title."""
-    target: str
-    session: str
-    index: str
-    name: str
-    command: str
-    instance: str
-    terminal: str
-    title: str
-
-    @classmethod
-    def parse(cls, rows):
-        windows = []
-        for row in rows:
-            if not row.startswith("window\t"):
-                continue
-            # The active pane's title comes last because a program can put a tab in it.
-            fields = row[len("window\t"):].split("\t", 7)
-            if len(fields) == 7:
-                fields.append("")
-            if len(fields) == 8:
-                windows.append(cls(*fields))
-        return windows
-
-
-class LiveWindow(NamedTuple):
-    instance: str
-    target: str
-    index: str
-    session: str
-    name: str
-
-    @property
-    def route(self):
-        return f"/tmux/{self.instance}/{self.target}"
-
-    @property
-    def session_key(self):
-        return f"{self.instance}/{self.target.partition(':')[0]}"
 
 
 class Deck:
@@ -165,47 +88,16 @@ class Deck:
             lambda op: self.mac_apps.call({"op": op}),
         )
 
-    def clients(self, expected_server=None, *, target=None, include_session_name=False):
-        fmt = CLIENT_FORMAT + ("\t#{client_session}" if include_session_name else "")
-        args = ["list-clients", "-F", fmt]
-        if target:
-            # tmux may resolve a missing window to the session's active window.
-            # Compare the resolved IDs before we bring any Mac window forward.
-            args = ["display-message", "-p", "-t", target, "#{session_id}:#{window_id}", ";", *args]
-        if expected_server:
-            args = ["display-message", "-p", TMUX_SERVER, ";", *args]
-        # tmux separates records with LF. Other Unicode line separators may be
-        # part of a name and must not break its association with the client tty.
-        rows = commands.run("tmux", *args).split("\n")
-        if expected_server and (not rows or rows.pop(0) != expected_server):
-            raise MissingTarget("tmux restarted, so this button’s window is gone.")
-        if target and (not rows or rows.pop(0) != target):
-            raise MissingTarget("This tmux window has closed.")
-        return self.parse_clients(rows)
-
-    @staticmethod
-    def parse_clients(rows):
-        clients = {}
-        for row in rows:
-            if row:
-                tty, target, identity, *metadata = row.split("\t", 4)
-                clients[tty] = TmuxClient(target, identity, *metadata)
-        return clients
-
     def tmux_windows(self, fresh_for=0):
         """List every window on the tmux server, or none when no server runs. A list read in the last fresh_for
         seconds is reused."""
         if fresh_for and time.monotonic() - self.live_windows_at < fresh_for:
             return self.live_windows
-        fields = (TMUX_SERVER, "#{session_id}:#{window_id}", "#{window_index}", "#{session_name}", "#{window_name}")
-        try:
-            rows = commands.run("tmux", "list-windows", "-a", "-F", "\t".join(fields)).split("\n")
-        except ValueError:
-            rows = []
-        return self.remember_windows([LiveWindow(*parts) for row in rows if len(parts := row.split("\t", 4)) == 5])
+        return self.remember_windows(tmux.live_windows())
 
     def remember_windows(self, windows):
-        windows = [window for window in windows if INSTANCE.fullmatch(window.instance) and TARGET.fullmatch(window.target)]
+        windows = [window for window in windows
+                   if tmux.INSTANCE.fullmatch(window.instance) and tmux.TARGET.fullmatch(window.target)]
         names = {}
         for window in windows:
             names["window:" + window.route[len("/tmux/"):]] = (window.session, window.name, window.index)
@@ -254,7 +146,7 @@ class Deck:
 
     def follow_restart(self, path, source, session):
         """Replace tmux and iTerm IDs from before a restart with the IDs of the same-named live targets."""
-        pinned = PINNED_WINDOW.fullmatch(path) or PINNED_RENAME.fullmatch(path)
+        pinned = tmux.PINNED_WINDOW.fullmatch(path) or tmux.PINNED_RENAME.fullmatch(path)
         if pinned or session not in (None, "auto"):
             windows = self.tmux_windows()
             if pinned:
@@ -271,14 +163,14 @@ class Deck:
         rows = self.tab_reader.call({"op": "tabs"}, timeout=10)["tabs"]
         if clients is None:
             try:
-                clients = self.clients(include_session_name=True)
+                clients = tmux.clients(include_session_name=True)
             except ValueError:
                 clients = {}
         named = clients
         if any(not client.session_name for client in clients.values()):
             try:
                 # Passed-in clients may lack session names, which identify a tab that shows tmux after a restart.
-                named = self.clients(include_session_name=True)
+                named = tmux.clients(include_session_name=True)
             except ValueError:
                 named = {}
         items, names = [], {}
@@ -288,7 +180,7 @@ class Deck:
             item = {"id": tab["id"], "name": tab["name"], "location": tab["location"], "tmux": client is not None}
             if client and client.session_name:
                 item["sessionName"] = client.session_name
-            if client and SESSION_KEY.fullmatch(client.session_key):
+            if client and tmux.SESSION_KEY.fullmatch(client.session_key):
                 item["sessionKey"] = client.session_key
             items.append(item)
             # A tab is known by the tmux session it shows, or else by a title the person gave it.
@@ -341,10 +233,10 @@ class Deck:
                 if name == tab["tabName"] and key[len("tab:"):] not in live]
 
     def session_client(self, clients, session, source):
-        attached = {tty: client for tty, client in clients.items()
-                    if SESSION_KEY.fullmatch(client.session_key) and (session == "auto" or client.session_key == session)}
+        attached = {tty: client for tty, client in clients.items() if tmux.SESSION_KEY.fullmatch(client.session_key)
+                    and (session == "auto" or client.session_key == session)}
         if not attached:
-            raise ChooseTmuxClient("Attach a client to this tmux session, or choose another session.")
+            raise tmux.ChooseTmuxClient("Attach a client to this tmux session, or choose another session.")
         if len(attached) == 1:
             return next(iter(attached))
         if source:
@@ -354,7 +246,7 @@ class Deck:
             client = attached.get(tab["tty"]) if tab else None
             if client and client.identity == tab["client"]:
                 return tab["tty"]
-        raise ChooseTmuxClient("Multiple tmux clients are attached. Choose the iTerm tab for this session.")
+        raise tmux.ChooseTmuxClient("Multiple tmux clients are attached. Choose the iTerm tab for this session.")
 
     def iterm_source(self, tty, clients):
         identity = clients[tty].identity
@@ -411,7 +303,7 @@ class Deck:
 
     @staticmethod
     def add_focused_tmux(routes, client):
-        if client and INSTANCE.fullmatch(client.instance) and TARGET.fullmatch(client.target):
+        if client and tmux.INSTANCE.fullmatch(client.instance) and tmux.TARGET.fullmatch(client.target):
             routes.insert(0, f"/tmux/{client.instance}/{client.target}")
 
     def claude_code_activity(self, wanted):
@@ -421,7 +313,7 @@ class Deck:
         routes, tty = self.foreground(details)
         if tty and "tmux" in details:
             try:
-                self.add_focused_tmux(routes, self.clients().get(tty))
+                self.add_focused_tmux(routes, tmux.clients().get(tty))
             except ValueError:
                 pass  # iTerm may be in front without an attached tmux server.
         return self.with_former_routes(routes, self.tmux_windows(fresh_for=5) if self.names.keys("window:") else [])
@@ -433,19 +325,14 @@ class Deck:
             response["focusRoutes"], tty_in_focus = self.foreground(focus)
         live = []
         try:
-            # tmux executes both queries with a single connection to its server.
-            rows = commands.run("tmux", "list-clients", "-F", "client\t" + CLIENT_FORMAT, ";",
-                       "list-windows", "-a", "-F", "\t".join(("window", WINDOW_FORMAT, TMUX_SERVER,
-                                                                ACTIVE_TERMINAL, "#{pane_title}"))).split("\n")
-            window_rows = WindowRow.parse(rows)
-            live = self.remember_windows([LiveWindow(row.instance, row.target, row.index, row.session, row.name)
+            clients, window_rows = tmux.clients_and_windows()
+            live = self.remember_windows([tmux.LiveWindow(row.instance, row.target, row.index, row.session, row.name)
                                           for row in window_rows])
             # A page's tmux session and tab may date from before a restart. The page learns the ones that show it now.
             requested = source
             session, source = self.current_session(session, live), self.current_tab(source)
             if source and source != requested:
                 response["sourceTab"] = source
-            clients = self.parse_clients(row[7:] for row in rows if row.startswith("client\t"))
             if tty_in_focus:
                 self.add_focused_tmux(response["focusRoutes"], clients.get(tty_in_focus))
             selected = None
@@ -453,7 +340,7 @@ class Deck:
                 selected = clients[self.session_client(clients, session, source)]
             except ValueError as exc:
                 response.update(notice=str(exc), needsTmuxClient=True)
-            sessions = {c.session_id for c in clients.values() if SESSION_KEY.fullmatch(c.session_key)}
+            sessions = {c.session_id for c in clients.values() if tmux.SESSION_KEY.fullmatch(c.session_key)}
             windows = self.read_windows(window_rows, selected.target if selected else None, sessions)
             response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "agentStatus", "agent", "program") if k in w}
                                       for w in windows if "pinRoute" in w]
@@ -490,9 +377,9 @@ class Deck:
         for target, session, index, name, command, instance, terminal, title in rows:
             if sessions is not None and target.partition(":")[0] not in sessions:
                 continue
-            item = dict(target=target, name=window_name(name), detail=f"{session} · window {index} · {command}",
+            item = dict(target=target, name=tmux.window_name(name), detail=f"{session} · window {index} · {command}",
                         active=target == active)
-            if INSTANCE.fullmatch(instance):
+            if tmux.INSTANCE.fullmatch(instance):
                 item["pinRoute"] = f"/tmux/{instance}/{target}"
                 pane, _, tty = terminal.partition("=")
                 if pane.startswith("%") and tty.startswith("/dev/"):
@@ -638,49 +525,25 @@ class Deck:
 
     def window_client(self, target, source, session, server):
         """Return the client that shows a tmux window's session, checking the window belongs to that session."""
-        key = SESSION_KEY.fullmatch(session or "")
+        key = tmux.SESSION_KEY.fullmatch(session or "")
         if not key or key[2] != target.partition(":")[0] or key[1] != server:
             raise ValueError("This window does not belong to the requested tmux session.")
-        clients = self.clients(server, target=target)
+        clients = tmux.clients(server, target=target)
         return self.session_client(clients, session, source), clients
 
-    @staticmethod
-    def change_session_window(target, session, identity, name=None):
-        # Recheck inside the same tmux command queue as the mutation. The server,
-        # client or tty can change while macOS brings an iTerm window forward.
-        if not re.fullmatch(r"[0-9]+/[0-9]+", identity):
-            raise ValueError("The chosen tmux client is unavailable.")
-        server_session = "#{==:" + TMUX_SERVER + "/#{session_id}," + session + "}"
-        same_client = "#{==:" + CLIENT_IDENTITY + "," + identity + "}"
-        attached = "#{L:#{?#{&&:" + same_client + ",#{==:#{client_session},#{session_name}}},1,}}"
-        condition = "#{&&:" + server_session + "," + attached + "}"
-        dest = shlex.quote(target)
-        command = f"select-window -t {dest}"
-        if name is not None:
-            # if-shell -F never invokes a shell, but its branch has one more tmux
-            # parse. Octal escapes in a quoted tmux argument carry arbitrary UTF-8
-            # without turning quotes, semicolons, or variables into command syntax.
-            encoded = "".join(f"\\{byte:03o}" for byte in name.encode())
-            command = f'rename-window -t {dest} -- "{encoded}"'
-        command += f" ; display-message -p -t {dest} 'ok:#{{window_name}}'"
-        result = commands.run("tmux", "if-shell", "-F", "-t", target, condition, command)
-        if not result.startswith("ok:"):
-            raise ValueError("The tmux client or session changed. Choose the client and try again.")
-        return window_name(result[3:])
-
     def rename_window(self, target, name, source, server, session):
-        if (not TARGET.fullmatch(target) or not isinstance(name, str) or not name.strip()
+        if (not tmux.TARGET.fullmatch(target) or not isinstance(name, str) or not name.strip()
                 or len(name) > 128 or any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in name)):
             raise ValueError("Use a single-line window name of 1–128 characters.")
         tty, clients = self.window_client(target, source, session, server)
         # rename-window expands tmux formats, so a literal # is written twice.
-        actual = self.change_session_window(target, session, clients[tty].identity, name.replace("#", "##"))
+        actual = tmux.change_session_window(target, session, clients[tty].identity, name.replace("#", "##"))
         if actual != name:
             raise ValueError("tmux did not keep that name. Try again.")
         return actual
 
     def action(self, path, source=None, session=None):
-        if pinned := PINNED_WINDOW.fullmatch(path):
+        if pinned := tmux.PINNED_WINDOW.fullmatch(path):
             self.select_window(pinned[2], source, session, pinned[1])
         elif path.startswith("/mic/"):
             parts = path.split("/")
@@ -716,7 +579,7 @@ class Deck:
             source = self.iterm_source(client, clients)
         if source and self.focus_tab(source) != client:
             raise ValueError("The chosen terminal changed. Choose a tmux client again.")
-        self.change_session_window(target, session, clients[client].identity)
+        tmux.change_session_window(target, session, clients[client].identity)
         if not source:
             self.mac_apps.call({"op": "focus", "name": self.terminal})
 
@@ -746,7 +609,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             self.close_connection = True
             return self.reply(401, {"error": "Check the pairing code shown on the Mac."})
-        rename = PINNED_RENAME.fullmatch(self.path) if post else None
+        rename = tmux.PINNED_RENAME.fullmatch(self.path) if post else None
         lengths = self.headers.get_all("Content-Length", [])
         length = lengths[0] if lengths else "0"
         if ("Transfer-Encoding" in self.headers or len(lengths) > 1 or not re.fullmatch(r"[0-9]{1,4}", length)
@@ -772,7 +635,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Invalid tmux source")
             keys = self.headers.get_all("X-Bunny-Hop-Session", [])
             session = keys[0] if keys else None
-            if len(keys) > 1 or (session is not None and session != "auto" and not SESSION_KEY.fullmatch(session)):
+            if len(keys) > 1 or (session is not None and session != "auto" and not tmux.SESSION_KEY.fullmatch(session)):
                 raise ValueError("Invalid tmux session")
             if post:
                 response = {}
@@ -782,7 +645,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.close_connection = True
                         return self.reply(401, {"error": "The Mac disconnected this phone."})
                     path, source, session = self.server.deck.follow_restart(self.path, source, session)
-                    if rename := PINNED_RENAME.fullmatch(path) if rename else None:
+                    if rename := tmux.PINNED_RENAME.fullmatch(path) if rename else None:
                         response["name"] = self.server.deck.rename_window(rename[2], data["name"], source, rename[1], session)
                     else:
                         self.server.deck.action(path, source, session)
