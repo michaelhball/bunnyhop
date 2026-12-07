@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from contextlib import contextmanager
 from uuid import UUID
@@ -18,7 +17,7 @@ from uuid import UUID
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from mac import companion
-from mac.tests.stand_in import Client, StandIn, Window
+from mac.tests.stand_in import Client, StandIn, Window, serving
 
 WORK = ("11111111-1111-4111-8111-111111111111", "741-900/$0", "$0:@1", "Work")
 PERSONAL = ("22222222-2222-4222-8222-222222222222", "741-900/$1", "$1:@2", "Personal")
@@ -206,14 +205,8 @@ def temporary_companion(address, expected_model, label):
         ctx, fingerprint = companion.identity(root)
         devices = companion.Devices(root / "phones.json")
         invite = devices.issue()
-        with SimulatorMac() as mac, LocalServer((address, 0), ctx, devices, mac, expected_model, label) as server:
-            worker = threading.Thread(target=server.serve_forever, daemon=True)
-            worker.start()
-            try:
-                yield server, companion.pairing_link(address, server.server_port, fingerprint, invite)
-            finally:
-                server.shutdown()
-                worker.join()
+        with SimulatorMac() as mac, serving(LocalServer((address, 0), ctx, devices, mac, expected_model, label)) as server:
+            yield server, companion.pairing_link(address, server.server_port, fingerprint, invite)
 
 
 def run(device, derived, skip_build, results=None):

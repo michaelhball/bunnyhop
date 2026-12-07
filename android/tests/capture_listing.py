@@ -8,7 +8,6 @@ ANDROID_SERIAL=emulator-5554 python3 -m android.tests.capture_listing
 """
 import json
 import tempfile
-import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -17,7 +16,7 @@ from android.tests.emulator import APK, DECK, PACKAGE, adb, read_screen, tap, wa
 from android.tests.lan_smoke import EmulatorLANServer, install_saved_layout, present_invite
 from mac import companion
 from mac.iterm_focus import ScriptWorker
-from mac.tests.stand_in import Client, StandIn, Window
+from mac.tests.stand_in import Client, StandIn, Window, serving
 
 SERVER = "42-100"
 SESSION = SERVER + "/$0"
@@ -193,9 +192,7 @@ def run():
         root = Path(temp)
         ctx, fingerprint = companion.identity(root)
         devices = companion.Devices(root / "phones")
-        with ListingMac(mac_icons()) as mac, EmulatorLANServer(("127.0.0.1", 0), ctx, devices, mac.deck) as server:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
+        with ListingMac(mac_icons()) as mac, serving(EmulatorLANServer(("127.0.0.1", 0), ctx, devices, mac.deck)) as server:
             try:
                 # The framebuffer and logical density change on-device, so Android reflows
                 # the controls for each size. A screenshot is never enlarged into a tablet.
@@ -213,8 +210,6 @@ def run():
                     photograph(folder, rotation)
                     devices.revoke()
             finally:
-                server.shutdown()
-                thread.join()
                 adb("shell", "am broadcast -a com.android.systemui.demo -e command exit")
                 for command in [("wm", "size", "reset"), ("wm", "density", "reset"), ("wm", "user-rotation", "free"),
                                 ("settings", "delete", "secure", "icon_blacklist"),

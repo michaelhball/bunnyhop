@@ -7,6 +7,7 @@ the scripts that control Mac apps, and the agents' status.
 import re
 import shlex
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -123,6 +124,19 @@ class Tmux:
             return []
         output = self.__call__(*shlex.split(commands))
         return output.split("\n") if output else []
+
+
+@contextmanager
+def serving(server):
+    """Answer the companion server's requests on a background thread until the block ends, then close it."""
+    with server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 class StandIn:
