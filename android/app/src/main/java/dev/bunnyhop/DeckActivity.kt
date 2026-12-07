@@ -111,8 +111,9 @@ class DeckActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // The Android keystore decrypts the stored pairing on another thread while this one builds the views.
+        val restoring = config.submit<MacConnection?> { MacConnection.restore(prefs, contentResolver) }
         keepScreenOn(prefs.getBoolean("keepScreenOn", false))
-        mac = MacConnection.restore(prefs, contentResolver)
         val root = column().apply {
             setBackgroundColor(paper); setPadding(dp(18), dp(12), dp(18), dp(12))
         }
@@ -151,7 +152,7 @@ class DeckActivity : Activity() {
             }, null)
             setPadding(0, 0, 0, 0)
         }
-        setup = button(if (mac == null) "Pair Mac" else "Settings") { if (mac == null) pairingMenu() else openSettings() }
+        setup = button("Settings") { if (mac == null) pairingMenu() else openSettings() }
         header.addView(setup); root.addView(header)
         statusRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
         status = label("", 14, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -165,6 +166,9 @@ class DeckActivity : Activity() {
         }
         statusRow.addView(retry, params(-2, dp(48)).apply { marginStart = dp(8) })
         root.addView(statusRow, params().apply { topMargin = dp(6) })
+        // The deck belongs to the paired Mac, so the views that show it wait for the pairing.
+        mac = restoring.get()
+        if (mac == null) setup.text = "Pair Mac"
         guide = FirstHopGuide(this, deck, object : FirstHopGuide.Host {
             override val mac get() = this@DeckActivity.mac
             override val connected get() = this@DeckActivity.connected
