@@ -17,9 +17,10 @@ SESSION_KEY = re.compile(r"(" + INSTANCE.pattern + r")/(\$[0-9]+)")
 PINNED_WINDOW = re.compile(r"/tmux/(" + INSTANCE.pattern + ")/(" + TARGET.pattern + ")")
 PINNED_RENAME = re.compile(PINNED_WINDOW.pattern + "/rename")
 CLIENT_IDENTITY = "#{client_pid}/#{client_created}"
-CLIENT_FORMAT = "#{client_tty}\t#{session_id}:#{window_id}\t" + CLIENT_IDENTITY + "\t" + SERVER
-WINDOW_FORMAT = "#{session_id}:#{window_id}\t#{session_name}\t#{window_index}\t#{window_name}\t#{pane_current_command}"
-ACTIVE_TERMINAL = "#{pane_id}=#{pane_tty}"
+CLIENT_FORMAT = "#{client_tty}\t#{session_id}:#{window_id}\t" + CLIENT_IDENTITY + "\t" + SERVER + "\t#{client_session}"
+# The active pane's title comes last because a program can put a tab in it.
+WINDOW_FORMAT = "\t".join(("#{session_id}:#{window_id}", "#{session_name}", "#{window_index}", "#{window_name}",
+                           "#{pane_current_command}", SERVER, "#{pane_id}=#{pane_tty}", "#{pane_title}"))
 
 
 def window_name(value):
@@ -46,38 +47,17 @@ class TmuxClient(NamedTuple):
         return f"{self.instance}/{self.session_id}"
 
 
-class WindowRow(NamedTuple):
-    """One window from the state query's list-windows rows: WINDOW_FORMAT, the server, the active pane, its title."""
-    target: str
-    session: str
-    index: str
-    name: str
-    command: str
-    instance: str
-    terminal: str
-    title: str
-
-    @classmethod
-    def parse(cls, rows):
-        windows = []
-        for row in rows:
-            if not row.startswith("window\t"):
-                continue
-            # The active pane's title comes last because a program can put a tab in it.
-            fields = row[len("window\t"):].split("\t", 7)
-            if len(fields) == 7:
-                fields.append("")
-            if len(fields) == 8:
-                windows.append(cls(*fields))
-        return windows
-
-
-class LiveWindow(NamedTuple):
+class Window(NamedTuple):
+    """A window on the tmux server: the server, the session and window IDs ($1:@2), the window's position, session
+    name, and window name, and the command, pane and terminal (%3=/dev/ttys004), and title of its active pane."""
     instance: str
     target: str
     index: str
     session: str
     name: str
+    command: str = ""
+    terminal: str = ""
+    title: str = ""
 
     @property
     def route(self):
@@ -87,12 +67,22 @@ class LiveWindow(NamedTuple):
     def session_key(self):
         return f"{self.instance}/{self.target.partition(':')[0]}"
 
+    @classmethod
+    def parse(cls, row):
+        """Read one WINDOW_FORMAT row. Return None for a row of another shape."""
+        fields = row.split("\t", 7)
+        if len(fields) == 7:
+            fields.append("")
+        if len(fields) != 8:
+            return None
+        target, session, index, name, command, instance, terminal, title = fields
+        return cls(instance, target, index, session, name, command, terminal, title)
 
-def clients(expected_server=None, *, target=None, include_session_name=False):
+
+def clients(expected_server=None, *, target=None):
     """Return the attached clients by terminal. With expected_server or target, first check that the server is the
     same one and that the window still exists."""
-    fmt = CLIENT_FORMAT + ("\t#{client_session}" if include_session_name else "")
-    args = ["list-clients", "-F", fmt]
+    args = ["list-clients", "-F", CLIENT_FORMAT]
     if target:
         # tmux may resolve a missing window to the session's active window.
         # Compare the resolved IDs before we bring any Mac window forward.
@@ -118,23 +108,15 @@ def parse_clients(rows):
     return found
 
 
-def live_windows():
-    """List every window on the tmux server, or none when no server runs."""
-    fields = (SERVER, "#{session_id}:#{window_id}", "#{window_index}", "#{session_name}", "#{window_name}")
-    try:
-        rows = commands.run("tmux", "list-windows", "-a", "-F", "\t".join(fields)).split("\n")
-    except ValueError:
-        rows = []
-    return [LiveWindow(*parts) for row in rows if len(parts := row.split("\t", 4)) == 5]
-
-
-def clients_and_windows():
-    """Read the attached clients and every window, with each window's active pane and its title."""
+def read():
+    """Read the attached clients by terminal and every window on the tmux server. Raise ValueError when no tmux server
+    runs."""
     # tmux executes both queries with a single connection to its server.
     rows = commands.run("tmux", "list-clients", "-F", "client\t" + CLIENT_FORMAT, ";",
-                        "list-windows", "-a", "-F", "\t".join(("window", WINDOW_FORMAT, SERVER,
-                                                                 ACTIVE_TERMINAL, "#{pane_title}"))).split("\n")
-    return parse_clients(row[len("client\t"):] for row in rows if row.startswith("client\t")), WindowRow.parse(rows)
+                        "list-windows", "-a", "-F", "window\t" + WINDOW_FORMAT).split("\n")
+    clients = parse_clients(row[len("client\t"):] for row in rows if row.startswith("client\t"))
+    windows = [window for row in rows if row.startswith("window\t") and (window := Window.parse(row[len("window\t"):]))]
+    return clients, windows
 
 
 def change_session_window(target, session, identity, name=None):

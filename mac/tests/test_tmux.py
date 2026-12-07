@@ -72,11 +72,11 @@ class TmuxIntegrationTest(unittest.TestCase):
                         deck.rename_window(second, "Already closed", None, server, key)
                     self.assertEqual([w["target"] for w in deck.state()["windows"] if w["active"]], [first])
                     tty = os.ttyname(slave)
-                    original = tmux.clients(include_session_name=True)[tty]
+                    original = tmux.clients()[tty]
                     self.assertEqual(original.session_name, "test")
                     session = "R&D #1; 資料 🐇"
                     run_tmux("rename-session", "-t", first.partition(":")[0], session)
-                    renamed = tmux.clients(include_session_name=True)[tty]
+                    renamed = tmux.clients()[tty]
                     self.assertEqual((renamed.session_name, renamed.identity), (session, original.identity))
                     scoped = deck.state(session="auto")
                     key = scoped["sessionKey"]

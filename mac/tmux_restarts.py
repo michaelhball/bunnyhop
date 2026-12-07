@@ -21,7 +21,11 @@ class TmuxRestarts:
         seconds is reused."""
         if fresh_for and time.monotonic() - self.windows_read_at < fresh_for:
             return self.windows_read
-        return self.remember(tmux.live_windows())
+        try:
+            _, windows = tmux.read()
+        except ValueError:
+            windows = []  # No tmux server runs.
+        return self.remember(windows)
 
     def remember(self, windows):
         """Keep the session name, window name, and position of each window, and return the windows that have IDs."""

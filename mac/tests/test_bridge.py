@@ -243,7 +243,7 @@ class BridgeTest(unittest.TestCase):
         for i, name in enumerate(names):
             expected[i].update(sessionName=name, sessionKey=f"41-100/${i + 1}")
         self.assertEqual(response["tabs"], expected)
-        run.assert_called_once_with("tmux", "list-clients", "-F", tmux.CLIENT_FORMAT + "\t#{client_session}")
+        run.assert_called_once_with("tmux", "list-clients", "-F", tmux.CLIENT_FORMAT)
 
     def test_only_authenticated_rename_accepts_a_bounded_json_name(self):
         route = "/tmux/41-100/$1:@2/rename"

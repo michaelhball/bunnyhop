@@ -34,16 +34,9 @@ class ItermTabs:
         rows = self.reader.call({"op": "tabs"}, timeout=10)["tabs"]
         if clients is None:
             try:
-                clients = tmux.clients(include_session_name=True)
+                clients = tmux.clients()
             except ValueError:
                 clients = {}
-        named = clients
-        if any(not client.session_name for client in clients.values()):
-            try:
-                # Passed-in clients may lack session names, which identify a tab that shows tmux after a restart.
-                named = tmux.clients(include_session_name=True)
-            except ValueError:
-                named = {}
         items, names = [], {}
         for tab in rows:
             client = clients.get(tab["tty"])
@@ -55,9 +48,8 @@ class ItermTabs:
                 item["sessionKey"] = client.session_key
             items.append(item)
             # A tab is known by the tmux session it shows, or else by a title the person gave it.
-            shown = named.get(tab["tty"])
-            if shown and shown.session_name:
-                tab["tabName"] = ("tmux", shown.session_name)
+            if client and client.session_name:
+                tab["tabName"] = ("tmux", client.session_name)
             elif tab.get("title"):
                 tab["tabName"] = ("title", tab["title"])
             if "tabName" in tab:

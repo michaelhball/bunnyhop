@@ -112,9 +112,8 @@ class Deck:
         if focus is not None:
             response["focusRoutes"], tty_in_focus, aliases = self.foreground(focus)
         try:
-            clients, window_rows = tmux.clients_and_windows()
-            live = self.restarts.remember([tmux.LiveWindow(row.instance, row.target, row.index, row.session, row.name)
-                                          for row in window_rows])
+            clients, windows = tmux.read()
+            live = self.restarts.remember(windows)
             # A page's tmux session and tab may date from before a restart. The page learns the ones that show it now.
             requested = source
             session, source = self.restarts.live_session(session, live), self.iterm.current(source)
@@ -128,7 +127,7 @@ class Deck:
             except ValueError as exc:
                 response.update(notice=str(exc), needsTmuxClient=True)
             sessions = {c.session_id for c in clients.values() if tmux.SESSION_KEY.fullmatch(c.session_key)}
-            windows = self.read_windows(window_rows, selected.target if selected else None, sessions)
+            windows = self.read_windows(windows, selected.target if selected else None, sessions)
             response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "agentStatus", "agent", "program") if k in w}
                                       for w in windows if "pinRoute" in w]
             # Buttons pinned before a tmux restart show the window that has their names now.
@@ -158,14 +157,15 @@ class Deck:
 
     def read_windows(self, rows, active, sessions):
         windows, terminals, window_panes, window_ttys, codex, openers = [], {}, {}, {}, {}, {}
-        for target, session, index, name, command, instance, terminal, title in rows:
+        for row in rows:
+            target, instance, command, title = row.target, row.instance, row.command, row.title
             if sessions is not None and target.partition(":")[0] not in sessions:
                 continue
-            item = dict(target=target, name=tmux.window_name(name), detail=f"{session} · window {index} · {command}",
-                        active=target == active)
+            item = dict(target=target, name=tmux.window_name(row.name),
+                        detail=f"{row.session} · window {row.index} · {command}", active=target == active)
             if tmux.INSTANCE.fullmatch(instance):
-                item["pinRoute"] = f"/tmux/{instance}/{target}"
-                pane, _, tty = terminal.partition("=")
+                item["pinRoute"] = row.route
+                pane, _, tty = row.terminal.partition("=")
                 if pane.startswith("%") and tty.startswith("/dev/"):
                     identity = (instance, pane)
                     terminals[tty] = identity
