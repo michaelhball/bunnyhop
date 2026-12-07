@@ -413,13 +413,13 @@ struct DeckView: View {
         switch button {
         case .pin(let pin):
             Button { tap(button, on: page) } label: {
-                HopTile(store: store, minHeight: height, title: pin.name, subtitle: pin.isTmux ? pin.kind : nil,
-                        app: pin.appID, active: focused, activity: store.activity(for: pin))
+                HopTile(icon: pin.appID.map { MacAppIcon(store: store, app: $0) }, minHeight: height, title: pin.name,
+                        subtitle: pin.isTmux ? pin.kind : nil, active: focused, activity: store.activity(for: pin))
             }
             .buttonStyle(.plain).accessibilityIdentifier("pin-" + pin.id.uuidString)
         case .window(let window):
             Button { tap(button, on: page) } label: {
-                HopTile(store: store, minHeight: height, title: window.name, subtitle: window.detail, app: nil,
+                HopTile(icon: nil, minHeight: height, title: window.name, subtitle: window.detail,
                         active: focused, activity: store.connected ? window.activity : nil)
             }.buttonStyle(.plain)
         }
@@ -473,17 +473,17 @@ struct DeckView: View {
     }
 }
 
+/// A button on the deck. The tile holds only what it shows, so it redraws only when that changes.
 struct HopTile: View {
-    @ObservedObject var store: DeckStore
+    let icon: MacAppIcon?
     let minHeight: CGFloat
     let title: String
     let subtitle: String?
-    let app: String?
     let active: Bool
     let activity: AgentActivity?
     var body: some View {
         HStack(spacing: 8) {
-            if let app { MacAppIcon(store: store, app: app) }
+            if let icon { icon }
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(HopFont.text(.headline, .semibold)).foregroundColor(active ? HopColor.cream : .white).lineLimit(3)
                 if let subtitle { Text(subtitle).font(HopFont.text(.caption)).foregroundColor(active ? HopColor.cream : HopColor.muted).lineLimit(2) }
@@ -509,18 +509,29 @@ struct HopTile: View {
     }
 }
 
+/// A Mac app's icon. The view reads the store's icons without observing the store: it copies the connection it shows
+/// the icon for, so it redraws and reloads only when the app or the connection changes.
 struct MacAppIcon: View {
-    @ObservedObject var store: DeckStore
+    let store: DeckStore
     let app: String
+    private let connection: Int
+    private let connected: Bool
     @State private var image: UIImage?
     @State private var imageOwner: Int?
+
+    init(store: DeckStore, app: String) {
+        self.store = store
+        self.app = app
+        connection = store.connectionID
+        connected = store.connected
+    }
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable().scaledToFit() }
             else { Image(systemName: "app.dashed").foregroundColor(HopColor.muted) }
         }.frame(width: 33, height: 33).accessibilityHidden(true)
-        .task(id: "\(app)-\(store.connectionID)-\(store.connected)") {
-            if imageOwner != store.connectionID { image = nil; imageOwner = store.connectionID }
+        .task(id: "\(app)-\(connection)-\(connected)") {
+            if imageOwner != connection { image = nil; imageOwner = connection }
             if store.paired {
                 let icon = await store.icon(for: app)
                 if !Task.isCancelled, let icon { image = icon }
@@ -529,8 +540,19 @@ struct MacAppIcon: View {
     }
 }
 
+/// The dictate button. It copies the dictation state it shows, so it updates only when that changes.
 private struct DictateControl: UIViewRepresentable {
-    @ObservedObject var store: DeckStore
+    let store: DeckStore
+    private let recording: Bool
+    private let holdToDictate: Bool
+    private let connected: Bool
+
+    init(store: DeckStore) {
+        self.store = store
+        recording = store.recording != nil
+        holdToDictate = store.holdToDictate
+        connected = store.connected
+    }
     final class Control: UIButton {
         weak var store: DeckStore?
         private var heldRecording: String?
@@ -563,15 +585,14 @@ private struct DictateControl: UIViewRepresentable {
     func updateUIView(_ control: Control, context: Context) {
         control.store = store
         var style = UIButton.Configuration.filled()
-        let active = store.recording != nil
-        style.title = active ? (store.holdToDictate ? "Release to finish" : "Finish dictation") : (store.holdToDictate ? "Hold to dictate" : "Dictate")
-        style.image = UIImage(systemName: active ? "waveform" : "mic.fill")
+        style.title = recording ? (holdToDictate ? "Release to finish" : "Finish dictation") : (holdToDictate ? "Hold to dictate" : "Dictate")
+        style.image = UIImage(systemName: recording ? "waveform" : "mic.fill")
         style.imagePadding = 7; style.cornerStyle = .fixed; style.background.cornerRadius = 13
         style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
             var attributes = $0; attributes.font = HopFont.uiText(.body, .semibold); return attributes
         }
         style.baseBackgroundColor = UIColor(HopColor.wine); style.baseForegroundColor = UIColor(HopColor.cream)
-        control.configuration = style; control.isEnabled = store.connected
+        control.configuration = style; control.isEnabled = connected
         control.accessibilityHint = "Record with Superwhisper on your Mac"
     }
 }
