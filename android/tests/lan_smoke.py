@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 from android.tests.emulator import (APK, DECK, PACKAGE, adb, bounds, center, current_tree, expect_rotation, read_screen,
-                                    save_text, tap, wait_for_text)
+                                    save_text, stop_app, tap, wait_for_text)
 from mac import companion
 from mac.tests.stand_in import Client, StandIn, Window, serving
 from mac.iterm_focus import MissingTarget
@@ -165,6 +165,8 @@ def drag(source, destination):
 
 def pin_tmux_window(window, session=None):
     tap("Add a button")
+    # Deck tiles can show "tmux window" too, so the test waits for the add menu before choosing from it.
+    wait_for_text("Mac app or window")
     tap("tmux window")
     if session:
         tap(session)
@@ -256,7 +258,7 @@ def verify_changed_mac_address(original, context, devices, deck):
                 save_text(old, new)
                 wait_for_text("Connected to Mac")
                 if new == address:
-                    adb("shell", "am", "force-stop", PACKAGE)
+                    stop_app()
                     adb("shell", "am", "start", "-n", DECK)
                     wait_for_text("Connected to Mac")
                     assert moved.reused_state_socket.wait(12), "The phone did not keep the new Mac address"
@@ -315,7 +317,7 @@ def run():
              serving(EmulatorLANServer(("127.0.0.1", 0), context, devices, deck)) as server:
             port = server.server_port
             def relaunch():
-                adb("shell", "am", "force-stop", PACKAGE)
+                stop_app()
                 adb("shell", "am", "start", "-n", DECK)
 
             relaunch()

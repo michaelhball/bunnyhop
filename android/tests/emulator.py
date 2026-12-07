@@ -44,6 +44,14 @@ def current_tree():
     return ElementTree.fromstring(adb("shell", "cat", SCREEN))
 
 
+def attempts(seconds):
+    """Yield once, then again until the seconds have passed."""
+    deadline = time.monotonic() + seconds
+    yield
+    while time.monotonic() < deadline:
+        yield
+
+
 def bounds(node):
     """A node's left, top, right, and bottom edges in pixels."""
     return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
@@ -87,6 +95,23 @@ def wait_for_text(label, scroll=False, editable=False):
                 adb("shell", "input", "swipe", x, str(bottom - margin), x, str(top + margin), "220")
         time.sleep(.2)
     raise AssertionError(f"Missing screen control {label!r}. Visible emulator labels: {labels!r}")
+
+
+def stop_app():
+    """Leave the app, wait until Android has stopped it, then kill it.
+
+    The app saves its settings in the background, and Android finishes those writes when it stops the app. A kill
+    while the app is in front can lose a setting the app saved a moment earlier.
+    """
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    for _ in attempts(10):
+        activities = adb("shell", "dumpsys", "activity", "-p", PACKAGE, "activities")
+        if all(state in {"STOPPED", "DESTROYED"} for state in re.findall(r"^\s*state=(\w+)", activities, re.M)):
+            break
+        time.sleep(.1)
+    else:
+        raise AssertionError("Android did not stop the app after it left the screen")
+    adb("shell", "am", "force-stop", PACKAGE)
 
 
 def save_text(initial, replacement):
