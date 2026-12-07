@@ -103,9 +103,9 @@ class Handler(BaseHTTPRequestHandler):
                         self.close_connection = True
                         return self.reply(401, {"error": "The Mac disconnected this phone."})
                     if rename:
-                        response = {"name": self.server.deck.rename(self.path, data["name"], source, session)}
+                        response = {"name": self.server.deck.rename(self.path, data["name"], source)}
                     else:
-                        self.server.deck.tap(self.path, source, session)
+                        self.server.deck.tap(self.path, source)
                         response = {}
                 self.reply(200, response)
             elif self.path in ("/state", "/focus"):

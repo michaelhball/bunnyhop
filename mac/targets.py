@@ -24,6 +24,10 @@ class TmuxWindow:
     def route(self):
         return f"/tmux/{self.server}/{self.window}"
 
+    @property
+    def session_key(self):
+        return f"{self.server}/{self.window.partition(':')[0]}"
+
 
 @dataclass(frozen=True)
 class Rename:

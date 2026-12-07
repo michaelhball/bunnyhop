@@ -54,22 +54,22 @@ class TmuxIntegrationTest(unittest.TestCase):
                     server = key.partition("/")[0]
                     run_tmux("set-option", "-w", "-t", second, "automatic-rename", "on")
                     name = r"-bunny #{session_name} 🐇\test;"
-                    self.assertEqual(deck.rename_window(second, name, None, server, key), name)
+                    self.assertEqual(deck.rename(f"/tmux/{server}/{second}/rename", name), name)
                     self.assertEqual(run_tmux("show-options", "-wv", "-t", second, "automatic-rename"), "off")
                     state = deck.state()["windows"]
                     self.assertEqual([(w["name"], w["active"]) for w in state],
                                      [("First", True), (name, False)])
                     self.assertEqual(run_tmux("display", "-p", "-t", second, "#{session_name}"), "test")
-                    deck.tap(state[1]["pinRoute"], None, key)
-                    deck.rename_window(second, "Renamed", None, server, key)
+                    deck.tap(state[1]["pinRoute"])
+                    deck.rename(state[1]["pinRoute"] + "/rename", "Renamed")
                     self.assertEqual([w["name"] for w in deck.state()["windows"] if w["active"]], ["Renamed"])
                     run_tmux("kill-window", "-t", second)
                     with patch.object(deck.iterm, "select") as focus:
-                        with self.assertRaisesRegex(ValueError, "window has closed"):
-                            deck.open_target(targets.parse(state[1]["pinRoute"]), "closed-window-tab", key)
+                        with self.assertRaisesRegex(MissingTarget, "No tmux window called “Renamed”"):
+                            deck.tap(state[1]["pinRoute"], "closed-window-tab")
                         focus.assert_not_called()
-                    with self.assertRaises(ValueError):
-                        deck.rename_window(second, "Already closed", None, server, key)
+                    with self.assertRaises(MissingTarget):
+                        deck.rename(state[1]["pinRoute"] + "/rename", "Already closed")
                     self.assertEqual([w["target"] for w in deck.state()["windows"] if w["active"]], [first])
                     tty = os.ttyname(slave)
                     original = tmux.clients()[tty]
@@ -82,9 +82,9 @@ class TmuxIntegrationTest(unittest.TestCase):
                     key = scoped["sessionKey"]
                     self.assertEqual(key, renamed.session_key)
                     route = scoped["windows"][0]["pinRoute"]
-                    deck.tap(route, None, key)
+                    deck.tap(route)
                     new_name = """QA 'home' "$PATH" #{session_name} 🐇;"""
-                    self.assertEqual(deck.rename_window(first, new_name, None, server, key), new_name)
+                    self.assertEqual(deck.rename(route + "/rename", new_name), new_name)
                     for server, ident in [("0-0/" + renamed.session_id, renamed.identity), (key, "0/0")]:
                         with self.assertRaisesRegex(ValueError, "changed"):
                             tmux.change_session_window(first, server, ident, "wrong window")
@@ -144,13 +144,12 @@ class TmuxIntegrationTest(unittest.TestCase):
                     self.assertEqual(sorted(window["name"] for window in after["windows"]), ["editor", "logs"])
                     pins = {pin["pinRoute"]: pin["name"] for pin in after["pinWindows"]}
                     self.assertEqual(pins[route], "logs")
-                    target, _ = deck.restarts.follow(targets.parse(route), key)
-                    self.assertNotEqual(target.route, route)
-                    deck.tap(route, None, key)
+                    self.assertNotEqual(deck.restarts.follow(targets.parse(route), deck.restarts.windows()).route, route)
+                    deck.tap(route)
                     self.assertEqual(run_tmux("display", "-p", "#{window_name}"), "logs")
                     run_tmux("rename-window", "-t", "work:logs", "renamed")
                     with self.assertRaisesRegex(MissingTarget, "No tmux window called “logs” is open in the session “work”"):
-                        deck.tap(route, None, key)
+                        deck.tap(route)
             finally:
                 subprocess.run(cmd + ["kill-server"], env=env, capture_output=True, timeout=5)
                 for master, slave, client in opened:

@@ -5,10 +5,8 @@ from typing import NamedTuple
 
 if __package__:
     from . import commands
-    from .iterm_focus import MissingTarget
 else:
     import commands
-    from iterm_focus import MissingTarget
 
 TARGET = re.compile(r"\$[0-9]+:@[0-9]+")
 SERVER = "#{pid}-#{start_time}"
@@ -79,24 +77,11 @@ class Window(NamedTuple):
         return cls(instance, target, index, session, name, command, terminal, title)
 
 
-def clients(expected_server=None, *, target=None):
-    """Return the attached clients by terminal. With expected_server or target, first check that the server is the
-    same one and that the window still exists."""
-    args = ["list-clients", "-F", CLIENT_FORMAT]
-    if target:
-        # tmux may resolve a missing window to the session's active window.
-        # Compare the resolved IDs before we bring any Mac window forward.
-        args = ["display-message", "-p", "-t", target, "#{session_id}:#{window_id}", ";", *args]
-    if expected_server:
-        args = ["display-message", "-p", SERVER, ";", *args]
+def clients():
+    """Return the attached clients by terminal."""
     # tmux separates records with LF. Other Unicode line separators may be
     # part of a name and must not break its association with the client tty.
-    rows = commands.run("tmux", *args).split("\n")
-    if expected_server and (not rows or rows.pop(0) != expected_server):
-        raise MissingTarget("tmux restarted, so this button’s window is gone.")
-    if target and (not rows or rows.pop(0) != target):
-        raise MissingTarget("This tmux window has closed.")
-    return parse_clients(rows)
+    return parse_clients(commands.run("tmux", "list-clients", "-F", CLIENT_FORMAT).split("\n"))
 
 
 def parse_clients(rows):

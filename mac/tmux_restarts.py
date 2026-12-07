@@ -16,16 +16,21 @@ class TmuxRestarts:
         self.windows_read = []
         self.windows_read_at = 0
 
+    def read(self):
+        """Read tmux's attached clients by terminal and every window, and remember the windows' names. Raise ValueError
+        when no tmux server runs."""
+        clients, windows = tmux.read()
+        return clients, self.remember(windows)
+
     def windows(self, fresh_for=0):
         """List every window on the tmux server, or none when no server runs. A list read in the last fresh_for
         seconds is reused."""
         if fresh_for and time.monotonic() - self.windows_read_at < fresh_for:
             return self.windows_read
         try:
-            _, windows = tmux.read()
+            return self.read()[1]
         except ValueError:
-            windows = []  # No tmux server runs.
-        return self.remember(windows)
+            return self.remember([])  # No tmux server runs.
 
     def remember(self, windows):
         """Keep the session name, window name, and position of each window, and return the windows that have IDs."""
@@ -76,17 +81,14 @@ class TmuxRestarts:
                     former[route] = live
         return former
 
-    def follow(self, target, session):
-        """Return the target and page session key with a tmux window and session from before a restart replaced by the
-        live ones that have the remembered names. Raise MissingTarget when no window has the button's names."""
-        pinned = isinstance(target, targets.TmuxWindow)
-        if pinned or session not in (None, "auto"):
-            windows = self.windows()
-            if pinned:
-                live = self.live_route(target.route, windows)
-                if live and live != target.route:
-                    target = targets.parse(live)
-                elif not live and (name := self.names.name(target.route)):
-                    raise MissingTarget(f"No tmux window called “{name[1]}” is open in the session “{name[0]}”.")
-            session = self.live_session(session, windows)
-        return target, session
+    def follow(self, window, windows):
+        """Return the live window a tmux button leads to: its own window while it exists, otherwise the window with
+        the remembered names. Raise MissingTarget when no window in windows matches."""
+        live = self.live_route(window.route, windows)
+        if live:
+            return window if live == window.route else targets.parse(live)
+        if name := self.names.name(window.route):
+            raise MissingTarget(f"No tmux window called “{name[1]}” is open in the session “{name[0]}”.")
+        if all(each.instance != window.server for each in windows):
+            raise MissingTarget("tmux restarted, so this button’s window is gone.")
+        raise MissingTarget("This tmux window has closed.")

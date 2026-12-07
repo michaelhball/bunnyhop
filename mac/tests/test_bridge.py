@@ -249,24 +249,23 @@ class BridgeTest(unittest.TestCase):
         route = "/tmux/41-100/$1:@2/rename"
         data = json.dumps({"name": "資料 · bunny 🐇"}).encode()
         headers = {"Content-Type": "application/json", "X-Bunny-Hop-Session": "41-100/$1"}
-        with patch.object(self.server.deck.restarts, "windows", return_value=[]), \
-             patch.object(self.server.deck, "rename_window", return_value="資料 · bunny 🐇") as rename:
+        with patch.object(self.server.deck, "rename", return_value="資料 · bunny 🐇") as rename:
             self.assertEqual(self.send("POST", route, body=data, headers=headers), (200, {"name": "資料 · bunny 🐇"}))
-            rename.assert_called_once_with("$1:@2", "資料 · bunny 🐇", None, "41-100", "41-100/$1")
+            rename.assert_called_once_with(route, "資料 · bunny 🐇", None)
             rename.reset_mock()
             self.assertEqual(self.send("POST", route, "wrong", body=data, headers=headers)[0], 401)
             for path, body in [(route, b"{}"), (route, b"[]"), (route, b"x" * 2049), ("/window/$1:@2/rename", data)]:
                 self.assertEqual(self.send("POST", path, body=body, headers=headers)[0], 400)
             rename.assert_not_called()
 
-    def test_rename_checks_the_name_and_session_before_changing_a_window(self):
+    def test_rename_checks_the_name_before_changing_a_window(self):
         deck = self.server.deck
         with patch.object(commands, "run") as run:
             for name in (None, "", " ", "line\nbreak", "a" * 129):
                 with self.assertRaises(ValueError):
-                    deck.rename_window("$1:@2", name, None, "41-100", "41-100/$1")
-            with self.assertRaisesRegex(ValueError, "requested tmux session"):
-                deck.rename_window("$2:@2", "Other session", None, "41-100", "41-100/$1")
+                    deck.rename("/tmux/41-100/$1:@2/rename", name)
+            with self.assertRaisesRegex(ValueError, "Unknown action"):
+                deck.rename("/tmux/41-100/$1:@2", "Not a rename route")
             run.assert_not_called()
 
     @patch.object(commands, "run")
@@ -351,9 +350,9 @@ class BridgeTest(unittest.TestCase):
 
     @patch.object(commands, "run")
     def test_pinned_tmux_window_rejects_recycled_ids_after_restart(self, run):
-        run.return_value = "42-101\n/dev/test\t$1:@1\t57/9"
-        with self.assertRaisesRegex(ValueError, "tmux restarted"):
-            self.server.deck.open_target(targets.TmuxWindow("41-100", "$1:@1"), None, "41-100/$1")
+        run.return_value = "client\t/dev/test\t$1:@1\t57/9\t42-101\twork\nwindow\t$1:@1\twork\t0\tOne\tzsh\t42-101\t%1=/dev/p1"
+        with self.assertRaisesRegex(MissingTarget, "tmux restarted"):
+            self.server.deck.tap("/tmux/41-100/$1:@1")
         self.assertEqual(run.call_count, 1)
 
     @patch.object(commands, "run")
@@ -375,7 +374,7 @@ class BridgeTest(unittest.TestCase):
                                   "agent": "claude"}])
             self.assertEqual((run.call_count, snapshot.call_count), (4, 4))
 
-    def test_ambiguous_clients_require_a_matching_tab_and_actions_reject_another_session(self):
+    def test_ambiguous_clients_require_a_matching_tab_and_a_bad_session_header_is_refused(self):
         deck = self.server.deck
         clients = {t: tmux.TmuxClient("$1:@1", t + "/1", "41-100") for t in ("a", "b")}
         deck.iterm.tabs = {"second": {"tty": "b", "client": "b/1"}}
@@ -384,9 +383,6 @@ class BridgeTest(unittest.TestCase):
             with self.assertRaises(tmux.ChooseTmuxClient):
                 deck.session_client(clients, "41-100/$1", source)
         with patch.object(commands, "run") as run:
-            for key in ["41-100/$2","42-100/$1","auto"]:
-                with self.assertRaisesRegex(ValueError,"requested tmux session"):
-                    deck.open_target(targets.TmuxWindow("41-100", "$1:@1"), session=key)
             self.assertEqual(self.send("GET","/state",headers={"X-Bunny-Hop-Session":"not a key"})[0],400)
             run.assert_not_called()
 
@@ -394,8 +390,9 @@ class BridgeTest(unittest.TestCase):
     def test_single_iterm_client_finds_host_tab_without_setup(self, run):
         deck = bridge.Deck("iTerm")
         deck.iterm.tabs = {"asession": {"id": "asession", "tty": "/dev/test", "client": "42/7"}}
-        run.side_effect = ["41-100\n$1:@2\n/dev/test\t$1:@1\t42/7\t41-100", "ok:Two"]
+        run.side_effect = ["client\t/dev/test\t$1:@1\t42/7\t41-100\twork\n"
+                           "window\t$1:@2\twork\t1\tTwo\tzsh\t41-100\t%2=/dev/p2", "ok:Two"]
         with patch.object(deck.iterm, "select", return_value="/dev/test") as focus:
-            deck.open_target(targets.TmuxWindow("41-100", "$1:@2"), None, "41-100/$1")
+            deck.tap("/tmux/41-100/$1:@2")
         focus.assert_called_once_with("asession")
         self.assertEqual(run.call_args.args[:3], ("tmux", "if-shell", "-F"))

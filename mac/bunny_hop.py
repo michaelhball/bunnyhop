@@ -288,53 +288,35 @@ class Deck:
                     aliases[former] = route
         return aliases
 
-    def window_client(self, target, source, session, server):
-        """Return the client that shows a tmux window's session, checking the window belongs to that session."""
-        key = tmux.SESSION_KEY.fullmatch(session or "")
-        if not key or key[2] != target.partition(":")[0] or key[1] != server:
-            raise ValueError("This window does not belong to the requested tmux session.")
-        clients = tmux.clients(server, target=target)
-        return self.session_client(clients, session, source), clients
-
-    def rename_window(self, target, name, source, server, session):
-        if (not tmux.TARGET.fullmatch(target) or not isinstance(name, str) or not name.strip()
-                or len(name) > 128 or any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in name)):
-            raise ValueError("Use a single-line window name of 1–128 characters.")
-        tty, clients = self.window_client(target, source, session, server)
-        # rename-window expands tmux formats, so a literal # is written twice.
-        actual = tmux.change_session_window(target, session, clients[tty].identity, name.replace("#", "##"))
-        if actual != name:
-            raise ValueError("tmux did not keep that name. Try again.")
-        return actual
-
-    def follow(self, target, source, session):
-        """Replace a tmux window, tmux session, or iTerm tab from before a restart with the live one that has the same
-        names."""
-        target, session = self.restarts.follow(target, session)
-        return target, self.iterm.current(source), session
-
-    def tap(self, route, source=None, session=None):
-        """Open a button's target on the Mac. source and session are the iTerm tab and tmux session of the button's
-        page."""
+    def tap(self, route, source=None):
+        """Open a button's target on the Mac. source is the iTerm tab a tmux window's button names for its session."""
         target = targets.parse(route)
         if isinstance(target, targets.Rename):
             raise ValueError("Expected a window name")
-        self.open_target(*self.follow(target, source, session))
+        self.open_target(target, self.iterm.current(source))
 
-    def rename(self, route, name, source=None, session=None):
+    def rename(self, route, name, source=None):
         """Rename the tmux window of a button's rename route, and return the name tmux kept."""
         target = targets.parse(route)
         if not isinstance(target, targets.Rename):
             raise ValueError("Unknown action")
-        window, source, session = self.follow(target.window, source, session)
-        return self.rename_window(window.window, name, source, window.server, session)
+        if (not isinstance(name, str) or not name.strip() or len(name) > 128
+                or any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in name)):
+            raise ValueError("Use a single-line window name of 1–128 characters.")
+        window, tty, clients = self.window_client(target.window, self.iterm.current(source))
+        # rename-window expands tmux formats, so a literal # is written twice.
+        actual = tmux.change_session_window(window.window, window.session_key, clients[tty].identity,
+                                            name.replace("#", "##"))
+        if actual != name:
+            raise ValueError("tmux did not keep that name. Try again.")
+        return actual
 
-    def open_target(self, target, source=None, session=None):
-        """Bring a target forward on the Mac, or take a dictation step. source and session are the iTerm tab and tmux
-        session of the page a tmux window's button is on."""
+    def open_target(self, target, source=None):
+        """Bring a target forward on the Mac, or take a dictation step. source is the iTerm tab a tmux window's button
+        names for its session."""
         match target:
             case targets.TmuxWindow():
-                self.select_window(target.window, source, session, target.server)
+                self.select_window(target, source)
             case targets.Recording():
                 self.dictation.command(target.token, target.verb)
             case targets.SlackView():
@@ -350,14 +332,21 @@ class Deck:
             case targets.MacApp():
                 self.focus_app(target)
 
-    def select_window(self, target, source, session, server):
+    def window_client(self, window, source):
+        """Return the live window a tmux button leads to, the terminal of the client that shows the window's session,
+        and every attached client. A window from before a tmux restart leads to the window with the same names."""
+        clients, windows = self.restarts.read()
+        window = self.restarts.follow(window, windows)
+        return window, self.session_client(clients, window.session_key, source), clients
+
+    def select_window(self, window, source):
         """Show a tmux window in the terminal tab of the client that shows its session."""
-        client, clients = self.window_client(target, source, session, server)
+        window, tty, clients = self.window_client(window, source)
         if source or self.terminal == "iTerm":
-            source = self.iterm.source(client, clients)
-        if source and self.iterm.select(source) != client:
+            source = self.iterm.source(tty, clients)
+        if source and self.iterm.select(source) != tty:
             raise ValueError("The chosen terminal changed. Choose a tmux client again.")
-        tmux.change_session_window(target, session, clients[client].identity)
+        tmux.change_session_window(window.window, window.session_key, clients[tty].identity)
         if not source:
             self.mac_apps.call({"op": "focus", "name": self.terminal})
 

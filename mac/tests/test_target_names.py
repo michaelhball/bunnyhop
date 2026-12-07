@@ -8,6 +8,7 @@ from unittest.mock import patch
 from mac import bunny_hop as bridge
 from mac import commands, targets, tmux
 from mac import target_names
+from mac.iterm_focus import MissingTarget
 from mac.target_names import TargetNames
 
 
@@ -98,9 +99,14 @@ class FollowRestartTest(unittest.TestCase):
                                                           before[2].route: "/tmux/20-200/$4:@9"})
         renamed = [after[0], after[1], tmux.Window("20-200", "$4:@7", "0", "work", "notes")]
         self.assertIsNone(self.deck.restarts.live_route(before[0].route, renamed))
-        with patch.object(self.deck.restarts, "windows", return_value=after):
-            moved = self.deck.restarts.follow(targets.parse(before[1].route), "10-100/$1")
-        self.assertEqual(moved, (targets.TmuxWindow("20-200", "$4:@8"), "20-200/$4"))
+        self.assertEqual(self.deck.restarts.follow(targets.parse(before[1].route), after),
+                         targets.TmuxWindow("20-200", "$4:@8"))
+        with self.assertRaisesRegex(MissingTarget, "No tmux window called “editor” is open in the session “work”"):
+            self.deck.restarts.follow(targets.parse(before[0].route), renamed)
+        with self.assertRaisesRegex(MissingTarget, "tmux restarted"):
+            self.deck.restarts.follow(targets.TmuxWindow("10-100", "$1:@99"), after)
+        with self.assertRaisesRegex(MissingTarget, "This tmux window has closed"):
+            self.deck.restarts.follow(targets.TmuxWindow("20-200", "$4:@99"), after)
         focused = self.deck.with_former_routes(["/tmux/20-200/$4:@7", "/apps/com.googlecode.iterm2"],
                                                self.deck.restarts.former_routes(after))
         self.assertEqual(focused, ["/tmux/20-200/$4:@7", before[0].route, "/apps/com.googlecode.iterm2"])

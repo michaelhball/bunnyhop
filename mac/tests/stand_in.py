@@ -179,7 +179,7 @@ class StandIn:
         deck.dictation = Dictation(self.recordings.append, self.recordings.append)
         # Tests check the taps and renames that reach the Deck. Setting a side effect makes the next ones fail.
         deck.tap = Mock(wraps=deck.tap)
-        deck.rename_window = Mock(wraps=deck.rename_window)
+        deck.rename = Mock(wraps=deck.rename)
         self.patches = [patch.object(commands, "run", self.run)]
 
     def __enter__(self):

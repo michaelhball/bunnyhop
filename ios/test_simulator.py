@@ -66,8 +66,8 @@ class SimulatorMac(StandIn):
         deck.codex.snapshot = self.chat_states
         self.real_state, deck.state = deck.state, self.state
         deck.tap.side_effect = self.action
-        self.real_rename = deck.rename_window._mock_wraps
-        deck.rename_window.side_effect = self.rename
+        self.real_rename = deck.rename._mock_wraps
+        deck.rename.side_effect = self.rename
 
     def chat_states(self, wanted):
         assert wanted == {CHAT}
@@ -86,7 +86,7 @@ class SimulatorMac(StandIn):
     def state(self, source=None, session="auto", focus=None):
         with self.lock:
             self.selections.add((source, session))
-            done = self.actions == [(TARGET, *PERSONAL[:2])] and self.dictated_after_hop
+            done = self.actions == [(TARGET, PERSONAL[0])] and self.dictated_after_hop
         if (source, session) not in (WORK[:2], PERSONAL[:2], (None, "auto")):
             raise ValueError("Unexpected session headers in fixture.")
         state = self.real_state(source, session, focus)
@@ -94,34 +94,34 @@ class SimulatorMac(StandIn):
             state["notice"] = COMPLETE
         return state
 
-    def rename(self, target, name, source, server, session):
-        assert (target, source, server, session) == (PERSONAL[2], PERSONAL[0], "741-900", PERSONAL[1])
+    def rename(self, route, name, source):
+        assert (route, source) == (TARGET + "/rename", PERSONAL[0])
         with self.lock:
             self.renames += 1
             if self.stale_window:
                 raise ValueError("This window has closed.")
-        return self.real_rename(target, name, source, server, session)
+        return self.real_rename(route, name, source)
 
-    def action(self, path, source, session):
+    def action(self, path, source):
         with self.lock:
             if path == CHAT_ROUTE:
-                assert (source, session) == (None, None)
+                assert source is None
                 self.chat_taps += 1
                 self.old_focus_samples = 2
             elif match := MIC.fullmatch(path):
-                assert (source, session) == (None, None)
+                assert source is None
                 if match[2] in ("start", "start-send"):
-                    self.dictated_after_hop = self.actions == [(TARGET, *PERSONAL[:2])]
+                    self.dictated_after_hop = self.actions == [(TARGET, PERSONAL[0])]
             elif path == FIRST_APP:
-                assert (source, session) == (None, None)
+                assert source is None
                 self.app_taps += 1
                 if self.app_taps == 1:
                     raise ValueError("Open Notes on your Mac and try again.")
             else:
-                self.actions.append((path, source, session))
-                if self.actions != [(TARGET, *PERSONAL[:2])][:len(self.actions)]:
+                self.actions.append((path, source))
+                if self.actions != [(TARGET, PERSONAL[0])][:len(self.actions)]:
                     raise ValueError("Unexpected action order or source headers in the simulator fixture.")
-        return self.deck.tap._mock_wraps(path, source, session)
+        return self.deck.tap._mock_wraps(path, source)
 
 
 class LocalHandler(companion.LANHandler):

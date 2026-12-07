@@ -112,7 +112,7 @@ def assert_deck_holds_screen(expected):
 
 
 def wait_for_action(action, *args):
-    """Wait until the stand-in Mac's last action has these arguments. A tap reaches the Mac in the background."""
+    """Wait until the stand-in Mac's last tap has these arguments. A tap reaches the Mac in the background."""
     for _ in range(50):
         if action.call_args == ((*args,), {}):
             return
@@ -301,15 +301,15 @@ def run():
         session_states = mac.sessions
         opencode_session = {"id": "ses_" + "Op3nC0de" * 3 + "Ab", "name": "Refactor parser", "project": "atlas"}
         opencode_states = mac.opencode
-        renames, real_rename = [], deck.rename_window._mock_wraps
+        renames, real_rename = [], deck.rename._mock_wraps
 
-        def rename(target, name, source, server_id, session_key):
+        def rename(route, name, source):
             # The Mac refuses the first rename, so the test sees the phone keep the typed name for a retry.
             renames.append(name)
             if renames == ["Research"]:
                 raise ValueError("Window temporarily unavailable. Try again.")
-            return real_rename(target, name, source, server_id, session_key)
-        deck.rename_window.side_effect = rename
+            return real_rename(route, name, source)
+        deck.rename.side_effect = rename
         with patch("mac.conversations.recent_codex", return_value=[chat]), \
              patch("mac.conversations.recent_claude_code", return_value=[session]), \
              patch("mac.opencode.recent", return_value=[opencode_session]), mac, \
@@ -369,7 +369,7 @@ def run():
             tap("Brave Browser, Mac app")
             wait_for_text("First hop complete. Use + to add another button.")
             assert deck.tap.call_count == 2
-            deck.tap.assert_called_with("/apps/com.brave.Browser", None, None)
+            deck.tap.assert_called_with("/apps/com.brave.Browser", None)
             deck.tap.reset_mock()
             relaunch()
             wait_for_text("Brave Browser, Mac app")
@@ -472,8 +472,8 @@ def run():
             wait_for_text("Research", editable=True)
             tap_keyboard_done()
             wait_for_text("Research, QA work · window 1 · zsh")
-            assert deck.rename_window.call_count == 2
-            deck.rename_window.assert_called_with("$0:@1", "Research", work_tab["id"], "42-100", work_key)
+            assert deck.rename.call_count == 2
+            deck.rename.assert_called_with(f"/tmux/{work_key}:@1/rename", "Research", work_tab["id"])
             deck.tap.assert_not_called()
 
             tap("Add a button")
@@ -517,7 +517,7 @@ def run():
             tap("Rename tmux window")
             save_text("Research", "Analysis")
             wait_for_text("Analysis, tmux window")
-            deck.rename_window.assert_called_with("$0:@1", "Analysis", work_tab["id"], "42-100", work_key)
+            deck.rename.assert_called_with(f"/tmux/{work_key}:@1/rename", "Analysis", work_tab["id"])
             mac.window_status["@1"] = "waiting"
             wait_for_text("Analysis, tmux window, Claude Needs input")
             del mac.window_status["@1"]
@@ -533,13 +533,13 @@ def run():
             # A tmux button shows its window's name, so the button now reads First. It keeps its place.
             assert centers("First, tmux window")[0] == place, ("moved", place)
             tap("First, tmux window")
-            wait_for_action(deck.tap, f"/tmux/{work_key}:@0", work_tab["id"], work_key)
+            wait_for_action(deck.tap, f"/tmux/{work_key}:@0", work_tab["id"])
             # Pick again from the button's menu returns it to its window for the steps below.
             tap("First, tmux window", hold=True)
             tap("Pick again…")
             tap("Analysis · QA work · window 1 · zsh")
             tap("Analysis, tmux window")
-            wait_for_action(deck.tap, f"/tmux/{work_key}:@1", work_tab["id"], work_key)
+            wait_for_action(deck.tap, f"/tmux/{work_key}:@1", work_tab["id"])
             tap("Work", hold=True)
             tap("Rename page")
             wait_for_text("Work", editable=True)
@@ -592,13 +592,13 @@ def run():
             tap("Review, tmux window")
             mac.window_status["@2"] = "busy"
             wait_for_text("Review, tmux window, Claude Working")
-            deck.tap.assert_any_call(play_window, play_tab["id"], play_key)
+            deck.tap.assert_any_call(play_window, play_tab["id"])
             del mac.window_status["@2"]
             tap("Review, tmux window", hold=True)
             tap("Rename tmux window")
             save_text("Review", "Shipped")
             wait_for_text("Shipped, tmux window")
-            deck.rename_window.assert_called_with("$1:@2", "Shipped", play_tab["id"], "42-100", play_key)
+            deck.rename.assert_called_with(f"/tmux/{play_key}:@2/rename", "Shipped", play_tab["id"])
 
             # The earlier drag put Studio before tmux. Swipe through the saved order.
             tap("Play")
@@ -615,8 +615,8 @@ def run():
             tap("Analysis, tmux window")
             tap("Shipped, tmux window")
             tap("Add a button")
-            deck.tap.assert_any_call(work_window, work_tab["id"], work_key)
-            deck.tap.assert_any_call(play_window, play_tab["id"], play_key)
+            deck.tap.assert_any_call(work_window, work_tab["id"])
+            deck.tap.assert_any_call(play_window, play_tab["id"])
             tap("iTerm tab")
             tap("tmux attach · Window 2 · Tab 3")
             wait_for_text("tmux attach, iTerm tab")
@@ -700,7 +700,7 @@ def run():
             chat_states[chat["id"]] = "idle"
             tap(label + ", Codex Ready")
             wait_for_text("Connected to Mac")
-            deck.tap.assert_any_call("/chat/codex/" + chat["id"], None, None)
+            deck.tap.assert_any_call("/chat/codex/" + chat["id"], None)
             apps[:] = [{"id": "com.anthropic.claudefordesktop", "name": "Claude", "running": True}]
             tap("Add a button")
             tap("Mac app or window")
@@ -712,7 +712,7 @@ def run():
             session_states[session["id"]] = "waiting"
             tap(session_label + ", Claude Needs input")
             wait_for_text("Connected to Mac")
-            deck.tap.assert_any_call("/chat/claude-code/" + session["id"], None, None)
+            deck.tap.assert_any_call("/chat/claude-code/" + session["id"], None)
             apps[:] = [{"id": "ai.opencode.desktop", "name": "OpenCode", "running": True}]
             tap("Add a button")
             tap("Mac app or window")
@@ -724,7 +724,7 @@ def run():
             opencode_states[opencode_session["id"]] = "busy"
             tap(opencode_label + ", OpenCode Working")
             wait_for_text("Connected to Mac")
-            deck.tap.assert_any_call("/chat/opencode/" + opencode_session["id"], None, None)
+            deck.tap.assert_any_call("/chat/opencode/" + opencode_session["id"], None)
             apps[:] = [{"id": "com.openai.codex", "name": "Codex", "running": True}]
             chat_states.clear()
             wait_for_text(label)
@@ -794,7 +794,7 @@ def run():
             button = "Sprint board, Brave Browser tab"
             tap(button)
             wait_for_text("Connected to Mac")
-            deck.tap.assert_any_call(route, None, None)
+            deck.tap.assert_any_call(route, None)
             # Change foreground independently of the most recently tapped tile.
             for focused in (route, "/apps/com.openai.codex", "/apps/org.example.Elsewhere"):
                 foreground[:] = [focused]

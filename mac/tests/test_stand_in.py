@@ -30,12 +30,12 @@ class StandInTest(unittest.TestCase):
 
     def test_a_tap_selects_the_window_and_a_rename_keeps_every_character(self):
         with work_mac() as mac:
-            mac.deck.tap("/tmux/42-100/$0:@2", WORK_TAB, "42-100/$0")
+            mac.deck.tap("/tmux/42-100/$0:@2", WORK_TAB)
             self.assertEqual(mac.tmux.clients[0].window, "@2")
             name = "R&D #1; 資料 🐇 \"two\""
-            self.assertEqual(mac.deck.rename_window("$0:@2", name, WORK_TAB, "42-100", "42-100/$0"), name)
+            self.assertEqual(mac.deck.rename("/tmux/42-100/$0:@2/rename", name, WORK_TAB), name)
             self.assertEqual(mac.tmux.window("$0:@2").name, name)
-            mac.deck.tap.assert_called_once_with("/tmux/42-100/$0:@2", WORK_TAB, "42-100/$0")
+            mac.deck.tap.assert_called_once_with("/tmux/42-100/$0:@2", WORK_TAB)
 
     def test_buttons_follow_same_named_windows_after_tmux_restarts(self):
         with work_mac() as mac:
@@ -47,14 +47,14 @@ class StandInTest(unittest.TestCase):
             mac.tmux.clients = [Client("/dev/ttys001", "$3", "@8", "502/9")]
             new = mac.deck.state(WORK_TAB, old["sessionKey"])
             self.assertEqual(new["sessionKey"], "43-200/$3")
-            mac.deck.tap("/tmux/42-100/$0:@2", WORK_TAB, old["sessionKey"])
+            mac.deck.tap("/tmux/42-100/$0:@2", WORK_TAB)
             self.assertEqual(mac.tmux.clients[0].window, "@9")
 
     def test_a_closed_window_or_tab_is_reported_missing(self):
         with work_mac() as mac:
             mac.tmux.windows.pop()
-            with self.assertRaisesRegex(ValueError, "can't find window"):
-                mac.deck.tap("/tmux/42-100/$0:@2", WORK_TAB, "42-100/$0")
+            with self.assertRaisesRegex(MissingTarget, "This tmux window has closed"):
+                mac.deck.tap("/tmux/42-100/$0:@2", WORK_TAB)
             with self.assertRaises(MissingTarget):
                 mac.deck.tap("/tab/BBBBBBBB-0000-4000-8000-000000000002")
 
