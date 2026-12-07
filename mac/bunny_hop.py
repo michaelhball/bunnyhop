@@ -5,15 +5,15 @@ import unicodedata
 from threading import Lock
 
 if __package__:
-    from . import (claude_activity, codex_activity, commands, conversations, opencode, targets, terminal_activity,
-                   tmux)
+    from . import (claude_activity, codex_activity, commands, conversations, opencode, stream, targets,
+                   terminal_activity, tmux)
     from .dictation import Dictation
     from .iterm_focus import APP_SCRIPTS, ScriptWorker
     from .iterm_tabs import ItermTabs
     from .tmux_restarts import TmuxRestarts
     from .target_names import TargetNames
 else:
-    import claude_activity, codex_activity, commands, conversations, opencode, targets, terminal_activity, tmux
+    import claude_activity, codex_activity, commands, conversations, opencode, stream, targets, terminal_activity, tmux
     from dictation import Dictation
     from iterm_focus import APP_SCRIPTS, ScriptWorker
     from iterm_tabs import ItermTabs
@@ -36,6 +36,7 @@ class Deck:
         # Names behind tmux and iTerm IDs, so buttons pinned before a restart find the same-named targets.
         self.names = names or TargetNames()
         self.action_lock = Lock()
+        self.streams = stream.Streams()
         self.restarts = TmuxRestarts(self.names)
         self.iterm = ItermTabs(self.names)
         self.mac_apps = ScriptWorker(*APP_SCRIPTS)
@@ -293,7 +294,10 @@ class Deck:
         target = targets.parse(route)
         if isinstance(target, targets.Rename):
             raise ValueError("Expected a window name")
-        self.open_target(target, self.iterm.current(source))
+        try:
+            self.open_target(target, self.iterm.current(source))
+        finally:
+            self.streams.tapped()
 
     def rename(self, route, name, source=None):
         """Rename the tmux window of a button's rename route, and return the name tmux kept."""
@@ -307,6 +311,7 @@ class Deck:
         # rename-window expands tmux formats, so a literal # is written twice.
         actual = tmux.change_session_window(window.window, window.session_key, clients[tty].identity,
                                             name.replace("#", "##"))
+        self.streams.tapped()
         if actual != name:
             raise ValueError("tmux did not keep that name. Try again.")
         return actual

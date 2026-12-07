@@ -1,4 +1,5 @@
 """The HTTP API the phones call: it checks each request and answers it from the Deck."""
+import hashlib
 import json
 import plistlib
 import re
@@ -6,12 +7,12 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 if __package__:
-    from . import commands, conversations, opencode, slack_targets, tmux
+    from . import commands, conversations, opencode, slack_targets, stream, tmux
     from .bunny_hop import SLACK
     from .targets import APP_ID, UUID as SESSION_ID
     from .iterm_focus import MissingTarget
 else:
-    import commands, conversations, opencode, slack_targets, tmux
+    import commands, conversations, opencode, slack_targets, stream, tmux
     from bunny_hop import SLACK
     from targets import APP_ID, UUID as SESSION_ID
     from iterm_focus import MissingTarget
@@ -69,26 +70,32 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(401, {"error": "Check the pairing code shown on the Mac."})
         rename = tmux.PINNED_RENAME.fullmatch(self.path) if post else None
+        subscribe = post and self.path == "/stream"
+        # A rename carries the window's new name, and a stream the page the phone shows. Other requests have no body.
+        limit = 2048 if rename else 9999 if subscribe else 0
+        what = "window name" if rename else "subscription"
         lengths = self.headers.get_all("Content-Length", [])
         length = lengths[0] if lengths else "0"
         if ("Transfer-Encoding" in self.headers or len(lengths) > 1 or not re.fullmatch(r"[0-9]{1,4}", length)
-                or (rename and not 0 < int(length) <= 2048) or (not rename and length != "0")):
+                or (limit and not 0 < int(length) <= limit) or (not limit and length != "0")):
             self.close_connection = True
             return self.reply(400, {"error": "Invalid request length"})
         try:
-            if rename:
+            if limit:
                 body = self.rfile.read(int(length))
                 if len(body) != int(length):
                     self.close_connection = True
-                    raise ValueError("Incomplete window name")
+                    raise ValueError(f"Incomplete {what}")
                 if self.headers.get_content_type() != "application/json":
-                    raise ValueError("Expected a JSON window name")
+                    raise ValueError(f"Expected a JSON {what}")
                 try:
                     data = json.loads(body.decode("utf-8"))
                 except (ValueError, RecursionError):
-                    raise ValueError("Invalid window name") from None
-                if not isinstance(data, dict) or set(data) != {"name"}:
+                    raise ValueError(f"Invalid {what}") from None
+                if rename and (not isinstance(data, dict) or set(data) != {"name"}):
                     raise ValueError("Expected a window name")
+            if subscribe:
+                return self.serve_stream(stream.Subscription.parse(data))
             source = self.headers.get("X-Bunny-Hop-Source")
             if source and not SESSION_ID.fullmatch(source):
                 raise ValueError("Invalid tmux source")
@@ -164,6 +171,26 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(410, {"error": str(exc), "missing": True})
         except ValueError as exc:
             self.reply(400, {"error": str(exc)})
+
+    def serve_stream(self, subscription):
+        """Answer with the state of the phone's page, then each change, one JSON object per line, until the phone
+        closes the connection, opens another stream, or is disconnected on the Mac."""
+        owner = hashlib.sha256(self.headers.get("Authorization", "").encode()).hexdigest()
+        current = self.server.deck.streams.open(owner)
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        def write(value):
+            self.wfile.write(json.dumps(value).encode() + b"\n")
+            self.wfile.flush()
+        try:
+            stream.serve(self.server.deck, subscription, MAC_VERSION, write, lambda: current() and self.authorized())
+        except OSError:
+            pass  # The phone closed the connection or stopped reading.
 
     def do_GET(self):
         self.handle_api(False)
