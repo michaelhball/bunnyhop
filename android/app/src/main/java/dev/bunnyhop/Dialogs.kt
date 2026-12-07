@@ -15,9 +15,13 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
+import android.widget.SearchView
+import org.json.JSONObject
 
 /** A list of choices, each with the action it runs. */
 internal fun Context.menu(title: String, choices: List<Pair<String, () -> Unit>>) {
@@ -138,4 +142,57 @@ internal fun Activity.editor(host: View, title: String, initial: String, hint: S
     dialog.show()
     fit(host.width)
     field.selectAll()
+}
+
+/** A searchable list. Rows that share a groupKey value sit under a heading that shows their detailKey value. */
+internal fun Context.searchList(title: String, hint: String, emptyText: String, entries: List<JSONObject>,
+                                detailKey: String, groupKey: String = "pinnedProjectID", pick: (JSONObject) -> Unit) {
+    val body = column().apply { setPadding(dp(18), 0, dp(18), 0) }
+    // Expanding the field by default, rather than opening it, keeps the keyboard hidden until the field is tapped.
+    val search = SearchView(this).apply { setIconifiedByDefault(false); queryHint = hint }
+    body.addView(search)
+    val list = ListView(this)
+    body.addView(list)
+    val empty = label(emptyText, 16, muted)
+    body.addView(empty); list.emptyView = empty
+    var shown = entries
+    val adapter = object : BaseAdapter() {
+        override fun getCount() = shown.size
+        override fun getItem(position: Int) = shown[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getView(position: Int, recycled: View?, parent: android.view.ViewGroup): View {
+            val entry = getItem(position)
+            val group = entry.string(groupKey)
+            val detailText = entry.string(detailKey)
+            return column().apply {
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                if (group.isNotEmpty() && shown.getOrNull(position - 1)?.string(groupKey) != group)
+                    addView(label(detailText, 14, muted).apply { setTypeface(typeface, Typeface.BOLD) })
+                addView(label(entry.string("name"), 17).apply { if (group.isNotEmpty()) setPadding(dp(18), 0, 0, 0) })
+                if (group.isEmpty()) {
+                    val detail = listOf(if (entry.optBoolean("pinned")) "Pinned" else "", detailText)
+                        .filter(String::isNotBlank).joinToString(" · ")
+                    if (detail.isNotEmpty()) addView(label(detail, 13, muted))
+                }
+            }
+        }
+    }
+    list.adapter = adapter
+    val picker = AlertDialog.Builder(this).setTitle(title).setView(body)
+        .setNegativeButton("Cancel", null).create()
+    list.setOnItemClickListener { _, _, index, _ ->
+        picker.dismiss()
+        pick(shown[index])
+    }
+    search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
+        override fun onQueryTextSubmit(query: String?): Boolean { search.clearFocus(); return true }
+        override fun onQueryTextChange(value: String?): Boolean {
+            val query = value.orEmpty().trim()
+            shown = entries.filter { it.string("name").contains(query, true) || it.string(detailKey).contains(query, true) }
+            adapter.notifyDataSetChanged()
+            return true
+        }
+    })
+    picker.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+    picker.show()
 }

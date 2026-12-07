@@ -43,6 +43,9 @@ enum class AgentStatus(val label: String, val color: Int) {
     }
 }
 
+/** The tmux session a pinned tmux button's window belongs to, and the iTerm tab it was pinned from. */
+fun pinSource(entry: JSONObject) = TmuxSource(entry.string("tmuxSource"), sessionKey(entry.string("route")))
+
 fun tabLabel(tab: JSONObject) = tab.string("name") + " · " + tab.string("location")
 
 /** An iTerm tab that shows tmux, named by its session and its place, such as "work · Window 1 · Tab 2". */

@@ -57,9 +57,11 @@ class DeckActivity : Activity() {
     private var latest: MacState? = null
     private var actionNotice = ""
     private var tmuxNotice = ""
-    /** A button whose target is being picked again: its page, place, route, and name. */
-    private data class Replacement(val page: Int, val index: Int, val route: String, val label: String)
-    private var replacing: Replacement? = null
+    private val picker by lazy {
+        TargetPicker(this, surface, { mac }, ::load, ::fetchOpenApps) { current, choose ->
+            chooseSource(current, acceptSole = true, choose = choose)
+        }
+    }
     private var macNotice = ""
     private var needsClient = false
     private lateinit var clientPrompt: LinearLayout
@@ -613,7 +615,7 @@ class DeckActivity : Activity() {
     }
 
     private fun chooseSource(current: TmuxSource, acceptSole: Boolean, quietWhenEmpty: Boolean = false, choose: (TmuxSource) -> Unit) {
-        load("/tabs") { result ->
+        load("/tabs", TmuxSource()) { result ->
             val tabs = result.getJSONArray("tabs").objects().filter { it.optBoolean("tmux") }
             val sources = tabs.map { TmuxSource(it.string("id"), it.string("sessionKey")) }
             when {
@@ -683,41 +685,27 @@ class DeckActivity : Activity() {
 
     private fun addMenu() {
         if (mac == null) { pairingMenu(); return }
-        replacing = null
-        chooseKind(page, "Add to " + deck.title(page))
+        val target = page
+        picker.chooseKind(Pick(null, deck.source(target)) { name, kind, route, tmuxSource ->
+            deck.addPin(target, pin(name, kind, route, tmuxSource)); showPage(target)
+        }, "Add to " + deck.title(target))
     }
-    private fun chooseKind(target: Int, title: String) {
-        menu(title, listOf(
-            "Mac app or window" to { chooseApp(target) },
-            "iTerm tab" to { chooseItermTab(target) },
-            "tmux window" to { chooseSource(deck.source(target), acceptSole = true) { chooseTmuxWindow(target, it) } }))
-    }
-    private fun chooseItermTab(target: Int) = load("/tabs") { data ->
-        val tabs = data.getJSONArray("tabs").objects()
-        menu("Choose iTerm tab", tabs.map { tab ->
-            tabLabel(tab) to { add(target, tab.string("name"), "iTerm tab", "/tab/" + tab.string("id")) }
-        })
-    }
-
-    /** Choose a new target for a button, from the same list it was pinned from. The button keeps its place. */
+    /** Choose a new target for a button, from the same list it was pinned from. The button keeps its place and name. */
     private fun pickAgain(index: Int) {
         if (mac == null) { pairingMenu(); return }
         val target = page
         val entry = deck.pins(target).optJSONObject(index) ?: return
         val route = entry.string("route")
-        val kind = entry.string("kind")
-        replacing = Replacement(target, index, route, entry.string("label"))
-        val parts = route.split("/")
-        val appItem = parts.size == 4 && parts[1] == "apps"
-        when {
-            route.startsWith("/tab/") -> chooseItermTab(target)
-            route.startsWith("/tmux/") -> chooseSource(pinSource(entry), acceptSole = true) { selected ->
-                chooseTmuxWindow(target, selected)
+        val label = entry.string("label")
+        picker.pickAgain(entry, Pick(label, deck.source(target)) { name, kind, chosen, tmuxSource ->
+            // A button that changed while the list was open keeps its target, and the choice becomes a new button.
+            if (deck.pins(target).optJSONObject(index)?.string("route") != route) {
+                deck.addPin(target, pin(name, kind, chosen, tmuxSource))
+            } else if (!deck.replacePin(target, index, name, kind, chosen, tmuxSource)) {
+                message(label, "Another button on this page already opens that.")
             }
-            appItem && parts[3].startsWith("tab_") -> chooseBrowserTab(target, parts[2], kind.removeSuffix(" tab"))
-            appItem -> chooseWindow(target, parts[2], kind.removeSuffix(" window"))
-            else -> chooseKind(target, "Pick again for " + entry.string("label"))
-        }
+            showPage(target)
+        })
     }
     /** Offer to pick a button's target again after the Mac reports that its tab, window, or session is gone. */
     private fun offerPickAgain(route: String, problem: String) {
@@ -727,25 +715,6 @@ class DeckActivity : Activity() {
             .setPositiveButton("Pick again") { _, _ -> pickAgain(index) }
             .setNegativeButton("Cancel", null).show()
     }
-    /** Ask for a new button's name. A button picked again keeps its own name. */
-    private fun nameButton(title: String, suggested: String, done: (String) -> Unit) {
-        val replacement = replacing
-        if (replacement != null) done(replacement.label) else input(surface, title, suggested, accept = done)
-    }
-
-    private fun chooseTmuxWindow(target: Int, selected: TmuxSource) {
-        load("/state", selected) { data ->
-            val state = MacState(data)
-            if (state.windows.isEmpty()) {
-                message("tmux windows", state.notice.ifEmpty { "No tmux windows are available." })
-                return@load
-            }
-            menu("Choose tmux window", state.windows.map { window ->
-                (window.name + " · " + window.detail) to { add(target, window.name, "tmux window", window.pinRoute, selected.tabId) }
-            })
-        }
-    }
-
     private fun fetchOpenApps(connection: MacConnection, cancelled: () -> Unit = {}, ready: (Result<List<OpenMacApp>>) -> Unit) {
         val session = generation
         config.execute {
@@ -757,191 +726,6 @@ class DeckActivity : Activity() {
             }
         }
     }
-    private fun chooseApp(target: Int) {
-        val connection = mac ?: return
-        var apps = emptyList<OpenMacApp>()
-        val labels = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1)
-        val picker = AlertDialog.Builder(this).setTitle("Open Mac apps")
-            .setAdapter(labels) { _, i -> if (mac === connection) appMenu(target, apps[i]) }
-            .setNeutralButton("Refresh", null).setNegativeButton("Cancel", null).show()
-        val refreshButton = picker.getButton(AlertDialog.BUTTON_NEUTRAL)
-        fun reload() {
-            refreshButton.isEnabled = false
-            picker.setTitle("Loading open apps…")
-            fetchOpenApps(connection, picker::dismiss) { result ->
-                if (!picker.isShowing) return@fetchOpenApps
-                refreshButton.isEnabled = true
-                result.onSuccess { latest ->
-                    apps = latest
-                    labels.clear(); labels.addAll(apps.map { it.name })
-                    picker.setTitle(if (apps.isEmpty()) "No open Mac apps" else "Open Mac apps")
-                }.onFailure { picker.setTitle("Couldn’t load open apps"); message("Mac apps", errorText(it)) }
-            }
-        }
-        refreshButton.setOnClickListener { reload() }
-        reload()
-    }
-
-    private fun appMenu(target: Int, app: OpenMacApp) {
-        val id = app.id
-        val name = app.name
-        val route = "/apps/$id"
-        val choices = mutableListOf<Pair<String, () -> Unit>>(
-            "Pin whole app" to { add(target, name, "Mac app", route) },
-            "Choose a window…" to { chooseWindow(target, id, name) })
-        if (app.browserTabs) choices.add("Choose a tab…" to { chooseBrowserTab(target, id, name) })
-        if (id == "com.tinyspeck.slackmacgap") {
-            for ((title, view) in listOf("To-dos" to "todos", "unread activity" to "unread-activity",
-                                         "unread threads" to "unread-threads")) {
-                choices.add("Pin $title" to { add(target, title.replaceFirstChar(Char::uppercase), "Slack", "/slack/$view") })
-            }
-            for ((title, path) in listOf("Pin current channel…" to "/slack/current",
-                                         "Use a copied channel link…" to "/slack/clipboard")) {
-                choices.add(title to {
-                    load(path) { data ->
-                        nameButton("Name this button", data.string("name")) { label -> add(target, label, "Slack channel", data.string("route")) }
-                    }
-                })
-            }
-        }
-        if (id == "com.openai.codex") choices.add("Choose a Codex chat…" to { codexChats(target) })
-        if (id == claudeApp) {
-            choices.add("Choose a Claude Code session…" to { claudeCodeSessions(target) })
-            choices.add("Choose a chat…" to { copiedChat(target, "claude", name) })
-        }
-        if (id == openCodeApp) choices.add("Choose an OpenCode session…" to { openCodeSessions(target) })
-        menu(name, choices)
-    }
-
-    private fun chooseWindow(target: Int, id: String, name: String) {
-        val route = "/apps/$id"
-        load(route) { result ->
-            val wins = result.getJSONArray("items").objects()
-            if (wins.isEmpty()) message(name, "No open windows available.")
-            // A browser window's detail gives its tab count and the name it was given, to tell windows apart.
-            else menu("Windows in $name", wins.mapIndexed { n, w ->
-                ("${n + 1}. ${w.string("name")}" + w.string("detail").let { if (it.isEmpty()) "" else "\n$it" }) to {
-                    nameButton("Name this window", w.string("name")) { add(target, it, "$name window", "$route/" + w.string("id")) }
-                }
-            })
-        }
-    }
-    private fun chooseBrowserTab(target: Int, id: String, name: String) {
-        val route = "/apps/$id"
-        load("$route/tabs") { result ->
-            val tabs = result.getJSONArray("items").objects()
-            // Newer Mac companions name each tab's window, so the tabs sit under one heading per window.
-            val grouped = tabs.any { it.has("windowID") }
-            searchableTargets("Tabs in $name", "Tab or window", "No matching tabs", tabs,
-                if (grouped) "window" else "location", groupKey = "windowID") { tab ->
-                nameButton("Name this button", tab.string("name")) { label ->
-                    add(target, label, "$name tab", "$route/" + tab.string("id"))
-                }
-            }
-        }
-    }
-
-    private fun codexChats(target: Int) = load("/chats/codex") { result ->
-        searchableTargets("Codex chats", "Chat or project", "No matching chats",
-            result.getJSONArray("items").objects(), "project") { chat ->
-            add(target, chat.string("name"), "Codex chat", "/chat/codex/" + chat.string("id"))
-        }
-    }
-
-    private fun claudeCodeSessions(target: Int) = load("/chats/claude-code") { result ->
-        searchableTargets("Claude Code sessions", "Session or folder", "No matching sessions",
-            result.getJSONArray("items").objects(), "project") { session ->
-            add(target, session.string("name"), "Claude Code session", "/chat/claude-code/" + session.string("id"))
-        }
-    }
-
-    private fun openCodeSessions(target: Int) = load("/chats/opencode") { result ->
-        searchableTargets("OpenCode sessions", "Session or folder", "No matching sessions",
-            result.getJSONArray("items").objects(), "project") { session ->
-            add(target, session.string("name"), "OpenCode session", "/chat/opencode/" + session.string("id"))
-        }
-    }
-
-    /** A searchable list. Rows that share a groupKey value sit under a heading that shows their detailKey value. */
-    private fun searchableTargets(title: String, hint: String, emptyText: String, entries: List<JSONObject>,
-                                  detailKey: String, groupKey: String = "pinnedProjectID", pick: (JSONObject) -> Unit) {
-        val body = column().apply { setPadding(dp(18), 0, dp(18), 0) }
-        // Expanding the field by default, rather than opening it, keeps the keyboard hidden until the field is tapped.
-        val search = SearchView(this).apply { setIconifiedByDefault(false); queryHint = hint }
-        body.addView(search)
-        val list = ListView(this)
-        body.addView(list)
-        val empty = label(emptyText, 16, muted)
-        body.addView(empty); list.emptyView = empty
-        var shown = entries
-        val adapter = object : BaseAdapter() {
-            override fun getCount() = shown.size
-            override fun getItem(position: Int) = shown[position]
-            override fun getItemId(position: Int) = position.toLong()
-            override fun getView(position: Int, recycled: View?, parent: android.view.ViewGroup): View {
-                val entry = getItem(position)
-                val group = entry.string(groupKey)
-                val detailText = entry.string(detailKey)
-                return column().apply {
-                    setPadding(dp(6), dp(8), dp(6), dp(8))
-                    if (group.isNotEmpty() && shown.getOrNull(position - 1)?.string(groupKey) != group)
-                        addView(label(detailText, 14, muted).apply { setTypeface(typeface, Typeface.BOLD) })
-                    addView(label(entry.string("name"), 17).apply { if (group.isNotEmpty()) setPadding(dp(18), 0, 0, 0) })
-                    if (group.isEmpty()) {
-                        val detail = listOf(if (entry.optBoolean("pinned")) "Pinned" else "", detailText)
-                            .filter(String::isNotBlank).joinToString(" · ")
-                        if (detail.isNotEmpty()) addView(label(detail, 13, muted))
-                    }
-                }
-            }
-        }
-        list.adapter = adapter
-        val picker = AlertDialog.Builder(this).setTitle(title).setView(body)
-            .setNegativeButton("Cancel", null).create()
-        list.setOnItemClickListener { _, _, index, _ ->
-            picker.dismiss()
-            pick(shown[index])
-        }
-        search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-            override fun onQueryTextSubmit(query: String?): Boolean { search.clearFocus(); return true }
-            override fun onQueryTextChange(value: String?): Boolean {
-                val query = value.orEmpty().trim()
-                shown = entries.filter { it.string("name").contains(query, true) || it.string(detailKey).contains(query, true) }
-                adapter.notifyDataSetChanged()
-                return true
-            }
-        })
-        picker.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-        picker.show()
-    }
-
-
-    private fun copiedChat(target: Int, app: String, name: String) {
-        AlertDialog.Builder(this).setTitle("Pin a $name chat")
-            .setMessage("Copy the conversation link on your Mac, then use it to create this button.")
-            .setNegativeButton("Cancel", null).setPositiveButton("Use copied link") { _, _ ->
-                load("/chats/clipboard") { data ->
-                    if (data.string("app") != app) message("$name chat", "Copy a $name conversation link on your Mac.")
-                    else input(surface, "Name this button", "$name chat") { add(target, it, "$name chat", "/chat/$app/" + data.string("id")) }
-                }
-            }.show()
-    }
-
-    private fun add(target: Int, name: String, kind: String, route: String, tmuxSource: String = "") {
-        val replacement = replacing?.takeIf {
-            it.page == target && deck.pins(target).optJSONObject(it.index)?.string("route") == it.route
-        }
-        replacing = null
-        if (replacement != null) {
-            if (!deck.replacePin(target, replacement.index, name, kind, route, tmuxSource)) {
-                message(replacement.label, "Another button on this page already opens that.")
-            }
-            showPage(target); return
-        }
-        deck.addPin(target, pin(name, kind, route, tmuxSource)); showPage(target)
-    }
-    private fun pinSource(entry: JSONObject) = TmuxSource(entry.string("tmuxSource"), sessionKey(entry.string("route")))
-
     private fun renameWindow(route: String, name: String, targetSource: TmuxSource = source) {
         val connection = mac
         val originalPage = page
@@ -963,7 +747,8 @@ class DeckActivity : Activity() {
         menu(entry.string("label"), listOf(rename, "Pick again…" to { pickAgain(index) },
             "Remove button" to { deck.removePin(page, index); renderPins(); updateGuide() }))
     }
-    private fun load(path: String, tmuxSource: TmuxSource = TmuxSource(), ready: (JSONObject) -> Unit) {
+    /** Read a Mac route behind a progress dialog, and pass on its reply while the page and connection stay the same. */
+    private fun load(path: String, tmuxSource: TmuxSource, ready: (JSONObject) -> Unit) {
         val connection = mac ?: return
         val session = generation
         val progress = AlertDialog.Builder(this).setMessage("Loading from Mac…").setNegativeButton("Cancel", null).show()
