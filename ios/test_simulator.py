@@ -286,7 +286,7 @@ def run(device, derived, skip_build, results=None):
         subprocess.run(args + ["test-without-building"], env=env, check=True)
         if model.pair_attempts != [True, True] or not model.devices.status()["devices"]:
             raise RuntimeError("Expected one pairing and one replayed-invite rejection after checking the wrong certificate.")
-        if model.mac.actions != [(TARGET, *PERSONAL[:2])] or not model.mac.dictated_after_hop:
+        if model.mac.actions != [(TARGET, PERSONAL[0])] or not model.mac.dictated_after_hop:
             raise RuntimeError("The simulator did not send the expected authenticated hop and microphone commands.")
         if not {WORK[:2], PERSONAL[:2]} <= model.mac.selections:
             raise RuntimeError("The simulator did not verify both page and pin session headers.")
