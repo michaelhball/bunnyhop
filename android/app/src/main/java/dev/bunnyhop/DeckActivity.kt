@@ -43,8 +43,7 @@ class DeckActivity : Activity() {
     private var connected = false
     private var reading = false
     private var pairingMac = false
-    private val discovery by lazy { MacDiscovery(this) }
-    private var discoverAfter = 0L
+    private val finder by lazy { MacFinder(this) }
     private var generation = 0
     private var revision = 0L
     /** The last state reply whose windows the page shows, and the last reply of all. */
@@ -158,7 +157,7 @@ class DeckActivity : Activity() {
         status = label("", 14, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         statusRow.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
         retry = button("Retry") {
-            discoverAfter = 0
+            finder.reset()
             notice("Looking for your Mac…", true)
             retry.isEnabled = false
             mac?.let(::findMac)
@@ -647,7 +646,7 @@ class DeckActivity : Activity() {
     private fun pair(pairing: Pairing) {
         if (pairingMac) return
         pairingMac = true
-        interrupt(); discovery.stop()
+        interrupt(); finder.stop()
         val progress = AlertDialog.Builder(this).setMessage("Pairing with your Mac…").setCancelable(false).show()
         config.execute {
             val result = runCatching { MacConnection.pair(pairing, prefs, contentResolver) }
@@ -665,7 +664,7 @@ class DeckActivity : Activity() {
         }
     }
     private fun useConnection(connection: MacConnection?, state: MacState? = null) {
-        discovery.stop(); discoverAfter = 0
+        finder.reset()
         if (connection?.fingerprint != mac?.fingerprint) { missedHop = false; networkChanged = false }
         dictation.abandon()
         interrupt()
@@ -682,12 +681,7 @@ class DeckActivity : Activity() {
         if (state == null) refreshState() else { render(state); schedule(1500) }
     }
 
-    private fun findMac(connection: MacConnection) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now < discoverAfter) return
-        discoverAfter = now + 30_000
-        discovery.start(connection) { addresses -> checkAddresses(connection, addresses) }
-    }
+    private fun findMac(connection: MacConnection) = finder.discover(connection) { addresses -> checkAddresses(connection, addresses) }
 
     private fun onLocalNetworkChanged(initial: Boolean) {
         val connection = mac ?: return
@@ -699,8 +693,7 @@ class DeckActivity : Activity() {
             return
         }
         interrupt()
-        discovery.stop()
-        discoverAfter = 0
+        finder.reset()
         controls(false)
         offlineNotice("Looking for your Mac…")
         findMac(connection)
@@ -716,39 +709,24 @@ class DeckActivity : Activity() {
         notice(message, true)
     }
 
+    /** Ask the addresses for the paired Mac, and switch to the first that answers as it. */
     private fun checkAddresses(original: MacConnection, addresses: List<String>, finished: ((String?) -> Unit)? = null) {
         val session = generation
         val selected = source
-        config.execute {
-            var error = "Couldn’t reach your paired Mac."
-            for (address in addresses) {
-                val result = runCatching {
-                    val candidate = original.atAddress(address)
-                    val state = candidate.request("/state", source = selected.tabId, tmuxSession = selected.sessionKey.ifEmpty { "auto" })
-                    Triple(candidate, MacState(state), candidate.encryptedPairing())
+        finder.check(original, addresses, selected) { search ->
+            val current = mac === original && generation == session && visible
+            when (search) {
+                is MacSearch.Found -> if (current) {
+                    prefs.edit().putString("pairedMac", search.pairing).apply()
+                    useConnection(search.connection, search.state.takeIf { selected == source })
+                    finished?.invoke(null)
+                } else finished?.invoke("The connection changed. Open Connection details again.")
+                MacSearch.Revoked -> {
+                    if (current) forgetRevokedMac()
+                    finished?.invoke(REVOKED)
                 }
-                val verified = result.getOrNull()
-                if (verified != null) {
-                    ui.post {
-                        if (mac === original && generation == session && visible) {
-                            prefs.edit().putString("pairedMac", verified.third).apply()
-                            useConnection(verified.first, verified.second.takeIf { selected == source })
-                            finished?.invoke(null)
-                        } else finished?.invoke("The connection changed. Open Connection details again.")
-                    }
-                    return@execute
-                }
-                val failure = result.exceptionOrNull() ?: continue
-                error = errorText(failure)
-                if (failure is MacError && failure.status == 401) {
-                    ui.post {
-                        if (mac === original && session == generation && visible) forgetRevokedMac()
-                        finished?.invoke(REVOKED)
-                    }
-                    return@execute
-                }
+                is MacSearch.Missed -> finished?.invoke(search.problem)
             }
-            ui.post { finished?.invoke(error) }
         }
     }
 
@@ -838,7 +816,7 @@ class DeckActivity : Activity() {
     private fun render(state: MacState) {
         networkChanged = false
         if (!connected) {
-            discovery.stop(); discoverAfter = 0
+            finder.reset()
             if (missedHop) { actionNotice = "Reconnected. Tap your button again."; missedHop = false }
         }
         macNotice = if (MacVersion.isCurrent(state.macVersion)) ""
@@ -908,7 +886,7 @@ class DeckActivity : Activity() {
         guide.update(reloadApps = changed)
     }
     override fun onResume() {
-        super.onResume(); visible = true; discoverAfter = 0
+        super.onResume(); visible = true; finder.reset()
         if (networkChanged) {
             onLocalNetworkChanged(false)
         } else if (mac != null && !connected) {
@@ -921,12 +899,12 @@ class DeckActivity : Activity() {
         visible = false
         dictation.abandon()
         controls(false)
-        discovery.stop()
+        finder.stop()
         // Dictation stops its recording on the Mac first. Interrupting a waiting renewal would end the recording on
         // the phone only.
         interrupt()
         ui.removeCallbacks(refresh)
         super.onPause()
     }
-    override fun onDestroy() { localNetwork.stop(); icons.close(); queue.shutdown(); reader.shutdownNow(); config.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { localNetwork.stop(); icons.close(); queue.shutdown(); finder.shutdown(); reader.shutdownNow(); config.shutdownNow(); super.onDestroy() }
 }
