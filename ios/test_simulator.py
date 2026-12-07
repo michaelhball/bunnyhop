@@ -3,6 +3,8 @@
 import argparse
 import os
 import re
+import shutil
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
@@ -125,6 +127,19 @@ class SimulatorMac(StandIn):
 
 class LocalHandler(companion.LANHandler):
     """Keep the live protocol and restrict the fixture to synthetic, non-operating-system actions."""
+    def parse_request(self):
+        self.started = time.monotonic()
+        return super().parse_request()
+
+    def log_request(self, code="-", size="-"):
+        # CI keeps this log, so a failed run shows the requests the simulator sent, their status, and their duration.
+        # Polls repeat several times a second, so the log keeps only the polls that failed or took a second or more.
+        took = time.monotonic() - self.started
+        if self.path in {"/state", "/focus"} and code == 200 and took < 1:
+            return
+        print(f"{datetime.now():%H:%M:%S.%f}"[:-3] + f" {self.server.label} Mac: {self.command} {self.path} {code} "
+              f"in {took * 1000:.0f} ms", file=sys.stderr, flush=True)
+
     def do_GET(self):
         if self.path in {"/chats/codex", "/fixture/events"}:
             if not self.authorized():
@@ -164,9 +179,9 @@ class LocalHandler(companion.LANHandler):
 
 
 class LocalServer(companion.LANServer):
-    def __init__(self, address, context, devices, mac, expected_model):
+    def __init__(self, address, context, devices, mac, expected_model, label):
         super().__init__(address, context, devices, mac.deck)
-        self.mac = mac
+        self.mac, self.label = mac, label
         self.expected_model = expected_model
         self.RequestHandlerClass = LocalHandler
         self.pair_attempts = []
@@ -185,13 +200,13 @@ class LocalServer(companion.LANServer):
 
 
 @contextmanager
-def temporary_companion(address, expected_model):
+def temporary_companion(address, expected_model, label):
     with tempfile.TemporaryDirectory(prefix="bunnyhop-iphone-") as directory:
         root = Path(directory)
         ctx, fingerprint = companion.identity(root)
         devices = companion.Devices(root / "phones.json")
         invite = devices.issue()
-        with SimulatorMac() as mac, LocalServer((address, 0), ctx, devices, mac, expected_model) as server:
+        with SimulatorMac() as mac, LocalServer((address, 0), ctx, devices, mac, expected_model, label) as server:
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
@@ -201,7 +216,7 @@ def temporary_companion(address, expected_model):
                 worker.join()
 
 
-def run(device, derived, skip_build):
+def run(device, derived, skip_build, results=None):
     args = ["xcodebuild", "-project", str(ROOT / "ios/BunnyHop.xcodeproj"), "-scheme", "BunnyHop",
             "-destination", f"platform=iOS Simulator,id={device}", "-derivedDataPath", str(derived),
             "-parallel-testing-enabled", "NO"]
@@ -219,12 +234,17 @@ def run(device, derived, skip_build):
     family = "iPad" if identifier.startswith("iPad") else "iPhone"
     # Keep the pairing identities independent. One XCTest session avoids paying
     # the simulator/test-manager startup and shutdown cost twice per CI run.
-    with (temporary_companion(address, family) as (model, model_link), temporary_companion(address, family) as (ui, ui_link),
-          temporary_companion(address, family) as (recovery, recovery_link),
-          temporary_companion(address, family) as (_, second_mac_link)):
+    with (temporary_companion(address, family, "model") as (model, model_link),
+          temporary_companion(address, family, "UI") as (ui, ui_link),
+          temporary_companion(address, family, "recovery") as (recovery, recovery_link),
+          temporary_companion(address, family, "second") as (_, second_mac_link)):
         env = dict(os.environ, TEST_RUNNER_BUNNYHOP_FIXTURE_INVITE=model_link,
                    TEST_RUNNER_BUNNYHOP_UI_INVITE=ui_link, TEST_RUNNER_BUNNYHOP_RECOVERY_INVITE=recovery_link,
                    TEST_RUNNER_BUNNYHOP_SECOND_MAC_INVITE=second_mac_link)
+        if results:
+            # XCTest keeps a screenshot of each failure in the result bundle.
+            shutil.rmtree(results, ignore_errors=True)
+            args += ["-resultBundlePath", str(results)]
         subprocess.run(args + ["test-without-building"], env=env, check=True)
         if model.pair_attempts != [True, True] or not model.devices.status()["devices"]:
             raise RuntimeError("Expected one pairing and one replayed-invite rejection after checking the wrong certificate.")
@@ -246,5 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("--device", required=True, type=UUID, help="UDID of a disposable, unpaired iOS simulator")
     parser.add_argument("--derived-data", type=Path, default=ROOT / "build/ios-simulator")
     parser.add_argument("--skip-build", action="store_true", help="use an existing build-for-testing from this checkout")
+    parser.add_argument("--result-bundle", type=Path, help="where xcodebuild writes the test results, with failure screenshots")
     options = parser.parse_args()
-    run(str(options.device).upper(), options.derived_data.resolve(), options.skip_build)
+    run(str(options.device).upper(), options.derived_data.resolve(), options.skip_build,
+        options.result_bundle.resolve() if options.result_bundle else None)
