@@ -11,6 +11,11 @@ jobs:
           persist-credentials: false
       - name: Install the sample apps that macOS does not include
         run: brew install --cask brave-browser slack claude codex-app iterm2 obsidian
+      - name: Register the sample apps with Launch Services
+        # The icon reader finds each app by its bundle ID, which works only once Launch Services knows the app.
+        run: |
+          lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          for app in "Brave Browser" Slack Claude Codex iTerm Obsidian; do "$lsregister" -f "/Applications/$app.app"; done
       - name: Read the sample apps’ icons through the Mac companion
         run: |
           python3 - <<'PY'
