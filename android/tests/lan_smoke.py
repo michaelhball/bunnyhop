@@ -4,7 +4,6 @@ import re
 import json
 import ipaddress
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
