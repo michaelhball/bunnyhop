@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 
 from android.tests.scanner_smoke import DECK, PACKAGE, adb, expect_rotation, save_text, tap, wait_for_text
 from mac import companion
+from mac.tests.stand_in import Client, StandIn, Window
 from mac.iterm_focus import MissingTarget
 
 
@@ -42,6 +43,42 @@ class EmulatorLANServer(companion.LANServer):
         # QEMU opens the connection on the runner itself. Accept only the local
         # source matching this listener, even when testing the second address.
         return address[0] == self.server_address[0]
+
+
+def emulator_tab(tab_id, name, location, tty, session, identity):
+    """An iTerm tab whose tmux client shows a session."""
+    return dict(id=tab_id, tty=tty, name=name, title="", windowId=1, tabIndex=0, location=location,
+                session=session, identity=identity)
+
+
+class EmulatorMac(StandIn):
+    """The stand-in Mac for the emulator test: two tmux sessions, each shown by the iTerm tabs the test opens."""
+
+    def __init__(self):
+        super().__init__("iTerm")
+        self.tmux.sessions = {"$0": "QA work", "$1": "QA play"}
+        self.tmux.windows = [Window("$0", "@0", 0, "First", tty="/dev/ttys200"),
+                             Window("$0", "@1", 1, "Second", tty="/dev/ttys201"),
+                             Window("$1", "@2", 0, "Review", tty="/dev/ttys202")]
+        # The test checks the state requests each page sends.
+        self.deck.state = Mock(wraps=self.deck.state)
+
+    def show_tabs(self, tabs):
+        """Open these iTerm tabs, each with a tmux client showing its session. A tab already open keeps its window."""
+        with self.lock:
+            current = {client.tty: client.window for client in self.tmux.clients}
+            first = {}
+            for window in sorted(self.tmux.windows, key=lambda w: w.index):
+                first.setdefault(window.session, window.window)
+            self.tabs[:] = tabs
+            self.tmux.clients = [Client(tab["tty"], tab["session"], current.get(tab["tty"], first[tab["session"]]),
+                                        tab["identity"]) for tab in tabs]
+
+    def run_codex(self, window_id, title):
+        """Run Codex in a window with this terminal title, or a shell again when title is None."""
+        with self.lock:
+            window = next(w for w in self.tmux.windows if w.window == window_id)
+            window.command, window.title = ("codex", title) if title else ("zsh", "")
 
 
 def present_invite(port, fingerprint, invite):
@@ -250,62 +287,39 @@ def run():
         directory = Path(temp)
         context, fingerprint = companion.identity(directory)
         devices = companion.Devices(directory / "phones")
-        deck = Mock()
-        # The fixture's buttons never date from before a restart.
-        deck.follow_restart.side_effect = lambda path, source, session: (path, source, session)
+        mac = EmulatorMac()
+        deck = mac.deck
         work_key, play_key = "42-100/$0", "42-100/$1"
-        work_tab = dict(id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", tmux=True, name="tmux new -s old",
-                        sessionName="QA work", sessionKey=work_key, location="Window 1 · Tab 1")
-        play_tab = dict(id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", tmux=True, name="tmux attach",
-                        sessionName="QA play", sessionKey=play_key, location="Window 2 · Tab 3")
-        work_mirror = dict(work_tab, id="cccccccc-cccc-4ccc-8ccc-cccccccccccc", location="Window 3 · Tab 1")
-        tabs = [work_tab]
-        deck.discover_tabs.return_value = {"tabs": tabs}
-        windows = [dict(target=f"$0:@{i}", pinRoute=f"/tmux/{work_key}:@{i}", name=name, detail=f"work · window {i}", active=i == 0)
-                   for i, name in enumerate(["First", "Second"])]
-        play = dict(target="$1:@2", pinRoute=f"/tmux/{play_key}:@2", name="Review", detail="play · window 0", active=True)
-        foreground = []
-        def state(source=None, session=None, focus=None):
-            attached = {tab["id"]: tab for tab in tabs}
-            keys = {tab.get("sessionKey") for tab in tabs}
-            selected = session if session in (work_key, play_key) else None
-            if not selected and source in attached:
-                selected = attached[source].get("sessionKey")
-            if not selected and len(tabs) == 1:
-                selected = tabs[0].get("sessionKey")
-            pins = [{k: row[k] for k in ("pinRoute", "name", "agentStatus", "agent") if k in row} for row in [*windows, play]]
-            if selected not in keys or not selected:
-                return {"focusRoutes": list(foreground) if focus else [], "windows": [], "pinWindows": pins, "needsTmuxClient": True, "notice": "Choose a tmux session."}
-            return {"focusRoutes": list(foreground) if focus else [], "windows": windows if selected == work_key else [play], "pinWindows": pins,
-                    "sessionKey": selected, "notice": ""}
-        deck.state.side_effect = state
-        deck.action_lock = threading.Lock()
-        def rename(target, name, source, expected_server=None, session=None):
-            row, tab, key = (play, play_tab, play_key) if target == play["target"] else (windows[1], work_tab, work_key)
-            assert (target, source, expected_server, session) == (row["target"], tab["id"], "42-100", key)
-            if name == "Research" and windows[1]["name"] == "Second" and deck.rename_window.call_count == 1:
-                raise ValueError("Window temporarily unavailable. Try again.")
-            row["name"] = name
-            return name
-        deck.rename_window.side_effect = rename
+        work_tab = emulator_tab("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "tmux new -s old", "Window 1 · Tab 1",
+                                "/dev/ttys100", "$0", "100/1")
+        play_tab = emulator_tab("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "tmux attach", "Window 2 · Tab 3",
+                                "/dev/ttys101", "$1", "101/1")
+        work_mirror = emulator_tab("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "tmux new -s old", "Window 3 · Tab 1",
+                                   "/dev/ttys102", "$0", "102/1")
+        mac.show_tabs([work_tab])
+        work_window, play_window = f"/tmux/{work_key}:@1", f"/tmux/{play_key}:@2"
+        foreground = mac.focus_routes
         brave = {"id": "com.brave.Browser", "name": "Brave Browser", "running": True}
-        apps = [dict(brave, running=False)]
-        deck.mac_target.side_effect = lambda path, listing: {"items": list(apps)}
-        deck.mac_apps.call.return_value = {"png": ""}
+        apps = mac.apps
+        apps[:] = [dict(brave, running=False)]
         chat = {"id": "cccccccc-1111-4111-8111-0123456789ab", "name": "Design review", "pinned": True}
-        chat_states = {}
-        deck.codex.snapshot.side_effect = lambda wanted: {k: v for k, v in chat_states.items() if k in wanted}
+        chat_states = mac.chats
         session = {"id": "dddddddd-2222-4222-8222-0123456789ab", "name": "Release notes", "project": "atlas"}
-        session_states = {}
-        deck.claude_code_activity.side_effect = lambda wanted: {k: v for k, v in session_states.items() if k in wanted}
-        tab_states = {}
-        deck.tab_activity.side_effect = lambda wanted: {k: v for k, v in tab_states.items() if k in wanted}
+        session_states = mac.sessions
         opencode_session = {"id": "ses_" + "Op3nC0de" * 3 + "Ab", "name": "Refactor parser", "project": "atlas"}
-        opencode_states = {}
-        deck.opencode.by_session.side_effect = lambda wanted: {k: v for k, v in opencode_states.items() if k in wanted}
+        opencode_states = mac.opencode
+        renames, real_rename = [], deck.rename_window._mock_wraps
+
+        def rename(target, name, source, server_id, session_key):
+            # The Mac refuses the first rename, so the test sees the phone keep the typed name for a retry.
+            renames.append(name)
+            if renames == ["Research"]:
+                raise ValueError("Window temporarily unavailable. Try again.")
+            return real_rename(target, name, source, server_id, session_key)
+        deck.rename_window.side_effect = rename
         with patch("mac.conversations.recent_codex", return_value=[chat]), \
              patch("mac.conversations.recent_claude_code", return_value=[session]), \
-             patch("mac.opencode.recent", return_value=[opencode_session]), \
+             patch("mac.opencode.recent", return_value=[opencode_session]), mac, \
              EmulatorLANServer(("127.0.0.1", 0), context, devices, deck) as server:
             server.RequestHandlerClass = PairingHandler
             server.reused_state_socket = threading.Event()
@@ -435,12 +449,12 @@ def run():
                 def verify_columns(count):
                     for _ in range(4):
                         first, second = [list(map(int, re.findall(r"\d+", wait_for_text(label).get("bounds"))))[:2]
-                                         for label in ("First, work · window 0", "Second, work · window 1")]
+                                         for label in ("First, QA work · window 0 · zsh", "Second, QA work · window 1 · zsh")]
                         if count == 2 and first[1] == second[1] and first[0] < second[0]: return
                         if count == 1 and first[0] == second[0] and first[1] < second[1]: return
                     raise AssertionError(f"Expected {count} columns, got tile positions {first} and {second}")
                 verify_columns(2)
-                verify_grid_add("First, work · window 0", "Second, work · window 1")
+                verify_grid_add("First, QA work · window 0 · zsh", "Second, QA work · window 1 · zsh")
                 assert any(call.args == (work_tab["id"], work_key) and "com.googlecode.iterm2" in call.kwargs.get("focus", [])
                            for call in deck.state.call_args_list)
                 adb("shell", "wm", "size", "640x1280")
@@ -451,27 +465,25 @@ def run():
                 verify_columns(1)
                 adb("shell", "wm", "density", "320")
                 verify_columns(2)
-                windows[0].update(agentStatus="busy", agent="claude")
-                windows[1].update(agentStatus="waiting", agent="claude")
-                wait_for_text("First, work · window 0, Claude Working")
-                wait_for_text("Second, work · window 1, Claude Needs input")
+                mac.window_status.update({"@0": "busy", "@1": "waiting"})
+                wait_for_text("First, QA work · window 0 · zsh, Claude Working")
+                wait_for_text("Second, QA work · window 1 · zsh, Claude Needs input")
                 screenshot("claude-window-status")
-                for key in ("agentStatus", "agent"):
-                    windows[0].pop(key)
-                windows[1].update(agentStatus="idle", agent="claude")
-                wait_for_text("Second, work · window 1, Claude Ready")
-                windows[1].update(agentStatus="waiting", agent="codex")
-                wait_for_text("Second, work · window 1, Codex Needs input")
-                for key in ("agentStatus", "agent"):
-                    windows[1].pop(key)
-                tap("Second, work · window 1", hold=True)
+                del mac.window_status["@0"]
+                mac.window_status["@1"] = "idle"
+                wait_for_text("Second, QA work · window 1 · zsh, Claude Ready")
+                del mac.window_status["@1"]
+                mac.run_codex("@1", "[ ! ] Action Required | Plan | api")
+                wait_for_text("Second, QA work · window 1 · codex, Codex Needs input")
+                mac.run_codex("@1", None)
+                tap("Second, QA work · window 1 · zsh", hold=True)
                 wait_for_text("Second", editable=True)
                 screenshot("rename-tmux-window")
                 save_text("Second", "Research")
                 wait_for_text("Window temporarily unavailable. Try again.")
                 wait_for_text("Research", editable=True)
                 tap_keyboard_done()
-                wait_for_text("Research, work · window 1")
+                wait_for_text("Research, QA work · window 1 · zsh")
                 assert deck.rename_window.call_count == 2
                 deck.rename_window.assert_called_with("$0:@1", "Research", work_tab["id"], "42-100", work_key)
                 deck.action.assert_not_called()
@@ -484,13 +496,13 @@ def run():
                 tap("Notes")
                 tap("Pin whole app")
                 wait_for_text("Notes, Mac app")
-                verify_grid_add("Notes, Mac app", "First, work · window 0", "Research, work · window 1")
-                drag("Research, work · window 1", "Notes, Mac app")
-                first, second = centers("Research, work · window 1", "Notes, Mac app")
+                verify_grid_add("Notes, Mac app", "First, QA work · window 0 · zsh", "Research, QA work · window 1 · zsh")
+                drag("Research, QA work · window 1 · zsh", "Notes, Mac app")
+                first, second = centers("Research, QA work · window 1 · zsh", "Notes, Mac app")
                 assert (first[1], first[0]) < (second[1], second[0]), (first, second)
                 relaunch()
                 wait_for_text("Connected to Mac")
-                notes_xy, research_xy = centers("Notes, Mac app", "Research, work · window 1")
+                notes_xy, research_xy = centers("Notes, Mac app", "Research, QA work · window 1 · zsh")
                 assert (research_xy[1], research_xy[0]) < (notes_xy[1], notes_xy[0])
                 closed = "This app is closed. Open it on your Mac to use this button."
                 deck.action.side_effect = ValueError(closed)
@@ -498,7 +510,7 @@ def run():
                 wait_for_text(closed)
                 # The shortcut remains available and another action can follow.
                 deck.action.side_effect = None
-                tap("First, work · window 0")
+                tap("First, QA work · window 0 · zsh")
                 wait_for_text("Notes, Mac app")
                 assert any(call.args[0] == "/apps/org.example.notes" for call in deck.action.call_args_list)
 
@@ -511,17 +523,16 @@ def run():
                 assert wait_for_text("Work").get("selected") == "true"
                 work_xy, tmux_xy = centers("Work", "tmux")
                 assert work_xy[0] < tmux_xy[0], ("after force-stop", work_xy, tmux_xy)
-                pin_tmux_window("Research · work · window 1")
+                pin_tmux_window("Research · QA work · window 1 · zsh")
                 tap("Research, tmux window")
                 tap("Research, tmux window", hold=True)
                 tap("Rename tmux window")
                 save_text("Research", "Analysis")
                 wait_for_text("Analysis, tmux window")
                 deck.rename_window.assert_called_with("$0:@1", "Analysis", work_tab["id"], "42-100", work_key)
-                windows[1].update(agentStatus="waiting", agent="claude")
+                mac.window_status["@1"] = "waiting"
                 wait_for_text("Analysis, tmux window, Claude Needs input")
-                for key in ("agentStatus", "agent"):
-                    windows[1].pop(key)
+                del mac.window_status["@1"]
                 # A button whose window is gone offers to pick its window again from the same list.
                 gone = "No tmux window called “Analysis” is open in the session “work”."
                 deck.action.side_effect = MissingTarget(gone)
@@ -530,7 +541,7 @@ def run():
                 wait_for_text(gone)
                 deck.action.side_effect = None
                 tap("Pick again")
-                tap("First · work · window 0")
+                tap("First · QA work · window 0 · zsh")
                 # A tmux button shows its window's name, so the button now reads First. It keeps its place.
                 assert centers("First, tmux window")[0] == place, ("moved", place)
                 tap("First, tmux window")
@@ -538,7 +549,7 @@ def run():
                 # Pick again from the button's menu returns it to its window for the steps below.
                 tap("First, tmux window", hold=True)
                 tap("Pick again…")
-                tap("Analysis · work · window 1")
+                tap("Analysis · QA work · window 1 · zsh")
                 tap("Analysis, tmux window")
                 wait_for_action(deck.action, f"/tmux/{work_key}:@1", work_tab["id"], work_key)
                 tap("Work", hold=True)
@@ -572,7 +583,7 @@ def run():
                     adb("shell", "wm", "user-rotation", "lock", "0")
                 expect_rotation("Studio", "0")
 
-                tabs.extend([play_tab, work_mirror])
+                mac.show_tabs([work_tab, play_tab, work_mirror])
                 tap("Add a page")
                 tap("Live tmux windows")
                 save_text("tmux", "Play")
@@ -580,22 +591,21 @@ def run():
                 wait_for_text("QA work · Window 3 · Tab 1")
                 screenshot("tmux-client-picker")
                 tap("QA play · Window 2 · Tab 3")
-                wait_for_text("Review, play · window 0")
+                wait_for_text("Review, QA play · window 0 · zsh")
                 assert any(call.args == (play_tab["id"], play_key) and "com.googlecode.iterm2" in call.kwargs.get("focus", [])
                            for call in deck.state.call_args_list)
                 tap("tmux")
-                wait_for_text("First, work · window 0")
-                assert "Review, play · window 0" not in [node.get("content-desc") for node in current_tree().iter("node")]
+                wait_for_text("First, QA work · window 0 · zsh")
+                assert "Review, QA play · window 0 · zsh" not in [node.get("content-desc") for node in current_tree().iter("node")]
 
                 # Choose a window from Play for the Work live page and keep it bound to Play.
-                pin_tmux_window("Review · play · window 0", "QA play · Window 2 · Tab 3")
-                verify_grid_add("Notes, Mac app", "Review, tmux window", "First, work · window 0")
+                pin_tmux_window("Review · QA play · window 0 · zsh", "QA play · Window 2 · Tab 3")
+                verify_grid_add("Notes, Mac app", "Review, tmux window", "First, QA work · window 0 · zsh")
                 tap("Review, tmux window")
-                play.update(agentStatus="busy", agent="claude")
+                mac.window_status["@2"] = "busy"
                 wait_for_text("Review, tmux window, Claude Working")
-                deck.action.assert_any_call(play["pinRoute"], play_tab["id"], play_key)
-                for key in ("agentStatus", "agent"):
-                    del play[key]
+                deck.action.assert_any_call(play_window, play_tab["id"], play_key)
+                del mac.window_status["@2"]
                 tap("Review, tmux window", hold=True)
                 tap("Rename tmux window")
                 save_text("Review", "Shipped")
@@ -604,66 +614,56 @@ def run():
 
                 # The earlier drag put Studio before tmux. Swipe through the saved order.
                 tap("Play")
-                for current_tile, previous_tab in [("Shipped, play · window 0", "tmux"),
-                                                   ("First, work · window 0", "Studio")]:
+                for current_tile, previous_tab in [("Shipped, QA play · window 0 · zsh", "tmux"),
+                                                   ("First, QA work · window 0 · zsh", "Studio")]:
                     tile = wait_for_text(current_tile)
                     _, top, _, bottom = map(int, re.findall(r"\d+", tile.get("bounds")))
                     y = str((top + bottom) // 2)
                     adb("shell", "input", "swipe", "110", y, "670", y, "240")
                     assert wait_for_text(previous_tab).get("selected") == "true", previous_tab
-                pin_tmux_window("Shipped · play · window 0", "QA play · Window 2 · Tab 3")
+                pin_tmux_window("Shipped · QA play · window 0 · zsh", "QA play · Window 2 · Tab 3")
                 verify_grid_add("Analysis, tmux window", "Shipped, tmux window")
                 deck.action.reset_mock()
                 tap("Analysis, tmux window")
                 tap("Shipped, tmux window")
                 tap("Add a button")
-                deck.action.assert_any_call(windows[1]["pinRoute"], work_tab["id"], work_key)
-                deck.action.assert_any_call(play["pinRoute"], play_tab["id"], play_key)
+                deck.action.assert_any_call(work_window, work_tab["id"], work_key)
+                deck.action.assert_any_call(play_window, play_tab["id"], play_key)
                 tap("iTerm tab")
                 tap("tmux attach · Window 2 · Tab 3")
                 wait_for_text("tmux attach, iTerm tab")
                 # A tab running a program other than its shell shows that the program is working.
-                tab_states[play_tab["id"]] = {"status": "busy", "agent": "program", "program": "python3"}
+                mac.programs[play_tab["tty"]] = "python3"
                 wait_for_text("tmux attach, iTerm tab, python3 Working")
-                tab_states.clear()
+                mac.programs.clear()
                 wait_for_text("tmux attach, iTerm tab")
 
                 # Save a live page with no clients. Its inline chooser binds just that page
                 # when the clients return.
-                tabs.clear()
+                mac.show_tabs([])
                 tap("Studio", hold=True)
                 tap("Show live tmux windows")
                 wait_for_text("Choose tmux session")
-                tabs.extend([play_tab, work_mirror, work_tab])
+                mac.show_tabs([play_tab, work_mirror, work_tab])
                 tap("Choose tmux session")
                 tap("QA work · Window 1 · Tab 1")
-                wait_for_text("First, work · window 0")
+                wait_for_text("First, QA work · window 0 · zsh")
                 tap("Play")
-                wait_for_text("Shipped, play · window 0")
+                wait_for_text("Shipped, QA play · window 0 · zsh")
                 tap("Play", hold=True)
                 tap("Choose tmux session")
                 assert wait_for_text("QA play · Window 2 · Tab 3").get("checked") == "true"
                 tap("Cancel")
 
                 # The page still owns the same session if its original iTerm tab is replaced.
-                new_tab = dict(play_tab, id="dddddddd-dddd-4ddd-8ddd-dddddddddddd", location="Window 4 · Tab 2")
-                tabs[tabs.index(play_tab)] = new_tab
+                new_tab = dict(play_tab, id="dddddddd-dddd-4ddd-8ddd-dddddddddddd", location="Window 4 · Tab 2",
+                               tty="/dev/ttys103", identity="103/1")
+                mac.show_tabs([new_tab, work_mirror, work_tab])
                 tap("Play", hold=True)
                 tap("Choose tmux session")
                 assert wait_for_text("QA play · Window 4 · Tab 2").get("checked") == "true"
                 tap("Cancel")
-                tabs[tabs.index(new_tab)] = play_tab
-
-                # Older companions provide only iTerm titles and locations. Use the tab ID
-                # to preserve selection even if the order changes.
-                deck.discover_tabs.return_value = {"tabs": [
-                    {k: v for k, v in tab.items() if k not in {"sessionName", "sessionKey"}} for tab in reversed(tabs)]}
-                tap("Play", hold=True)
-                tap("Choose tmux session")
-                assert wait_for_text("Window 2 · Tab 3").get("checked") == "true"
-                wait_for_text("Window 1 · Tab 1")
-                tap("Cancel")
-                deck.discover_tabs.return_value = {"tabs": tabs}
+                mac.show_tabs([play_tab, work_mirror, work_tab])
                 server.unavailable = True
                 wait_for_text("Retry")
                 tap("Retry")
@@ -685,9 +685,9 @@ def run():
                 tap("Studio")
                 wait_for_text("Analysis, tmux window")
                 wait_for_text("Shipped, tmux window")
-                wait_for_text("First, work · window 0")
+                wait_for_text("First, QA work · window 0 · zsh")
                 tap("Play")
-                wait_for_text("Shipped, play · window 0")
+                wait_for_text("Shipped, QA play · window 0 · zsh")
 
                 slack = {"id": "com.tinyspeck.slackmacgap", "name": "Slack", "running": True}
                 apps[:] = [slack]
@@ -795,11 +795,8 @@ def run():
                 assert wait_for_text("My Mac").get("selected") == "true"
                 tab_id = "tab_42_123.000_77"
                 route = "/apps/com.brave.Browser/" + tab_id
-                tabs_path = "/apps/com.brave.Browser/tabs"
-                apps[:] = [dict(brave, browserTabs=True)]
-                deck.mac_target.side_effect = lambda path, listing: {"items": [
-                    {"name": "Sprint board", "id": tab_id, "location": "Window 2 · Tab 3"}
-                ] if path == tabs_path else list(apps)}
+                apps[:] = [dict(brave, browserTabs=True,
+                                tabs=[{"name": "Sprint board", "id": tab_id, "location": "Window 2 · Tab 3"}])]
                 tap("Add a button")
                 tap("Mac app or window")
                 tap("Brave Browser")
