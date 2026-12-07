@@ -94,14 +94,17 @@ class ItermTabs:
                 return tab_id
         return tab_id
 
-    def former(self, tab_id):
-        """Return the uppercase IDs of tabs remembered from before a restart that lead to this live tab now."""
-        tab = (self.tabs or {}).get(tab_id)
-        if not tab or "tabName" not in tab:
-            return []
-        live = {key.lower() for key in self.tabs}
-        return [key[len("tab:"):].upper() for key, name in self.names.keys("tab:").items()
-                if name == tab["tabName"] and key[len("tab:"):] not in live]
+    def former_routes(self):
+        """Return {old tab route: live tab route} for tabs remembered from before an iTerm restart that a tap leads
+        to now: the one live tab that shows the same tmux session or has the same title."""
+        named = {}
+        for key, tab in (self.tabs or {}).items():
+            if "tabName" in tab:
+                named.setdefault(tab["tabName"], []).append(key)
+        live = {key.lower() for key in self.tabs or {}}
+        return {"/tab/" + key[len("tab:"):].upper(): "/tab/" + named[name][0]
+                for key, name in self.names.keys("tab:").items()
+                if key[len("tab:"):] not in live and len(named.get(name, ())) == 1}
 
     def shown(self, ids):
         """Return {requested ID: (live ID, tab)} for the requested lowercase tab IDs that lead to a live tab. An

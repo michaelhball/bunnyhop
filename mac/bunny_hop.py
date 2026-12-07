@@ -61,11 +61,14 @@ class Deck:
         raise tmux.ChooseTmuxClient("Multiple tmux clients are attached. Choose the iTerm tab for this session.")
 
     def foreground(self, details):
+        """Return the routes of what is in front on the Mac, the terminal in front, and {old route: live route} for
+        browser buttons from before a restart that lead to the front tab or window."""
         try:
             focus = self.focus_observer.call({"op": "currentFocus", "details": details}, timeout=1)
         except ValueError:
-            return [], None
-        routes = self.with_former_browser_routes(focus.get("routes", []), focus)
+            return [], None, {}
+        routes = list(focus.get("routes", []))
+        aliases = self.former_browser_routes(routes, focus)
         if instance := focus.get("axOwner"):
             try:
                 window = self.mac_apps.try_call({"op": "focusedAXWindow", "instance": instance})
@@ -82,7 +85,7 @@ class Deck:
             routes.insert(0, f"/chat/opencode/{chat[1]}")
         elif chat and chat[0] in conversations.ROUTES and chat[1] and targets.UUID.fullmatch(chat[1]):
             routes.insert(0, f"/chat/{chat[0]}/{chat[1].lower()}")
-        return routes, focus.get("tty")
+        return routes, focus.get("tty"), aliases
 
     @staticmethod
     def add_focused_tmux(routes, client):
@@ -93,20 +96,21 @@ class Deck:
         return conversations.claude_code_activity(wanted, self.claude.by_session())
 
     def focus_routes(self, details):
-        routes, tty = self.foreground(details)
+        routes, tty, aliases = self.foreground(details)
         if tty and "tmux" in details:
             try:
                 self.add_focused_tmux(routes, tmux.clients().get(tty))
             except ValueError:
                 pass  # iTerm may be in front without an attached tmux server.
-        return self.with_former_routes(routes, self.restarts.windows(fresh_for=5) if self.names.keys("window:") else [])
+        if any(route.startswith("/tmux/") for route in routes) and self.names.keys("window:"):
+            aliases |= self.restarts.former_routes(self.restarts.windows(fresh_for=5))
+        return self.with_former_routes(routes, aliases)
 
     def state(self, source=None, session="auto", focus=None):
         response = {"windows": [], "pinWindows": [], "notice": ""}
-        tty_in_focus = None
+        tty_in_focus, aliases = None, {}
         if focus is not None:
-            response["focusRoutes"], tty_in_focus = self.foreground(focus)
-        live = []
+            response["focusRoutes"], tty_in_focus, aliases = self.foreground(focus)
         try:
             clients, window_rows = tmux.clients_and_windows()
             live = self.restarts.remember([tmux.LiveWindow(row.instance, row.target, row.index, row.session, row.name)
@@ -128,32 +132,29 @@ class Deck:
             response["pinWindows"] = [{k: w[k] for k in ("pinRoute", "name", "agentStatus", "agent", "program") if k in w}
                                       for w in windows if "pinRoute" in w]
             # Buttons pinned before a tmux restart show the window that has their names now.
+            former = self.restarts.former_routes(live)
+            aliases |= former
             pins = {pin["pinRoute"]: pin for pin in response["pinWindows"]}
-            response["pinWindows"] += [{**pins[now], "pinRoute": route}
-                                       for route, now in self.restarts.former_routes(live).items() if now in pins]
+            response["pinWindows"] += [{**pins[now], "pinRoute": route} for route, now in former.items() if now in pins]
             if selected:
                 response["sessionKey"] = selected.session_key
                 response["windows"] = [w for w in windows if w["target"].partition(":")[0] == selected.session_id]
         except ValueError as exc:
             response.update(notice=str(exc), needsTmuxClient=True)
         if "focusRoutes" in response:
-            response["focusRoutes"] = self.with_former_routes(response["focusRoutes"], live)
+            response["focusRoutes"] = self.with_former_routes(response["focusRoutes"], aliases)
         return response
 
-    def with_former_routes(self, routes, windows):
+    def with_former_routes(self, routes, aliases):
         """Follow each focused route with the routes of buttons pinned before a restart that lead to it now, so
-        those buttons get the outline too."""
+        those buttons get the outline too. aliases holds {old route: live route} for tmux and browser buttons; iTerm
+        tab buttons are added here."""
+        if any(route.startswith("/tab/") for route in routes):
+            aliases = aliases | self.iterm.former_routes()
         former = {}
-        if any(route.startswith("/tmux/") for route in routes):
-            for route, now in self.restarts.former_routes(windows).items():
-                former.setdefault(now, []).append(route)
-        result = []
-        for route in routes:
-            result.append(route)
-            result += former.get(route, [])
-            if route.startswith("/tab/"):
-                result += ["/tab/" + tab for tab in self.iterm.former(route[len("/tab/"):])]
-        return result
+        for old, live in aliases.items():
+            former.setdefault(live, []).append(old)
+        return [each for route in routes for each in (route, *former.get(route, ()))]
 
     def read_windows(self, rows, active, sessions):
         windows, terminals, window_panes, window_ttys, codex, openers = [], {}, {}, {}, {}, {}
@@ -262,14 +263,13 @@ class Deck:
             return {"kind": "titled", "title": parts[1]}
         return None
 
-    def with_former_browser_routes(self, routes, focus):
-        """Follow the front browser tab and window with the routes of buttons from before the browser restarted
-        that lead to them now: a tab at the same address, or a window with the same given name. A front tab that
-        navigated keeps its remembered address current."""
+    def former_browser_routes(self, routes, focus):
+        """Return {old route: live route} for browser tab and window buttons from before the browser restarted that
+        lead to the front tab or window now: a tab at the same address, or a window with the same given name. A front
+        tab that navigated keeps its remembered address current."""
         address, given = focus.get("frontAddress"), focus.get("frontGiven")
-        result = []
+        aliases = {}
         for route in routes:
-            result.append(route)
             parts = route.split("/")
             live = BROWSER_ITEM.fullmatch(parts[3]) if len(parts) == 4 and parts[1] == "apps" else None
             if not live:
@@ -287,8 +287,8 @@ class Deck:
             for former, name in self.names.keys(prefix).items():
                 old = BROWSER_ITEM.fullmatch(former[len(f"app:{parts[2]}/"):])
                 if old and old[2] != live[2] and name[:2] == wanted:
-                    result.append("/apps/" + former[len("app:"):])
-        return result
+                    aliases["/apps/" + former[len("app:"):]] = route
+        return aliases
 
     def window_client(self, target, source, session, server):
         """Return the client that shows a tmux window's session, checking the window belongs to that session."""

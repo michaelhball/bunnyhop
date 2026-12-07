@@ -41,7 +41,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_focus_poll_requires_pairing_and_skips_unrelated_state(self):
         deck = self.server.deck
-        with patch.object(deck, "foreground", return_value=(["/apps/demo"], None)) as observe, \
+        with patch.object(deck, "foreground", return_value=(["/apps/demo"], None, {})) as observe, \
              patch.object(deck, "state") as state, patch.object(tmux, "clients") as clients:
             self.assertEqual(self.send("GET", "/focus", token="wrong")[0], 401)
             observe.assert_not_called()
@@ -55,7 +55,7 @@ class BridgeTest(unittest.TestCase):
         deck = self.server.deck
         run.return_value = ("client\t/dev/a\t$1:@1\t11/1\t41-100\n"
                             "client\t/dev/b\t$2:@6\t12/1\t41-100")
-        with patch.object(deck, "foreground", return_value=(["/tab/example"], "/dev/b")):
+        with patch.object(deck, "foreground", return_value=(["/tab/example"], "/dev/b", {})):
             state = deck.state(session="41-100/$1", focus=["com.googlecode.iterm2"])
         self.assertEqual(state["focusRoutes"], ["/tmux/41-100/$2:@6", "/tab/example"])
         self.assertNotIn("focusRoutes", deck.state(session="auto"))
@@ -182,7 +182,7 @@ class BridgeTest(unittest.TestCase):
                             (["claude-code", "../etc"], None), (["unknown", session], None)):
             focus = {"routes": ["/apps/com.anthropic.claudefordesktop"], "chat": chat}
             with patch.object(deck.focus_observer, "call", return_value=focus):
-                routes, _ = deck.foreground(["com.anthropic.claudefordesktop"])
+                routes, _, _ = deck.foreground(["com.anthropic.claudefordesktop"])
             self.assertEqual(routes[0] if route else routes, route or ["/apps/com.anthropic.claudefordesktop"])
 
     def test_focused_opencode_session_outlines_its_button(self):
@@ -193,7 +193,7 @@ class BridgeTest(unittest.TestCase):
             focus = {"routes": ["/apps/ai.opencode.desktop"], "openCodeTitle": title}
             with patch.object(deck.focus_observer, "call", return_value=focus), \
                  patch.object(deck.opencode, "shown_in_app", return_value=shown):
-                routes, _ = deck.foreground(["ai.opencode.desktop"])
+                routes, _, _ = deck.foreground(["ai.opencode.desktop"])
             self.assertEqual(routes, ([route] if route else []) + ["/apps/ai.opencode.desktop"])
 
     def test_action_rechecks_pairing_when_it_reaches_the_front_of_the_queue(self):

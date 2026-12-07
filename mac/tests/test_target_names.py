@@ -87,7 +87,8 @@ class FollowRestartTest(unittest.TestCase):
         with patch.object(self.deck.restarts, "windows", return_value=after):
             moved = self.deck.restarts.follow(targets.parse(before[1].route), "10-100/$1")
         self.assertEqual(moved, (targets.TmuxWindow("20-200", "$4:@8"), "20-200/$4"))
-        focused = self.deck.with_former_routes(["/tmux/20-200/$4:@7", "/apps/com.googlecode.iterm2"], after)
+        focused = self.deck.with_former_routes(["/tmux/20-200/$4:@7", "/apps/com.googlecode.iterm2"],
+                                               self.deck.restarts.former_routes(after))
         self.assertEqual(focused, ["/tmux/20-200/$4:@7", before[0].route, "/apps/com.googlecode.iterm2"])
 
     def test_a_live_page_learns_its_session_and_tab_after_a_restart(self):
@@ -125,13 +126,22 @@ class FollowRestartTest(unittest.TestCase):
         self.assertEqual(self.deck.iterm.current(old_tabs[1]["id"]), new_tabs[0]["id"])
         # A tab with neither a tmux session nor its own title keeps its old ID, so the usual notice explains.
         self.assertEqual(self.deck.iterm.current(old_tabs[2]["id"], discover=False), old_tabs[2]["id"])
-        self.assertEqual(self.deck.with_former_routes(["/tab/" + new], []), ["/tab/" + new, "/tab/" + old])
+        self.assertEqual(self.deck.iterm.former_routes(), {"/tab/" + old: "/tab/" + new,
+                                                           "/tab/" + old_tabs[1]["id"]: "/tab/" + new_tabs[0]["id"]})
+        self.assertEqual(self.deck.with_former_routes(["/tab/" + new], {}), ["/tab/" + new, "/tab/" + old])
         with patch.object(self.deck.programs, "snapshot", return_value={"/dev/ttys011": "python3"}), \
              patch.object(self.deck.claude, "by_terminal", return_value={}), \
              patch.object(self.deck.iterm.session_status, "snapshot", return_value={}):
             activity = self.deck.tab_activity([old.lower(), new.lower()])
         busy = {"status": "busy", "agent": "program", "program": "python3"}
         self.assertEqual(activity, {old.lower(): busy, new.lower(): busy})
+        # With two live tabs titled Review, a tap on the old Review button cannot choose, so neither tab outlines it.
+        twins = [new_tabs[0], {**new_tabs[0], "id": "BBBBBBBB-0000-0000-0000-000000000003", "tty": "/dev/ttys013"}]
+        with patch.object(self.deck.iterm.reader, "call", return_value={"tabs": twins}), \
+             patch.object(commands, "run", return_value=""):
+            self.deck.iterm.discover()
+        self.assertEqual(self.deck.iterm.current(old_tabs[1]["id"], discover=False), old_tabs[1]["id"])
+        self.assertNotIn("/tab/" + old_tabs[1]["id"], self.deck.iterm.former_routes())
 
     def test_browser_buttons_keep_addresses_and_window_names_from_the_picker(self):
         brave = "com.brave.Browser"
@@ -152,11 +162,12 @@ class FollowRestartTest(unittest.TestCase):
                          {"kind": "window", "given": "Research", "addresses": ["0a0b0c0d", "1"]})
         # After the browser restarts, the front tab and window outline the buttons pinned before.
         front = [f"/apps/{brave}/tab_77_456.000_9", f"/apps/{brave}/browser_77_456.000_1", f"/apps/{brave}"]
-        routes = self.deck.with_former_browser_routes(front, {"frontAddress": "0a0b0c0d", "frontGiven": "Research"})
-        self.assertEqual(routes, [front[0], f"/apps/{brave}/{tab}", front[1], f"/apps/{brave}/{window}", front[2]])
+        aliases = self.deck.former_browser_routes(front, {"frontAddress": "0a0b0c0d", "frontGiven": "Research"})
+        self.assertEqual(aliases, {f"/apps/{brave}/{tab}": front[0], f"/apps/{brave}/{window}": front[1]})
+        self.assertEqual(self.deck.with_former_routes(front, aliases),
+                         [front[0], f"/apps/{brave}/{tab}", front[1], f"/apps/{brave}/{window}", front[2]])
         # A pinned tab that navigates keeps its new address, and buttons in the same browser run are left alone.
-        self.assertEqual(self.deck.with_former_browser_routes([f"/apps/{brave}/{tab}"], {"frontAddress": "99999999"}),
-                         [f"/apps/{brave}/{tab}"])
+        self.assertEqual(self.deck.former_browser_routes([f"/apps/{brave}/{tab}"], {"frontAddress": "99999999"}), {})
         self.assertEqual(self.deck.remembered_browser(brave, tab)["address"], "99999999")
         # Another app's window is found by its title after the app or the bridge restarts.
         with patch.object(self.deck.mac_apps, "call", return_value={"items": [{"id": "ax_1", "name": "Drafts"}]}):
