@@ -3,6 +3,7 @@ import json
 import plistlib
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 from contextlib import closing
@@ -164,7 +165,7 @@ class BridgeTest(unittest.TestCase):
                          [("api", "busy", "opencode"), ("new", "idle", "opencode"), ("sh", "busy", "opencode")])
         tab = "ABCDEFAB-0123-4567-89AB-CDEF12345678"
         deck.iterm.tabs = {tab: {"tty": "/dev/ttys1", "name": "OC | Fix login (opencode)"}}
-        deck.iterm.read_at = bridge.time.monotonic()
+        deck.iterm.read_at = time.monotonic()
         with patch.object(deck.claude, "by_terminal", return_value={}), \
              patch.object(deck.programs, "snapshot", return_value={"/dev/ttys1": "opencode"}), \
              patch.object(deck.opencode, "by_title", return_value="waiting") as by_title:
@@ -245,7 +246,7 @@ class BridgeTest(unittest.TestCase):
         route = "/tmux/41-100/$1:@2/rename"
         data = json.dumps({"name": "資料 · bunny 🐇"}).encode()
         headers = {"Content-Type": "application/json", "X-Bunny-Hop-Session": "41-100/$1"}
-        with patch.object(self.server.deck, "tmux_windows", return_value=[]), \
+        with patch.object(self.server.deck.restarts, "windows", return_value=[]), \
              patch.object(self.server.deck, "rename_window", return_value="資料 · bunny 🐇") as rename:
             self.assertEqual(self.send("POST", route, body=data, headers=headers), (200, {"name": "資料 · bunny 🐇"}))
             rename.assert_called_once_with("$1:@2", "資料 · bunny 🐇", None, "41-100", "41-100/$1")
@@ -308,7 +309,7 @@ class BridgeTest(unittest.TestCase):
                      idle_tab: {"id": idle_tab, "tty": "/dev/ttys3"}, codex_tab: {"id": codex_tab, "tty": "/dev/ttys5"},
                      quiet_codex_tab: {"id": quiet_codex_tab, "tty": "/dev/ttys6"},
                      reported_claude_tab: {"id": reported_claude_tab, "tty": "/dev/ttys7"}}
-        deck.iterm.read_at = bridge.time.monotonic()
+        deck.iterm.read_at = time.monotonic()
         def only(found):
             def read(keys):
                 keys = set(keys)

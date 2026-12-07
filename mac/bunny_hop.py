@@ -3,7 +3,6 @@
 import json
 import plistlib
 import re
-import time
 import unicodedata
 from pathlib import Path
 from threading import Lock
@@ -15,12 +14,14 @@ if __package__:
     from .dictation import Dictation
     from .iterm_focus import MissingTarget, ScriptWorker
     from .iterm_tabs import ItermTabs
+    from .tmux_restarts import TmuxRestarts
     from .target_names import TargetNames
 else:
     import claude_activity, codex_activity, commands, conversations, opencode, slack_targets, terminal_activity, tmux
     from dictation import Dictation
     from iterm_focus import MissingTarget, ScriptWorker
     from iterm_tabs import ItermTabs
+    from tmux_restarts import TmuxRestarts
     from target_names import TargetNames
 
 # A browser tab or window button: its kind, the browser process it was pinned in, and the tab or window.
@@ -67,9 +68,8 @@ class Deck:
         self.terminal = terminal
         # Names behind tmux and iTerm IDs, so buttons pinned before a restart find the same-named targets.
         self.names = names or TargetNames()
-        self.live_windows = []
-        self.live_windows_at = 0
         self.action_lock = Lock()
+        self.restarts = TmuxRestarts(self.names)
         self.iterm = ItermTabs(self.names)
         self.mac_apps = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
         self.focus_observer = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
@@ -82,75 +82,9 @@ class Deck:
             lambda op: self.mac_apps.call({"op": op}),
         )
 
-    def tmux_windows(self, fresh_for=0):
-        """List every window on the tmux server, or none when no server runs. A list read in the last fresh_for
-        seconds is reused."""
-        if fresh_for and time.monotonic() - self.live_windows_at < fresh_for:
-            return self.live_windows
-        return self.remember_windows(tmux.live_windows())
-
-    def remember_windows(self, windows):
-        windows = [window for window in windows
-                   if tmux.INSTANCE.fullmatch(window.instance) and tmux.TARGET.fullmatch(window.target)]
-        names = {}
-        for window in windows:
-            names["window:" + window.route[len("/tmux/"):]] = (window.session, window.name, window.index)
-            names["session:" + window.session_key] = (window.session,)
-        servers = {window.instance for window in windows}
-        self.names.remember(names, server=servers.pop() if len(servers) == 1 else None)
-        self.live_windows, self.live_windows_at = windows, time.monotonic()
-        return windows
-
-    def current_route(self, route, windows):
-        """Return the pin route of the live window a tmux button leads to: its own window while that exists,
-        otherwise the window with the remembered session name and window name, the remembered position breaking
-        a tie. Return None when no window matches."""
-        live = {window.route for window in windows}
-        if route in live:
-            return route
-        name = self.names.name("window:" + route[len("/tmux/"):])
-        if not name:
-            return None
-        session, window_name_, index = name
-        found = [window for window in windows if window.session == session and window.name == window_name_]
-        if len(found) > 1:
-            found = [window for window in found if window.index == index]
-        return found[0].route if len(found) == 1 else None
-
-    def current_session(self, key, windows):
-        """Return the live session key for a page's tmux session: its own while that session exists, otherwise the
-        session with the remembered name. Keep the key when nothing matches, so the usual notice explains."""
-        if key in (None, "auto") or any(window.session_key == key for window in windows):
-            return key
-        name = self.names.name("session:" + key)
-        found = {window.session_key for window in windows if name and window.session == name[0]}
-        return found.pop() if len(found) == 1 else key
-
-    def former_routes(self, windows):
-        """Return {route: live route} for buttons pinned on recent earlier tmux servers whose window has the same
-        names now."""
-        current = windows[0].instance if windows else None
-        former = {}
-        for server in self.names.earlier_servers(current):
-            for key in self.names.keys(f"window:{server}/"):
-                route = "/tmux/" + key[len("window:"):]
-                if (live := self.current_route(route, windows)) and live != route:
-                    former[route] = live
-        return former
-
     def follow_restart(self, path, source, session):
         """Replace tmux and iTerm IDs from before a restart with the IDs of the same-named live targets."""
-        pinned = tmux.PINNED_WINDOW.fullmatch(path) or tmux.PINNED_RENAME.fullmatch(path)
-        if pinned or session not in (None, "auto"):
-            windows = self.tmux_windows()
-            if pinned:
-                route = f"/tmux/{pinned[1]}/{pinned[2]}"
-                live = self.current_route(route, windows)
-                if live and live != route:
-                    path = live + path[len(route):]
-                elif not live and (name := self.names.name("window:" + route[len("/tmux/"):])):
-                    raise MissingTarget(f"No tmux window called “{name[1]}” is open in the session “{name[0]}”.")
-            session = self.current_session(session, windows)
+        path, session = self.restarts.follow(path, session)
         return path, self.iterm.current(source), session
 
     def session_client(self, clients, session, source):
@@ -203,7 +137,7 @@ class Deck:
                 self.add_focused_tmux(routes, tmux.clients().get(tty))
             except ValueError:
                 pass  # iTerm may be in front without an attached tmux server.
-        return self.with_former_routes(routes, self.tmux_windows(fresh_for=5) if self.names.keys("window:") else [])
+        return self.with_former_routes(routes, self.restarts.windows(fresh_for=5) if self.names.keys("window:") else [])
 
     def state(self, source=None, session="auto", focus=None):
         response = {"windows": [], "pinWindows": [], "notice": ""}
@@ -213,11 +147,11 @@ class Deck:
         live = []
         try:
             clients, window_rows = tmux.clients_and_windows()
-            live = self.remember_windows([tmux.LiveWindow(row.instance, row.target, row.index, row.session, row.name)
+            live = self.restarts.remember([tmux.LiveWindow(row.instance, row.target, row.index, row.session, row.name)
                                           for row in window_rows])
             # A page's tmux session and tab may date from before a restart. The page learns the ones that show it now.
             requested = source
-            session, source = self.current_session(session, live), self.iterm.current(source)
+            session, source = self.restarts.live_session(session, live), self.iterm.current(source)
             if source and source != requested:
                 response["sourceTab"] = source
             if tty_in_focus:
@@ -234,7 +168,7 @@ class Deck:
             # Buttons pinned before a tmux restart show the window that has their names now.
             pins = {pin["pinRoute"]: pin for pin in response["pinWindows"]}
             response["pinWindows"] += [{**pins[now], "pinRoute": route}
-                                       for route, now in self.former_routes(live).items() if now in pins]
+                                       for route, now in self.restarts.former_routes(live).items() if now in pins]
             if selected:
                 response["sessionKey"] = selected.session_key
                 response["windows"] = [w for w in windows if w["target"].partition(":")[0] == selected.session_id]
@@ -249,7 +183,7 @@ class Deck:
         those buttons get the outline too."""
         former = {}
         if any(route.startswith("/tmux/") for route in routes):
-            for route, now in self.former_routes(windows).items():
+            for route, now in self.restarts.former_routes(windows).items():
                 former.setdefault(now, []).append(route)
         result = []
         for route in routes:
