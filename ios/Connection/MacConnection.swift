@@ -113,8 +113,9 @@ final class MacConnection {
         let generation = PairingVault.shared.beginPair()
         let provisional = Credentials(host: invite.host, port: invite.port, fingerprint: invite.fingerprint, token: invite.invite)
         let client = MacConnection(provisional, generation: generation)
-        let result = try await client.send("/pair", post: true, source: nil, session: nil, body: nil, pairing: true)
-        guard let token = result["token"] as? String, PairingInvite.validToken(token) else {
+        let reply = try await client.send("/pair", post: true, source: nil, session: nil, body: nil, pairing: true)
+        let result = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any]
+        guard let token = result?["token"] as? String, PairingInvite.validToken(token) else {
             throw ConnectionError("The Mac returned an invalid pairing response.")
         }
         let credentials = Credentials(host: invite.host, port: invite.port, fingerprint: invite.fingerprint, token: token)
@@ -125,13 +126,28 @@ final class MacConnection {
                  body: [String: String]? = nil, codexIDs: [UUID] = [], claudeCodeIDs: [UUID] = [],
                  tabIDs: [UUID] = [], openCodeIDs: [String] = [], focusApps: [String] = []) async throws -> [String: Any] {
         guard path != "/pair" else { throw ConnectionError("Open the pairing screen to pair with a Mac.") }
-        return try await send(path, post: post, source: source, session: session, body: body, pairing: false, codexIDs: codexIDs,
-                              claudeCodeIDs: claudeCodeIDs, tabIDs: tabIDs, openCodeIDs: openCodeIDs, focusApps: focusApps)
+        let reply = try await send(path, post: post, source: source, session: session, body: body, pairing: false, codexIDs: codexIDs,
+                                   claudeCodeIDs: claudeCodeIDs, tabIDs: tabIDs, openCodeIDs: openCodeIDs, focusApps: focusApps)
+        guard let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else {
+            throw ConnectionError("The Mac returned an unreadable response.")
+        }
+        return object
+    }
+
+    /// The Mac's state for a page, decoded from the reply's bytes as the given type.
+    func state<State: Decodable>(_ type: State.Type, source: String? = nil, session: String? = nil, codexIDs: [UUID] = [],
+                                 claudeCodeIDs: [UUID] = [], tabIDs: [UUID] = [], openCodeIDs: [String] = [],
+                                 focusApps: [String] = []) async throws -> State {
+        let reply = try await send("/state", post: false, source: source, session: session, body: nil, pairing: false,
+                                   codexIDs: codexIDs, claudeCodeIDs: claudeCodeIDs, tabIDs: tabIDs, openCodeIDs: openCodeIDs,
+                                   focusApps: focusApps)
+        do { return try JSONDecoder().decode(type, from: reply) }
+        catch { throw ConnectionError("The Mac returned an unexpected response. Check its bunnyhop version.") }
     }
 
     private func send(_ path: String, post: Bool, source: String?, session: String?, body: [String: String]?,
                       pairing: Bool, codexIDs: [UUID] = [], claudeCodeIDs: [UUID] = [], tabIDs: [UUID] = [],
-                      openCodeIDs: [String] = [], focusApps: [String] = []) async throws -> [String: Any] {
+                      openCodeIDs: [String] = [], focusApps: [String] = []) async throws -> Data {
         let routes = CharacterSet(charactersIn: "/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.@$_:")
         guard PairingInvite.canContactOnLAN(record.host) else {
             throw ConnectionError("Connect this device to your Mac’s local network and try again.")
@@ -180,12 +196,11 @@ final class MacConnection {
         }
         let reply = try await transport.send(post ? "POST" : "GET", path, headers: headers, body: data,
                                              timeout: !post && path.hasPrefix("/apps/") ? 50 : 8)
-        let object = (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any]
         guard reply.status == 200 else {
+            let object = (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any]
             throw MacHTTPError(status: reply.status, errorDescription: object?["error"] as? String ?? "The Mac returned HTTP \(reply.status).")
         }
-        guard let object else { throw ConnectionError("The Mac returned an unreadable response.") }
-        return object
+        return reply.body
     }
 
     func relocate() async throws -> MacConnection {
@@ -212,3 +227,4 @@ final class MacConnection {
         return MacConnection(moved, generation: try PairingVault.shared.store(moved, generation: generation))
     }
 }
+

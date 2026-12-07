@@ -307,10 +307,9 @@ final class DeckStore: ObservableObject {
         let sessions = page?.pins.compactMap(\.claudeCodeSessionID) ?? []
         let tabs = page?.pins.compactMap(\.itermTabID) ?? []
         let openCode = page?.pins.compactMap(\.openCodeSessionID) ?? []
-        let response = try await connection.request("/state", source: source.tab, session: source.wireSession,
-                                                    codexIDs: chats, claudeCodeIDs: sessions, tabIDs: tabs,
-                                                    openCodeIDs: openCode, focusApps: focusApps)
-        return try decodePayload(DeckSnapshot.self, response)
+        return try await connection.state(DeckSnapshot.self, source: source.tab, session: source.wireSession,
+                                          codexIDs: chats, claudeCodeIDs: sessions, tabIDs: tabs,
+                                          openCodeIDs: openCode, focusApps: focusApps)
     }
     private func apply(_ state: DeckSnapshot) {
         let update = MacVersion.isCurrent(state.macVersion) ? "" : "Update bunnyhop on your Mac to version \(MacVersion.required) or later."
