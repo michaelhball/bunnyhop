@@ -36,6 +36,13 @@ jobs:
       - name: Build and test on ${{ matrix.family }}
         run: |
           python3 ios/test_simulator.py --device "$SIMULATOR_ID" --result-bundle "build/ios-results/${{ matrix.family }}.xcresult"
+      - name: Save the simulator's log of the app and the services it uses for networking
+        if: failure()
+        run: |
+          mkdir -p build/ios-results
+          xcrun simctl spawn "$SIMULATOR_ID" log show --last 30m --style compact \
+            --predicate 'process IN {"BunnyHop", "BunnyHopUITests-Runner", "trustd", "securityd", "nsurlsessiond"}' \
+            > build/ios-results/simulator.log || true
       - name: Save the test results with failure screenshots
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -4,6 +4,7 @@ import argparse
 import os
 import re
 import shutil
+import ssl
 from datetime import datetime
 from pathlib import Path
 import subprocess
@@ -134,8 +135,7 @@ class LocalHandler(companion.LANHandler):
         took = time.monotonic() - self.started
         if self.path in {"/state", "/focus"} and code == 200 and took < 1:
             return
-        print(f"{datetime.now():%H:%M:%S.%f}"[:-3] + f" {self.server.label} Mac: {self.command} {self.path} {code} "
-              f"in {took * 1000:.0f} ms", file=sys.stderr, flush=True)
+        note(self.server.label, f"{self.command} {self.path} {code} in {took * 1000:.0f} ms")
 
     def do_GET(self):
         if self.path in {"/chats/codex", "/fixture/events"}:
@@ -175,9 +175,34 @@ class LocalHandler(companion.LANHandler):
         return super().do_POST()
 
 
+def note(label, text):
+    print(f"{datetime.now():%H:%M:%S.%f}"[:-3] + f" {label} Mac: {text}", file=sys.stderr, flush=True)
+
+
+class LoggedTLS:
+    """The companion's TLS identity, logging each handshake that fails or takes a second or more.
+
+    The companion closes a connection whose handshake fails without answering it, so without this log a failed run
+    cannot tell a simulator that never connected from one whose handshake stalled.
+    """
+    def __init__(self, context, label):
+        self.context, self.label = context, label
+
+    def wrap_socket(self, sock, server_side):
+        started = time.monotonic()
+        try:
+            tls = self.context.wrap_socket(sock, server_side=server_side)
+        except (OSError, ssl.SSLError) as error:
+            note(self.label, f"TLS handshake failed after {(time.monotonic() - started) * 1000:.0f} ms: {error!r}")
+            raise
+        if (took := time.monotonic() - started) >= 1:
+            note(self.label, f"TLS handshake took {took * 1000:.0f} ms")
+        return tls
+
+
 class LocalServer(companion.LANServer):
     def __init__(self, address, context, devices, mac, expected_model, label):
-        super().__init__(address, context, devices, mac.deck)
+        super().__init__(address, LoggedTLS(context, label), devices, mac.deck)
         self.mac, self.label = mac, label
         self.expected_model = expected_model
         self.RequestHandlerClass = LocalHandler
