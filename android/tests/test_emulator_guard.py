@@ -2,13 +2,13 @@ import os
 import unittest
 from unittest.mock import patch
 
-from android.tests import scanner_smoke
-from android.tests.scanner_smoke import adb
+from android.tests import emulator
+from android.tests.emulator import adb
 
 
 class EmulatorGuardTest(unittest.TestCase):
     def setUp(self):
-        scanner_smoke.stop_server_at_exit.cache_clear()
+        emulator.stop_server_at_exit.cache_clear()
 
     def test_refuses_unsafe_hosts_and_targets_before_starting_a_process(self):
         for system, serial in [("win32", "emulator-5554"), ("linux", ""), ("linux", "phone"), ("darwin", "phone")]:

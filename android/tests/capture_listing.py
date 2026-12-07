@@ -13,8 +13,8 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-from android.tests.lan_smoke import APK, EmulatorLANServer, current_tree, install_saved_layout, present_invite
-from android.tests.scanner_smoke import DECK, PACKAGE, adb, tap, wait_for_text
+from android.tests.emulator import APK, DECK, PACKAGE, adb, read_screen, tap, wait_for_text
+from android.tests.lan_smoke import EmulatorLANServer, install_saved_layout, present_invite
 from mac import companion
 from mac.iterm_focus import ScriptWorker
 from mac.tests.stand_in import Client, StandIn, Window
@@ -111,8 +111,7 @@ def mac_icons():
 
 
 def showing(label):
-    adb("shell", "uiautomator", "dump", "/data/local/tmp/bunny-hop-ui.xml")
-    return any(label in (node.get("text"), node.get("content-desc")) for node in current_tree().iter("node"))
+    return any(label in (node.get("text"), node.get("content-desc")) for node in read_screen().iter("node"))
 
 
 def close_dialogs():

@@ -13,7 +13,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
-from android.tests.scanner_smoke import DECK, PACKAGE, adb, expect_rotation, save_text, tap, wait_for_text
+from android.tests.emulator import (APK, DECK, PACKAGE, adb, bounds, center, current_tree, expect_rotation, read_screen,
+                                    save_text, tap, wait_for_text)
 from mac import companion
 from mac.tests.stand_in import Client, StandIn, Window
 from mac.iterm_focus import MissingTarget
@@ -86,19 +87,12 @@ def present_invite(port, fingerprint, invite):
     adb("shell", f"am start -a android.intent.action.VIEW -n {DECK} -d " + link)
     tap("Pair")
 
-APK = "android/app/build/outputs/apk/debug/app-debug.apk"
-
-
 def screenshot(name):
     dest = Path("android/app/build/smoke-screens")
     dest.mkdir(parents=True, exist_ok=True)
     remote = "/data/local/tmp/bunny-hop-preview.png"
     adb("shell", "screencap", "-p", remote)
     adb("pull", remote, str(dest / (name + ".png")))
-
-
-def current_tree():
-    return ElementTree.fromstring(adb("shell", "cat", "/data/local/tmp/bunny-hop-ui.xml"))
 
 
 def assert_deck_holds_screen(expected):
@@ -123,11 +117,8 @@ def wait_for_notice(*parts):
     labels = []
     for _ in range(12):
         try:
-            adb("shell", "rm", "-f", "/data/local/tmp/bunny-hop-ui.xml")
-            adb("shell", "uiautomator", "dump", "/data/local/tmp/bunny-hop-ui.xml")
-            labels = [node.get("text", "") for node in current_tree().iter("node")]
+            labels = [node.get("text", "") for node in read_screen().iter("node")]
         except subprocess.CalledProcessError:
-            # While the screen is still changing, uiautomator exits with an error or writes no file.
             time.sleep(.2)
             continue
         if any(all(part in label for part in parts) for label in labels):
@@ -155,8 +146,7 @@ def centers(*labels):
     result = []
     for label in labels:
         node = next(n for n in nodes if label in (n.get("text"), n.get("content-desc")))
-        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-        result.append(((left + right) // 2, (top + bottom) // 2))
+        result.append(center(node))
     return result
 
 
@@ -448,7 +438,7 @@ def run():
 
                 def verify_columns(count):
                     for _ in range(4):
-                        first, second = [list(map(int, re.findall(r"\d+", wait_for_text(label).get("bounds"))))[:2]
+                        first, second = [bounds(wait_for_text(label))[:2]
                                          for label in ("First, QA work · window 0 · zsh", "Second, QA work · window 1 · zsh")]
                         if count == 2 and first[1] == second[1] and first[0] < second[0]: return
                         if count == 1 and first[0] == second[0] and first[1] < second[1]: return
@@ -561,7 +551,7 @@ def run():
                 adb("shell", "input", "text", "Stu")
                 def draft_width():
                     field = wait_for_text("Stu", editable=True)
-                    left, _, right, _ = map(int, re.findall(r"\d+", field.get("bounds")))
+                    left, _, right, _ = bounds(field)
                     return right - left
                 portrait_width = draft_width()
                 try:
@@ -573,10 +563,10 @@ def run():
                     screenshot("rename-page-landscape")
                     keyboard_top = keyboard_frame()[1]
                     for action in ("Save", "Cancel"):
-                        bounds = wait_for_text(action).get("bounds")
-                        _, top, _, bottom = map(int, re.findall(r"\d+", bounds))
+                        edges = bounds(wait_for_text(action))
+                        _, top, _, bottom = edges
                         # The emulator runs at 320 dpi. All 48 dp of the touch target must be visible.
-                        assert bottom - top >= 96 and bottom <= keyboard_top, (action, bounds, keyboard_top)
+                        assert bottom - top >= 96 and bottom <= keyboard_top, (action, edges, keyboard_top)
                     adb("shell", "input", "keyevent", "KEYCODE_ENTER")
                     assert wait_for_text("Studio").get("selected") == "true"
                 finally:
@@ -617,7 +607,7 @@ def run():
                 for current_tile, previous_tab in [("Shipped, QA play · window 0 · zsh", "tmux"),
                                                    ("First, QA work · window 0 · zsh", "Studio")]:
                     tile = wait_for_text(current_tile)
-                    _, top, _, bottom = map(int, re.findall(r"\d+", tile.get("bounds")))
+                    _, top, _, bottom = bounds(tile)
                     y = str((top + bottom) // 2)
                     adb("shell", "input", "swipe", "110", y, "670", y, "240")
                     assert wait_for_text(previous_tab).get("selected") == "true", previous_tab
