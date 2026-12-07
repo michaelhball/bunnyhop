@@ -358,7 +358,7 @@ class DeckActivity : Activity() {
             val short = apps.take(3).toMutableList()
             if (selected != null && selected !in short) short[short.lastIndex] = selected
             for (app in short) {
-                val row = Tile().apply {
+                val row = Tile(this).apply {
                     minimumHeight = dp(48)
                     isSelected = app == selected
                     if (isSelected) background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), background(wine), null)
@@ -451,77 +451,9 @@ class DeckActivity : Activity() {
         }
     }
 
-    private open inner class Tile : LinearLayout(this@DeckActivity) {
-        init {
-            background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), background(card), null)
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(76)
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-            isFocusable = true
-        }
-        override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
-    }
-
-    private open inner class ActivityTile(private var provider: String) : Tile() {
-        private var description = ""
-        val activityLabel = label("", 13).apply {
-            compoundDrawablePadding = dp(6)
-            visibility = View.GONE
-        }
-        var activity: AgentStatus? = null
-            private set
-        fun describeAs(base: String) {
-            description = base
-            describe()
-        }
-        fun showActivity(next: AgentStatus?, agent: String = provider) {
-            if (activity == next && provider == agent) return
-            activity = next
-            provider = agent
-            activityLabel.visibility = if (next == null) View.GONE else View.VISIBLE
-            if (next != null) {
-                val dot = background(next.color, 4).apply { setBounds(0, 0, dp(8), dp(8)) }
-                activityLabel.setCompoundDrawablesRelative(dot, null, null, null)
-                activityLabel.text = next.label
-                activityLabel.setTextColor(next.color)
-            }
-            describe()
-        }
-        private fun describe() {
-            contentDescription = description + (activity?.let { ", $provider " + it.label } ?: "")
-        }
-    }
-
-    private open inner class TmuxTile : ActivityTile("Claude") {
-        private val title = tileTitle()
-        private val detail = label("", 12, muted).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-        init {
-            orientation = LinearLayout.VERTICAL
-            addView(title); addView(detail)
-            addView(activityLabel, params().apply { topMargin = dp(3) })
-        }
-        fun bind(name: String, subtitle: String) {
-            if (title.text != name) title.text = name
-            if (detail.text != subtitle) detail.text = subtitle
-            describeAs("$name, $subtitle")
-        }
-    }
-
-    private inner class WindowTile(val target: String) : TmuxTile() {
-        var pinRoute = ""
-            private set
-        private var name = ""
-        fun route() = pinRoute
-        init {
-            setOnClickListener { action(route()) }
-            reorderable(this, { DragItem.Hop(page, route()) }) { renameWindow(route(), name) }
-        }
-        fun update(window: JSONObject) {
-            pinRoute = window.string("pinRoute")
-            name = window.string("name")
-            bind(name, window.string("detail"))
-            showActivity(agentStatus(window), agentName(window))
-        }
+    private fun windowTile(target: String) = WindowTile(this, target).apply {
+        setOnClickListener { action(pinRoute) }
+        reorderable(this, { DragItem.Hop(page, pinRoute) }) { renameWindow(pinRoute, name) }
     }
 
     private fun renderPins() {
@@ -535,12 +467,12 @@ class DeckActivity : Activity() {
             val tabID = itermTabRoute.matchEntire(route)?.groupValues?.get(1)?.lowercase()
             val openCodeID = openCodeRoute.matchEntire(route)?.groupValues?.get(1)
             val tile = when {
-                route.startsWith("/tmux/") -> TmuxTile()
-                chatID != null -> ActivityTile("Codex")
-                sessionID != null -> ActivityTile("Claude")
-                tabID != null -> ActivityTile("Claude")
-                openCodeID != null -> ActivityTile("OpenCode")
-                else -> Tile()
+                route.startsWith("/tmux/") -> TmuxTile(this)
+                chatID != null -> ActivityTile(this, "Codex")
+                sessionID != null -> ActivityTile(this, "Claude")
+                tabID != null -> ActivityTile(this, "Claude")
+                openCodeID != null -> ActivityTile(this, "OpenCode")
+                else -> Tile(this)
             }.apply {
                 contentDescription = "$name, $kind"
                 setOnClickListener {
@@ -625,7 +557,7 @@ class DeckActivity : Activity() {
         if (page < 0) { visibleTiles = emptyMap(); visibleRoutes = emptyList(); grid.removeAllViews(); return }
         val tiles = linkedMapOf<String, View>()
         deck.pins(page).objects().zip(pinTiles).forEach { (entry, tile) -> tiles[entry.string("route")] = tile }
-        if (deck.live(page)) windowTiles.values.forEach { tiles.putIfAbsent(it.route(), it) }
+        if (deck.live(page)) windowTiles.values.forEach { tiles.putIfAbsent(it.pinRoute, it) }
         visibleTiles = tiles
         updateFocus()
         visibleRoutes = deck.orderedButtons(page, tiles.keys)
@@ -1698,7 +1630,7 @@ class DeckActivity : Activity() {
                 entries.any { windowTiles[it.string("target")]?.pinRoute != it.string("pinRoute") }
             val tiles = entries.map { window ->
                 val target = window.string("target")
-                (windowTiles[target] ?: WindowTile(target)).apply { update(window) }
+                (windowTiles[target] ?: windowTile(target)).apply { update(window) }
             }
             if (changed) {
                 windowTiles.clear(); tiles.associateByTo(windowTiles) { it.target }
