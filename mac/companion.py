@@ -164,6 +164,11 @@ class LANServer(ThreadingHTTPServer):
             self.slots.release()
             raise
 
+    def handle_error(self, request, address):
+        # A phone drops its connection when it sleeps, leaves the app, or cancels a request. That is not an error.
+        if not isinstance(sys.exception(), ConnectionError):
+            super().handle_error(request, address)
+
     def process_request_thread(self, request, address):
         try:
             request.settimeout(8)

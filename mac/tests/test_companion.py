@@ -1,6 +1,8 @@
+import contextlib
 import hashlib
 import base64
 import http.client
+import io
 import json
 import ssl
 import tempfile
@@ -57,6 +59,17 @@ en7: flags=8863<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST>
         with companion.LANServer(("127.0.0.1", 0), None, None, None) as server:
             self.assertFalse(server.verify_request(None, ("127.0.0.1", 1234)))
             self.assertFalse(server.verify_request(None, ("127.0.0.2", 1234)))
+
+    def test_a_phone_dropping_its_connection_is_not_logged_as_an_error(self):
+        with companion.LANServer(("127.0.0.1", 0), None, None, None) as server:
+            for error, logged in [(ConnectionResetError(54, "reset"), False), (BrokenPipeError(32, "pipe"), False),
+                                  (ValueError("bad"), True)]:
+                with self.subTest(error=type(error).__name__), contextlib.redirect_stderr(io.StringIO()) as log:
+                    try:
+                        raise error
+                    except Exception:
+                        server.handle_error(None, ("192.168.1.20", 50000))
+                    self.assertEqual("Traceback" in log.getvalue(), logged)
 
     def test_devices_stay_paired_together_until_each_is_disconnected(self):
         with tempfile.TemporaryDirectory() as temp:
