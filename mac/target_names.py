@@ -1,9 +1,12 @@
-"""Remember the names behind tmux window, tmux session, and iTerm tab IDs, so buttons survive restarts.
+"""Remember the names behind the routes of tmux windows, iTerm tabs, and browser tabs and windows, and behind tmux
+session keys, so buttons survive restarts.
 
-tmux and iTerm give every window, session, and tab a new ID when they start again, and a button keeps the ID it
-was pinned with. This memory keeps the names behind each ID it sees: a tmux window's session name, window name,
-and position; a tmux session's name; and an iTerm tab's own title or the tmux session it shows. A button whose ID
-is gone finds the target that has the same names now.
+tmux, iTerm, and browsers give every window, session, and tab a new ID when they start again, and a button keeps the
+route it was pinned with. This memory keeps the names behind each route it sees, under the route itself: a tmux
+window's session name, window name, and position; an iTerm tab's own title or the tmux session it shows; a browser
+tab's address and position, a browser window's given name and tab addresses, and another app window's title. A tmux
+session's name is kept under session:<session key>. A button whose target is gone finds the target that has the same
+names now.
 """
 import json
 import time
@@ -24,6 +27,19 @@ SAVE_EVERY = 10
 EARLIER_SERVERS = 3
 
 
+def route_key(key):
+    """Return the key for a name saved by an older companion, which named targets by kind and ID
+    (window:41-100/$1:@2, tab:<lowercase iTerm ID>, app:<app>/<item>)."""
+    kind, _, rest = key.partition(":")
+    if kind == "window":
+        return "/tmux/" + rest
+    if kind == "tab":
+        return "/tab/" + rest.upper()
+    if kind == "app":
+        return "/apps/" + rest
+    return key
+
+
 class TargetNames:
     """Names behind IDs, saved to disk by a background thread every few seconds so requests never wait on a write."""
 
@@ -40,7 +56,7 @@ class TargetNames:
         if self.path and self.path.exists():
             try:
                 saved = json.loads(self.path.read_text())
-                self.names = {key: value for key, value in saved.get("names", {}).items()
+                self.names = {route_key(key): value for key, value in saved.get("names", {}).items()
                               if isinstance(value, list) and len(value) >= 2}
                 self.servers = {key: value for key, value in saved.get("servers", {}).items()
                                 if isinstance(value, (int, float))}
@@ -48,7 +64,7 @@ class TargetNames:
                 pass  # A damaged file costs only the names it held.
 
     def remember(self, names, server=None):
-        """Store {ID: [name, ...]} for targets seen alive, and the tmux server they belong to."""
+        """Store {route: [name, ...]} for targets seen alive, and the tmux server they belong to."""
         now = self.clock()
         with self.lock:
             for key, parts in names.items():
@@ -62,7 +78,7 @@ class TargetNames:
             self._start_saver()
 
     def name(self, key):
-        """Return the remembered name parts for an ID, or None. Looking a name up keeps it from being forgotten."""
+        """Return the remembered name parts for a route, or None. Looking a name up keeps it from being forgotten."""
         with self.lock:
             entry = self.names.get(key)
             if entry is None:
@@ -90,7 +106,7 @@ class TargetNames:
         self.save(force=True)
 
     def keys(self, prefix):
-        """Return {ID: name parts} for every remembered ID that starts with prefix."""
+        """Return {route: name parts} for every remembered route that starts with prefix."""
         with self.lock:
             return {key: tuple(entry[:-1]) for key, entry in self.names.items() if key.startswith(prefix)}
 

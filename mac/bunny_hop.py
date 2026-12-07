@@ -102,7 +102,7 @@ class Deck:
                 self.add_focused_tmux(routes, tmux.clients().get(tty))
             except ValueError:
                 pass  # iTerm may be in front without an attached tmux server.
-        if any(route.startswith("/tmux/") for route in routes) and self.names.keys("window:"):
+        if any(route.startswith("/tmux/") for route in routes) and self.names.keys("/tmux/"):
             aliases |= self.restarts.former_routes(self.restarts.windows(fresh_for=5))
         return self.with_former_routes(routes, aliases)
 
@@ -233,7 +233,7 @@ class Deck:
         """Bring a Mac app, or one of its windows or tabs, forward. A window or tab from before the app restarted
         leads to the one with its remembered title, given name, or address."""
         request = {"op": "focus", "app": app.app, "window": app.item}
-        if app.item and (remembered := self.remembered_browser(app.app, app.item)):
+        if app.item and (remembered := self.remembered_browser(app.route)):
             request["remembered"] = remembered
         return self.mac_apps.call(request, timeout=4)
 
@@ -243,7 +243,7 @@ class Deck:
         Phones get the list without the addresses and given names."""
         names = {}
         for item in result.get("items", []):
-            key = f"app:{app}/{item.get('id', '')}"
+            key = f"/apps/{app}/{item.get('id', '')}"
             if "address" in item:
                 names[key] = ("tab", item.pop("address"), str(item.pop("position", 0)))
             elif "addresses" in item:
@@ -253,8 +253,8 @@ class Deck:
         self.names.remember(names)
         return result
 
-    def remembered_browser(self, app, item):
-        parts = self.names.name(f"app:{app}/{item}")
+    def remembered_browser(self, route):
+        parts = self.names.name(route)
         if parts and parts[0] == "tab" and len(parts) == 3:
             return {"kind": "tab", "address": parts[1], "position": int(parts[2] or 0)}
         if parts and parts[0] == "window":
@@ -274,20 +274,18 @@ class Deck:
             live = BROWSER_ITEM.fullmatch(parts[3]) if len(parts) == 4 and parts[1] == "apps" else None
             if not live:
                 continue
-            prefix = f"app:{parts[2]}/{live[1]}_"
-            key = f"app:{parts[2]}/{parts[3]}"
             if live[1] == "tab" and address:
-                if (known := self.names.name(key)) and known[0] == "tab" and known[1] != address:
-                    self.names.remember({key: ("tab", address, known[2])})
+                if (known := self.names.name(route)) and known[0] == "tab" and known[1] != address:
+                    self.names.remember({route: ("tab", address, known[2])})
                 wanted = ("tab", address)
             elif live[1] == "browser" and given:
                 wanted = ("window", given)
             else:
                 continue
-            for former, name in self.names.keys(prefix).items():
-                old = BROWSER_ITEM.fullmatch(former[len(f"app:{parts[2]}/"):])
+            for former, name in self.names.keys(f"/apps/{parts[2]}/{live[1]}_").items():
+                old = BROWSER_ITEM.fullmatch(former.rpartition("/")[2])
                 if old and old[2] != live[2] and name[:2] == wanted:
-                    aliases["/apps/" + former[len("app:"):]] = route
+                    aliases[former] = route
         return aliases
 
     def window_client(self, target, source, session, server):

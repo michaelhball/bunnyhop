@@ -29,7 +29,7 @@ class TmuxRestarts:
                    if tmux.INSTANCE.fullmatch(window.instance) and tmux.TARGET.fullmatch(window.target)]
         names = {}
         for window in windows:
-            names["window:" + window.route[len("/tmux/"):]] = (window.session, window.name, window.index)
+            names[window.route] = (window.session, window.name, window.index)
             names["session:" + window.session_key] = (window.session,)
         servers = {window.instance for window in windows}
         self.names.remember(names, server=servers.pop() if len(servers) == 1 else None)
@@ -43,7 +43,7 @@ class TmuxRestarts:
         live = {window.route for window in windows}
         if route in live:
             return route
-        name = self.names.name("window:" + route[len("/tmux/"):])
+        name = self.names.name(route)
         if not name:
             return None
         session, window_name, index = name
@@ -67,8 +67,7 @@ class TmuxRestarts:
         current = windows[0].instance if windows else None
         former = {}
         for server in self.names.earlier_servers(current):
-            for key in self.names.keys(f"window:{server}/"):
-                route = "/tmux/" + key[len("window:"):]
+            for route in self.names.keys(f"/tmux/{server}/"):
                 if (live := self.live_route(route, windows)) and live != route:
                     former[route] = live
         return former
@@ -83,7 +82,7 @@ class TmuxRestarts:
                 live = self.live_route(target.route, windows)
                 if live and live != target.route:
                     target = targets.parse(live)
-                elif not live and (name := self.names.name("window:" + target.route[len("/tmux/"):])):
+                elif not live and (name := self.names.name(target.route)):
                     raise MissingTarget(f"No tmux window called “{name[1]}” is open in the session “{name[0]}”.")
             session = self.live_session(session, windows)
         return target, session

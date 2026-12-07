@@ -61,7 +61,7 @@ class ItermTabs:
             elif tab.get("title"):
                 tab["tabName"] = ("title", tab["title"])
             if "tabName" in tab:
-                names["tab:" + tab["id"].lower()] = tab["tabName"]
+                names["/tab/" + tab["id"].upper()] = tab["tabName"]
         self.names.remember(names)
         self.tabs = {tab["id"]: tab for tab in rows}
         self.read_at = time.monotonic()
@@ -78,7 +78,7 @@ class ItermTabs:
             live = {key.lower(): key for key in self.tabs or {}}
             if tab_id.lower() in live:
                 return live[tab_id.lower()]
-            name = name or self.names.name("tab:" + tab_id.lower())
+            name = name or self.names.name("/tab/" + tab_id.upper())
             if not name:
                 return tab_id
             found = [key for key, tab in (self.tabs or {}).items() if tab.get("tabName") == name]
@@ -101,10 +101,9 @@ class ItermTabs:
         for key, tab in (self.tabs or {}).items():
             if "tabName" in tab:
                 named.setdefault(tab["tabName"], []).append(key)
-        live = {key.lower() for key in self.tabs or {}}
-        return {"/tab/" + key[len("tab:"):].upper(): "/tab/" + named[name][0]
-                for key, name in self.names.keys("tab:").items()
-                if key[len("tab:"):] not in live and len(named.get(name, ())) == 1}
+        live = {"/tab/" + key.upper() for key in self.tabs or {}}
+        return {route: "/tab/" + named[name][0] for route, name in self.names.keys("/tab/").items()
+                if route not in live and len(named.get(name, ())) == 1}
 
     def shown(self, ids):
         """Return {requested ID: (live ID, tab)} for the requested lowercase tab IDs that lead to a live tab. An
@@ -159,7 +158,7 @@ class ItermTabs:
         try:
             return self.focus.select(source, tab or {})
         except MissingTarget:
-            name = self.names.name("tab:" + source.lower())
+            name = self.names.name("/tab/" + source.upper())
             if name and name[0] == "tmux":
                 raise MissingTarget(f"No iTerm tab shows the tmux session “{name[1]}”.") from None
             if name:

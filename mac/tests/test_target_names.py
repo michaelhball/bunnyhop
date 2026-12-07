@@ -24,24 +24,24 @@ class TargetNamesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path, clock = Path(folder, "names.json"), Clock()
             names = TargetNames(path, clock)
-            names.remember({"window:1-1/$1:@1": ("work", "editor", "0")}, server="1-1")
+            names.remember({"/tmux/1-1/$1:@1": ("work", "editor", "0")}, server="1-1")
             # A background thread saves changes. Requests never write the file themselves.
             self.assertFalse(path.exists())
             names.save()
-            self.assertEqual(TargetNames(path, clock).name("window:1-1/$1:@1"), ("work", "editor", "0"))
+            self.assertEqual(TargetNames(path, clock).name("/tmux/1-1/$1:@1"), ("work", "editor", "0"))
             clock.now += 1
-            names.remember({"window:1-1/$1:@2": ("work", "logs", "1")})
+            names.remember({"/tmux/1-1/$1:@2": ("work", "logs", "1")})
             # Saving waits a few seconds, so a burst of polls writes the file once.
-            self.assertIsNone(TargetNames(path, clock).name("window:1-1/$1:@2"))
+            self.assertIsNone(TargetNames(path, clock).name("/tmux/1-1/$1:@2"))
             clock.now += target_names.SAVE_EVERY
             names.save()
-            self.assertEqual(TargetNames(path, clock).name("window:1-1/$1:@2"), ("work", "logs", "1"))
+            self.assertEqual(TargetNames(path, clock).name("/tmux/1-1/$1:@2"), ("work", "logs", "1"))
             clock.now += target_names.KEEP_FOR - 10
-            self.assertEqual(names.name("window:1-1/$1:@1"), ("work", "editor", "0"))
+            self.assertEqual(names.name("/tmux/1-1/$1:@1"), ("work", "editor", "0"))
             clock.now += 20
             names.close()
             saved = json.loads(path.read_text())["names"]
-            self.assertEqual(sorted(saved), ["window:1-1/$1:@1"])
+            self.assertEqual(sorted(saved), ["/tmux/1-1/$1:@1"])
 
     def test_earlier_servers_are_the_most_recent_others(self):
         clock = Clock()
@@ -51,11 +51,25 @@ class TargetNamesTest(unittest.TestCase):
             names.remember({}, server=server)
         self.assertEqual(names.earlier_servers("5-5"), ["4-4", "3-3", "2-2"])
 
+    def test_names_saved_under_kind_and_id_load_under_the_routes_buttons_use(self):
+        tab = "aaaaaaaa-0000-0000-0000-000000000001"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "names.json")
+            path.write_text(json.dumps({"names": {"window:1-1/$1:@1": ["work", "editor", "0", 1],
+                                                  "session:1-1/$1": ["work", 1],
+                                                  "tab:" + tab: ["title", "Review", 1],
+                                                  "app:com.brave.Browser/tab_42_1.0_7": ["tab", "0a0b", "2", 1]}}))
+            names = TargetNames(path, Clock())
+        self.assertEqual(names.name("/tmux/1-1/$1:@1"), ("work", "editor", "0"))
+        self.assertEqual(names.name("session:1-1/$1"), ("work",))
+        self.assertEqual(names.name("/tab/" + tab.upper()), ("title", "Review"))
+        self.assertEqual(names.name("/apps/com.brave.Browser/tab_42_1.0_7"), ("tab", "0a0b", "2"))
+
     def test_a_damaged_file_starts_empty(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "names.json")
             path.write_text("{not json")
-            self.assertIsNone(TargetNames(path).name("tab:a"))
+            self.assertIsNone(TargetNames(path).name("/tab/A"))
 
 
 class FollowRestartTest(unittest.TestCase):
@@ -94,7 +108,7 @@ class FollowRestartTest(unittest.TestCase):
     def test_a_live_page_learns_its_session_and_tab_after_a_restart(self):
         old_tab, new_tab = "AAAAAAAA-0000-0000-0000-000000000001", "BBBBBBBB-0000-0000-0000-000000000001"
         self.deck.restarts.remember([tmux.LiveWindow("10-100", "$1:@1", "0", "work", "editor")])
-        self.deck.names.remember({"tab:" + old_tab.lower(): ("tmux", "work")})
+        self.deck.names.remember({"/tab/" + old_tab.upper(): ("tmux", "work")})
         self.deck.iterm.tabs = {new_tab: {"id": new_tab, "tty": "/dev/ttys011", "tabName": ("tmux", "work")}}
         self.deck.iterm.read_at = time.monotonic()
         rows = ("client\t/dev/ttys011\t$4:@7\t1/1\t20-200\n"
@@ -168,12 +182,12 @@ class FollowRestartTest(unittest.TestCase):
                          [front[0], f"/apps/{brave}/{tab}", front[1], f"/apps/{brave}/{window}", front[2]])
         # A pinned tab that navigates keeps its new address, and buttons in the same browser run are left alone.
         self.assertEqual(self.deck.former_browser_routes([f"/apps/{brave}/{tab}"], {"frontAddress": "99999999"}), {})
-        self.assertEqual(self.deck.remembered_browser(brave, tab)["address"], "99999999")
+        self.assertEqual(self.deck.remembered_browser(f"/apps/{brave}/{tab}")["address"], "99999999")
         # Another app's window is found by its title after the app or the bridge restarts.
         with patch.object(self.deck.mac_apps, "call", return_value={"items": [{"id": "ax_1", "name": "Drafts"}]}):
             self.assertEqual(self.deck.list_apps("/apps/org.example.notes")["items"],
                              [{"id": "ax_1", "name": "Drafts"}])
-        self.assertEqual(self.deck.remembered_browser("org.example.notes", "ax_1"), {"kind": "titled", "title": "Drafts"})
+        self.assertEqual(self.deck.remembered_browser("/apps/org.example.notes/ax_1"), {"kind": "titled", "title": "Drafts"})
 
 
 if __name__ == "__main__":
