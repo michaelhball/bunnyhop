@@ -26,7 +26,6 @@ import android.widget.*
 import android.text.TextUtils
 import com.google.zxing.client.android.Intents
 import org.json.JSONObject
-import java.util.ArrayDeque
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -46,7 +45,6 @@ class DeckActivity : Activity() {
     private var pairingMac = false
     private val discovery by lazy { MacDiscovery(this) }
     private var discoverAfter = 0L
-    private var sending = false
     private var generation = 0
     private var revision = 0L
     /** The last state reply whose windows the page shows, and the last reply of all. */
@@ -63,11 +61,9 @@ class DeckActivity : Activity() {
     private var needsClient = false
     private lateinit var clientPrompt: LinearLayout
     private lateinit var clientMessage: TextView
-    private data class Command(val route: String, val source: TmuxSource, val name: String?, val finished: ((String?) -> Unit)?)
-    private val pending = ArrayDeque<Command>()
+    private val queue = CommandQueue({ mac }, ::commandDone) { schedule(0) }
     private val icons by lazy { AppIcons(java.io.File(cacheDir, "app-icons")) }
     private val reader = Executors.newSingleThreadExecutor()
-    private val commands = Executors.newSingleThreadExecutor()
     private val config = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private val localNetwork by lazy { LocalNetworkMonitor(getSystemService(ConnectivityManager::class.java), ui, ::onLocalNetworkChanged) }
@@ -217,7 +213,7 @@ class DeckActivity : Activity() {
             }
         }
         dictation = Dictation(this, prefs, { connected }, { route, finished -> action(route, finished = finished) },
-            { route -> mac?.let { connection -> commands.execute { runCatching { connection.request(route, true) } } } },
+            queue::sendQuietly,
             { problem -> if (visible) { actionNotice = problem; notice(problem) } })
         root.addView(dictation.button, params(-1, dp(60)))
         showPage(deckPrefs.getInt("currentPage", 0))
@@ -651,7 +647,7 @@ class DeckActivity : Activity() {
     private fun pair(pairing: Pairing) {
         if (pairingMac) return
         pairingMac = true
-        generation++; discovery.stop(); discardPending()
+        interrupt(); discovery.stop()
         val progress = AlertDialog.Builder(this).setMessage("Pairing with your Mac…").setCancelable(false).show()
         config.execute {
             val result = runCatching { MacConnection.pair(pairing, prefs, contentResolver) }
@@ -672,7 +668,7 @@ class DeckActivity : Activity() {
         discovery.stop(); discoverAfter = 0
         if (connection?.fingerprint != mac?.fingerprint) { missedHop = false; networkChanged = false }
         dictation.abandon()
-        generation++; discardPending()
+        interrupt()
         if (connection != null && layoutPreferences(connection.fingerprint) !== deckPrefs) {
             // Drop views, editors and callbacks tied to the old Mac together.
             mac = null
@@ -702,8 +698,7 @@ class DeckActivity : Activity() {
             if (!connected) schedule(0)
             return
         }
-        generation++
-        discardPending()
+        interrupt()
         discovery.stop()
         discoverAfter = 0
         controls(false)
@@ -763,8 +758,10 @@ class DeckActivity : Activity() {
         notice(REVOKED)
     }
 
-    private fun discardPending() {
-        while (pending.isNotEmpty()) pending.removeFirst().finished?.invoke("The request was interrupted. Try again.")
+    /** Drop the Mac replies still on their way and the commands still waiting, when the Mac, network, or screen changes. */
+    private fun interrupt() {
+        generation++
+        queue.clear()
     }
     private fun action(route: String, name: String? = null, finished: ((String?) -> Unit)? = null, targetSource: TmuxSource = source) {
         if (!visible || !connected) {
@@ -782,40 +779,19 @@ class DeckActivity : Activity() {
             return
         }
         val scoped = if (route.startsWith("/tmux/")) targetSource.copy(sessionKey = sessionKey(route)) else TmuxSource()
-        pending.addLast(Command(route, scoped, name, finished)); revision++; ui.removeCallbacks(refresh); sendNext()
+        revision++; ui.removeCallbacks(refresh)
+        queue.add(Command(route, scoped, name, finished))
     }
-    private fun sendNext() {
-        val connection = mac ?: return
-        if (sending || pending.isEmpty()) return
-        sending = true
-        val command = pending.removeFirst(); val session = generation; val selected = command.source
-        commands.execute {
-            val result = runCatching {
-                val body = command.name?.let { JSONObject().put("name", it) }
-                val reply = connection.request(command.route, true, selected.tabId, body, tmuxSession = selected.sessionKey)
-                // The Mac replies to a rename with the name tmux kept.
-                if (command.name != null && reply.string("name") != command.name) {
-                    throw MacError("Couldn’t confirm the window name on your Mac. Try again.", 409)
-                }
-            }
-            ui.post {
-                sending = false
-                val failure = result.exceptionOrNull()
-                if (visible && generation == session) {
-                    if (failure != null) discardPending()
-                    if (failure == null && command.name != null && command.route.startsWith("/tmux/")) {
-                        if (deck.updateWindowNames(mapOf(command.route.removeSuffix("/rename") to command.name))) renderPins()
-                    }
-                    // The Mac reports 410 when a button's tab, window, or session is gone.
-                    val gone = failure is MacError && failure.status == 410 && command.finished == null && command.name == null
-                    actionNotice = if (command.finished == null && !gone) failure?.let(::errorText).orEmpty() else ""
-                    notice(actionNotice)
-                    if (gone) offerPickAgain(command.route, errorText(failure!!))
-                }
-                command.finished?.invoke(failure?.let(::errorText))
-                if (pending.isNotEmpty()) sendNext() else schedule(0)
-            }
+    /** Show on the page what a tap or rename did. */
+    private fun commandDone(command: Command, failure: Throwable?) {
+        if (failure == null && command.name != null && command.route.startsWith("/tmux/")) {
+            if (deck.updateWindowNames(mapOf(command.route.removeSuffix("/rename") to command.name))) renderPins()
         }
+        // The Mac reports 410 when a button's tab, window, or session is gone.
+        val gone = failure is MacError && failure.status == 410 && command.finished == null && command.name == null
+        actionNotice = if (command.finished == null && !gone) failure?.let(::errorText).orEmpty() else ""
+        notice(actionNotice)
+        if (gone) offerPickAgain(command.route, errorText(failure!!))
     }
     private fun schedule(delay: Long) {
         ui.removeCallbacks(refresh)
@@ -823,7 +799,7 @@ class DeckActivity : Activity() {
     }
     private fun refreshState() {
         val connection = mac ?: return
-        if (!visible || reading || sending || pairingMac) return
+        if (!visible || reading || queue.sending || pairingMac) return
         reading = true
         val session = generation; val version = revision; val selected = source
         val chats = pinnedChats.keys.toList()
@@ -843,7 +819,7 @@ class DeckActivity : Activity() {
             }
             ui.post {
                 reading = false
-                if (!visible || sending) return@post
+                if (!visible || queue.sending) return@post
                 if (session != generation || version != revision) { schedule(0); return@post }
                 result.fold(::render) {
                     if (it is MacError && it.status == 401) {
@@ -943,13 +919,14 @@ class DeckActivity : Activity() {
     }
     override fun onPause() {
         visible = false
-        generation++
         dictation.abandon()
         controls(false)
         discovery.stop()
-        discardPending()
+        // Dictation stops its recording on the Mac first. Interrupting a waiting renewal would end the recording on
+        // the phone only.
+        interrupt()
         ui.removeCallbacks(refresh)
         super.onPause()
     }
-    override fun onDestroy() { localNetwork.stop(); icons.close(); commands.shutdownNow(); reader.shutdownNow(); config.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { localNetwork.stop(); icons.close(); queue.shutdown(); reader.shutdownNow(); config.shutdownNow(); super.onDestroy() }
 }
