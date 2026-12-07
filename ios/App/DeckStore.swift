@@ -1,7 +1,5 @@
 import Foundation
 import Combine
-import CryptoKit
-import ImageIO
 import UIKit
 
 @MainActor
@@ -80,8 +78,7 @@ final class DeckStore: ObservableObject {
     private var changingAddress = false
     private var pairing = false
     private var firstHopSending = false
-    private let icons = NSCache<NSString, UIImage>()
-    private var iconLoads: [String: Task<UIImage?, Never>] = [:]
+    private let icons = MacIcons()
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -92,7 +89,6 @@ final class DeckStore: ObservableObject {
             host = mac?.host
         } catch { connectionNotice = error.localizedDescription }
         openDeck(for: mac?.identityFingerprint)
-        icons.countLimit = 64
     }
 
     var page: DeckPage? { layout.page }
@@ -215,8 +211,7 @@ final class DeckStore: ObservableObject {
         connectionID += 1; commandEpoch += 1; mac = connection; host = connection?.host
         if let connection { openDeck(for: connection.identityFingerprint) }
         clearQueue()
-        for load in iconLoads.values { load.cancel() }
-        iconLoads.removeAll(); icons.removeAllObjects(); snapshot = DeckSnapshot()
+        icons.reset(); snapshot = DeckSnapshot()
         connected = false; connectionNotice = ""; actionNotice = ""; macNotice = ""; nextDiscovery = .distantPast
         restartPoll()
     }
@@ -479,70 +474,9 @@ final class DeckStore: ObservableObject {
         }
     }
 
+    /// The icon of a Mac app on the paired Mac, from the caches or, while connected, from the Mac.
     func icon(for app: String) async -> UIImage? {
-        guard let connection = mac else { return nil }
-        if let image = icons.object(forKey: app as NSString) { return image }
-        let id = connectionID
-        let files = MacIconFiles.shared, fingerprint = connection.identityFingerprint
-        if !connected {
-            guard let data = await files.read(app, fingerprint: fingerprint), id == connectionID, let image = Self.decodeIcon(data) else { return nil }
-            icons.setObject(image, forKey: app as NSString); return image
-        }
-        if let load = iconLoads[app] {
-            let image = await load.value
-            return id == connectionID ? image : nil
-        }
-        let load = Task { () -> UIImage? in
-            if let data = await files.read(app, fingerprint: fingerprint), let image = Self.decodeIcon(data) { return image }
-            guard !Task.isCancelled else { return nil }
-            guard let result = try? await connection.request("/icons/" + app), let png = result["png"] as? String,
-                  png.utf8.count <= 90_000, let bytes = Data(base64Encoded: png), let image = Self.decodeIcon(bytes) else { return nil }
-            await files.write(bytes, app: app, fingerprint: fingerprint)
-            return image
-        }
-        iconLoads[app] = load
-        let image = await load.value
-        guard id == connectionID else { return nil }
-        iconLoads[app] = nil
-        if let image { icons.setObject(image, forKey: app as NSString) }
-        return image
-    }
-    private static func decodeIcon(_ bytes: Data) -> UIImage? {
-        guard bytes.count <= 65_536,
-              let src = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetType(src) as String? == "public.png",
-              let spec = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
-              spec[kCGImagePropertyPixelWidth] as? Int == 96, spec[kCGImagePropertyPixelHeight] as? Int == 96,
-              let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        return UIImage(cgImage: image)
-    }
-}
-
-private actor MacIconFiles {
-    static let shared = MacIconFiles()
-    private let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("MacIcons", isDirectory: true)
-    private func file(_ app: String, _ fingerprint: String) -> URL? {
-        let digest = SHA256.hash(data: Data((fingerprint + "/" + app).utf8))
-        return directory?.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined())
-    }
-    func read(_ app: String, fingerprint: String) -> Data? {
-        guard let url = file(app, fingerprint), let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              (1...65_536).contains(size) else { return nil }
-        return try? Data(contentsOf: url)
-    }
-    func write(_ data: Data, app: String, fingerprint: String) {
-        guard let directory, let url = file(app, fingerprint) else { return }
-        let manager = FileManager.default
-        do {
-            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
-            let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles)
-            if files.count > 96 {
-                let oldest = files.sorted {
-                    ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) <
-                    ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
-                }
-                for stale in oldest.prefix(files.count - 96) { try? manager.removeItem(at: stale) }
-            }
-        } catch { /* The in-memory icon is still available when disk caching is unavailable. */ }
+        guard let mac else { return nil }
+        return await icons.icon(for: app, from: mac, connected: connected)
     }
 }

@@ -13,6 +13,7 @@
 		1D8A14E5AF603567A49F3478 /* MacDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68396974297A8D0C4651C052 /* MacDiscovery.swift */; };
 		2117D93A320833128A17E1EE /* DeckPickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1EA7DED5DF121066DA8CFD /* DeckPickers.swift */; };
 		278D3EFC56927070BE967087 /* PairingInvite.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50D711985FA7956287946FE1 /* PairingInvite.swift */; };
+		30CA022C6C4C4533ACA7F02D /* MacIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EA271A3C00AA468475DCB8D /* MacIcons.swift */; };
 		3FBD2639A7EA4271D2DBA477 /* FirstHopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A8F65769D625AA3E5F8CC14 /* FirstHopView.swift */; };
 		42165BB863F1C7E9A757CEC7 /* DeckModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DFF179AFE20C5A8265F0830 /* DeckModels.swift */; };
 		44B8A333EEF0A0850D2134B6 /* DMSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1DB9695EF7EA0F8828F6CF4A /* DMSans-Regular.ttf */; };
@@ -60,6 +61,7 @@
 		1DB9695EF7EA0F8828F6CF4A /* DMSans-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DMSans-Regular.ttf"; sourceTree = "<group>"; };
 		43FDB2BC135410399C99AF4D /* DeckStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckStore.swift; sourceTree = "<group>"; };
 		49D50421E5D336A46744D612 /* BunnyHopUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BunnyHopUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4EA271A3C00AA468475DCB8D /* MacIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacIcons.swift; sourceTree = "<group>"; };
 		50D711985FA7956287946FE1 /* PairingInvite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingInvite.swift; sourceTree = "<group>"; };
 		51A714D58EA48866E75D3D13 /* DMSans-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DMSans-Bold.ttf"; sourceTree = "<group>"; };
 		5365044415C2C0C7EBE7F570 /* PinnedTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedTransport.swift; sourceTree = "<group>"; };
@@ -118,6 +120,7 @@
 				74773B1AFE03C3DFEAA56E3C /* Editors.swift */,
 				6A8F65769D625AA3E5F8CC14 /* FirstHopView.swift */,
 				5981DEAD00424310BFB49A90 /* HopFont.swift */,
+				4EA271A3C00AA468475DCB8D /* MacIcons.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -325,6 +328,7 @@
 				5C72C0C80543D3B308CDD6C0 /* HopFont.swift in Sources */,
 				CE45EF0B4E414B830C0E95ED /* MacConnection.swift in Sources */,
 				1D8A14E5AF603567A49F3478 /* MacDiscovery.swift in Sources */,
+				30CA022C6C4C4533ACA7F02D /* MacIcons.swift in Sources */,
 				76ACA90D8766ED3DB2828323 /* PairQRScanner.swift in Sources */,
 				278D3EFC56927070BE967087 /* PairingInvite.swift in Sources */,
 				B38E5B5882B468FFE745ACF2 /* PinnedTransport.swift in Sources */,
