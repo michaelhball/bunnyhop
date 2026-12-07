@@ -34,7 +34,6 @@ internal class FirstHopGuide(private val activity: Activity, private val deck: D
         fun showPage(index: Int)
         fun scanMac()
         fun pastePairingLink()
-        fun openPrivacyPolicy()
         fun fetchOpenApps(connection: MacConnection, ready: (Result<List<OpenMacApp>>) -> Unit)
         fun loadIcon(connection: MacConnection, app: String, show: (Bitmap) -> Unit)
     }
@@ -102,7 +101,7 @@ internal class FirstHopGuide(private val activity: Activity, private val deck: D
         if (next != Screen.LATER) body.addView(button("Set up later") {
             deck.pauseFirstHop(true); update()
         }.apply { setTextColor(cream); background = background(paper) }, row())
-        if (intro) body.addView(button("Privacy policy", paper, host::openPrivacyPolicy), row())
+        if (intro) body.addView(button("Privacy policy", paper, activity::openPrivacyPolicy), row())
     }
 
     private fun row() = params().apply { topMargin = activity.dp(8) }

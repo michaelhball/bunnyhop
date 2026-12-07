@@ -2,14 +2,12 @@ package dev.bunnyhop
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
-import android.net.Uri
 import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
@@ -179,7 +177,6 @@ class DeckActivity : Activity() {
             override fun showPage(index: Int) = this@DeckActivity.showPage(index)
             override fun scanMac() = this@DeckActivity.scanMac()
             override fun pastePairingLink() = this@DeckActivity.pastePairingLink()
-            override fun openPrivacyPolicy() = this@DeckActivity.openPrivacyPolicy()
             override fun fetchOpenApps(connection: MacConnection, ready: (Result<List<OpenMacApp>>) -> Unit) =
                 this@DeckActivity.fetchOpenApps(connection, ready = ready)
             override fun loadIcon(connection: MacConnection, app: String, show: (Bitmap) -> Unit) = icons.load(connection, app, show)
@@ -508,7 +505,7 @@ class DeckActivity : Activity() {
             .setView(ScrollView(this).apply { addView(body) }).setPositiveButton("Done", null).create()
         body.addView(button("Pair Mac") { dialog.dismiss(); pairingMenu() })
         if (mac != null) body.addView(button("Connection details") { dialog.dismiss(); connectionDetails() })
-        body.addView(button("Privacy policy", click = ::openPrivacyPolicy))
+        body.addView(button("Privacy policy", click = this::openPrivacyPolicy))
         dialog.show()
     }
 
@@ -517,14 +514,6 @@ class DeckActivity : Activity() {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    private fun openPrivacyPolicy() {
-        val url = getString(R.string.privacy_policy_url)
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: ActivityNotFoundException) {
-            message("Privacy policy", url)
-        }
-    }
     private fun connectionDetails() {
         val connection = mac ?: return
         AlertDialog.Builder(this).setTitle("Connection details")

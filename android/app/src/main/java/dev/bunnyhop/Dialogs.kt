@@ -3,10 +3,13 @@ package dev.bunnyhop
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -195,4 +198,14 @@ internal fun Context.searchList(title: String, hint: String, emptyText: String, 
     })
     picker.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
     picker.show()
+}
+
+/** Open the privacy policy in a browser, or show its address when no browser can open it. */
+internal fun Activity.openPrivacyPolicy() {
+    val url = getString(R.string.privacy_policy_url)
+    try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: ActivityNotFoundException) {
+        message("Privacy policy", url)
+    }
 }
