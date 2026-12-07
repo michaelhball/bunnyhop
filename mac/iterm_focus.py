@@ -16,18 +16,25 @@ class MissingTarget(ValueError):
     """A button's tab, window, or session no longer exists. The phone offers to pick its target again."""
 
 
+# The scripts that read and control Mac apps. One worker loads them all.
+APP_SCRIPTS = tuple(sorted(Path(__file__).with_name("apps").glob("*.js")))
+
+
 class ScriptWorker:
-    def __init__(self, script):
-        self.script = script
+    """Run JavaScript for Automation scripts in one osascript process that answers a JSON request per line."""
+
+    def __init__(self, *scripts):
+        self.scripts = scripts
         self.process = None
         self.lock = RLock()
 
     def start(self):
         if self.process is None or self.process.poll() is not None:
             self._stop()
+            # osascript joins the -e arguments into one script, so each file sees the others' definitions.
+            sources = [Path(script).read_text() for script in (*self.scripts, Path(__file__).with_name("serve.js"))]
             self.process = subprocess.Popen(
-                ["osascript", "-l", "JavaScript", "-e", Path(self.script).read_text(),
-                 "-e", Path(__file__).with_name("serve.js").read_text()],
+                ["osascript", "-l", "JavaScript", *(arg for source in sources for arg in ("-e", source))],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
             )
 

@@ -7,13 +7,13 @@ import time
 import unittest
 import uuid
 
-from mac.iterm_focus import ScriptWorker
+from mac.iterm_focus import APP_SCRIPTS, ScriptWorker
 
 
 @unittest.skipUnless(sys.platform == "darwin", "requires a macOS application session")
 class AppRefreshTest(unittest.TestCase):
     def test_running_worker_sees_an_app_launch_and_quit(self):
-        worker = ScriptWorker(Path(__file__).resolve().parents[1] / "mac_apps.js")
+        worker = ScriptWorker(*APP_SCRIPTS)
         self.addCleanup(worker.close)
         bundle_id = "dev.bunnyhop.test.refresh-" + uuid.uuid4().hex
 

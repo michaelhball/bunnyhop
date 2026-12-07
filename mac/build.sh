@@ -25,7 +25,7 @@ stage="$(mktemp -d build/package.XXXXXXXX)"
 trap 'rm -rf "$stage"' EXIT
 out="$stage/bunnyhop.app/Contents"
 cache="build/cpython-3.13.18-$arch.tar.gz"
-mkdir -p "$out/MacOS" "$out/Resources/bridge" "$out/Resources/runtime"
+mkdir -p "$out/MacOS" "$out/Resources/bridge/apps" "$out/Resources/runtime"
 if [[ ! -f "$cache" ]]; then
   curl -fL --retry 3 "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-$arch-apple-darwin-install_only_stripped.tar.gz" -o "$cache.tmp"
   mv "$cache.tmp" "$cache"
@@ -35,6 +35,7 @@ tar -xzf "$cache" --strip-components=1 -C "$out/Resources/runtime"
 cp app/Info.plist "$out/"
 cp app/Assets/BunnyHop.icns app/Assets/BunnyHopMenuTemplate*.png "$out/Resources/"
 cp ./*.py ./*.js "$out/Resources/bridge/"
+cp apps/*.js "$out/Resources/bridge/apps/"
 xcrun swiftc -O -target "$(uname -m)-apple-macos13.0" app/*.swift -o "$out/MacOS/BunnyHop"
 sign=(codesign --force --sign "${identity:--}")
 if [[ -n "$identity" ]]; then

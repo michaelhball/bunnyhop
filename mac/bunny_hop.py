@@ -2,21 +2,20 @@
 """The Deck: what the phones' requests read and do on the Mac, across tmux, iTerm, Mac apps, and agents."""
 import re
 import unicodedata
-from pathlib import Path
 from threading import Lock
 
 if __package__:
     from . import (claude_activity, codex_activity, commands, conversations, opencode, slack_targets,
                    terminal_activity, tmux)
     from .dictation import Dictation
-    from .iterm_focus import ScriptWorker
+    from .iterm_focus import APP_SCRIPTS, ScriptWorker
     from .iterm_tabs import ItermTabs
     from .tmux_restarts import TmuxRestarts
     from .target_names import TargetNames
 else:
     import claude_activity, codex_activity, commands, conversations, opencode, slack_targets, terminal_activity, tmux
     from dictation import Dictation
-    from iterm_focus import ScriptWorker
+    from iterm_focus import APP_SCRIPTS, ScriptWorker
     from iterm_tabs import ItermTabs
     from tmux_restarts import TmuxRestarts
     from target_names import TargetNames
@@ -42,8 +41,8 @@ class Deck:
         self.action_lock = Lock()
         self.restarts = TmuxRestarts(self.names)
         self.iterm = ItermTabs(self.names)
-        self.mac_apps = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
-        self.focus_observer = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
+        self.mac_apps = ScriptWorker(*APP_SCRIPTS)
+        self.focus_observer = ScriptWorker(*APP_SCRIPTS)
         self.claude = claude_activity.ClaudeActivity()
         self.codex = codex_activity.CodexActivity()
         self.programs = terminal_activity.TerminalActivity()

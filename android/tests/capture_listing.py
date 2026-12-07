@@ -15,7 +15,7 @@ from unittest.mock import patch
 from android.tests.emulator import APK, DECK, PACKAGE, adb, read_screen, tap, wait_for_text
 from android.tests.lan_smoke import EmulatorLANServer, install_saved_layout, present_invite
 from mac import companion
-from mac.iterm_focus import ScriptWorker
+from mac.iterm_focus import APP_SCRIPTS, ScriptWorker
 from mac.tests.stand_in import Client, StandIn, Window, serving
 
 SERVER = "42-100"
@@ -102,7 +102,7 @@ def mac_icons():
     saved = Path("mac-icons.json")
     if saved.exists():
         return json.loads(saved.read_text())
-    worker = ScriptWorker(Path("mac/mac_apps.js"))
+    worker = ScriptWorker(*APP_SCRIPTS)
     icons = {}
     try:
         for app, name in APPS.items():
