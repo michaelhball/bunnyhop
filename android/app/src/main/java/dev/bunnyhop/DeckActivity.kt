@@ -6,8 +6,8 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.net.ConnectivityManager
@@ -22,11 +22,8 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.Window
 import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
 import android.widget.*
-import android.text.Editable
 import android.text.TextUtils
-import android.text.TextWatcher
 import com.google.zxing.client.android.Intents
 import org.json.JSONObject
 import java.util.ArrayDeque
@@ -79,11 +76,7 @@ class DeckActivity : Activity() {
     private val refresh = Runnable { refreshState() }
     private lateinit var setup: Button
     private lateinit var brandIcon: ImageView
-    private lateinit var guide: ScrollView
-    private lateinit var guideBody: LinearLayout
-    private enum class Guide { PAIR, MAKE, TRY, LATER, NONE }
-    private var guideScreen = Guide.NONE
-    private var refreshFirstApps: (() -> Unit)? = null
+    private lateinit var guide: FirstHopGuide
     private var firstHopSending = false
     private lateinit var addButton: Button
     private lateinit var status: TextView
@@ -177,9 +170,22 @@ class DeckActivity : Activity() {
         }
         statusRow.addView(retry, params(-2, dp(48)).apply { marginStart = dp(8) })
         root.addView(statusRow, params().apply { topMargin = dp(6) })
-        guideBody = column().apply { isFocusableInTouchMode = true }
-        guide = ScrollView(this).apply { addView(guideBody); visibility = View.GONE }
-        root.addView(guide)
+        guide = FirstHopGuide(this, deck, object : FirstHopGuide.Host {
+            override val mac get() = this@DeckActivity.mac
+            override val connected get() = this@DeckActivity.connected
+            override val page get() = this@DeckActivity.page
+            override val deckViews get() = listOf(setup, navScroll, surface, dictation.button)
+            override val brandIcon get() = this@DeckActivity.brandIcon
+            override val pageContent get() = this@DeckActivity.pageContent
+            override fun showPage(index: Int) = this@DeckActivity.showPage(index)
+            override fun scanMac() = this@DeckActivity.scanMac()
+            override fun pastePairingLink() = this@DeckActivity.pastePairingLink()
+            override fun openPrivacyPolicy() = this@DeckActivity.openPrivacyPolicy()
+            override fun fetchOpenApps(connection: MacConnection, ready: (Result<List<OpenMacApp>>) -> Unit) =
+                this@DeckActivity.fetchOpenApps(connection, ready = ready)
+            override fun loadIcon(connection: MacConnection, app: String, show: (Bitmap) -> Unit) = icons.load(connection, app, show)
+        })
+        root.addView(guide.view)
         navScroll = object : HorizontalScrollView(this) {
             override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
                 // A stationary hold belongs to the tab, even when the first move and
@@ -249,158 +255,8 @@ class DeckActivity : Activity() {
         }
         nav.addView(newPage, params(if (page < 0) -2 else dp(48), dp(48)))
         renderPins()
-        updateGuide()
+        guide.update()
         if (refreshPage) schedule(0)
-    }
-
-    private fun updateGuide(reloadApps: Boolean = false) {
-        val next = when {
-            deck.firstHopPaused == null -> Guide.NONE
-            deck.firstHopPaused == true -> Guide.LATER
-            mac == null -> Guide.PAIR
-            deck.count == 0 -> Guide.MAKE
-            deck.firstHopPage == page -> Guide.TRY
-            else -> Guide.LATER
-        }
-        if (next == guideScreen) {
-            if (reloadApps) refreshFirstApps?.invoke()
-            return
-        }
-        guideScreen = next
-        refreshFirstApps = null
-        guideBody.removeAllViews()
-        val intro = next == Guide.PAIR || next == Guide.MAKE
-        for (view in listOf(setup, navScroll, surface, dictation.button)) view.visibility = if (intro) View.GONE else View.VISIBLE
-        brandIcon.visibility = if (intro) View.VISIBLE else View.GONE
-        if (next == Guide.TRY) {
-            guide.removeView(guideBody); pageContent.addView(guideBody, 0, params())
-        } else if (guideBody.parent === pageContent) {
-            pageContent.removeView(guideBody); guide.addView(guideBody)
-        }
-        guide.visibility = if (intro || next == Guide.LATER) View.VISIBLE else View.GONE
-        guide.layoutParams = (if (intro) LinearLayout.LayoutParams(-1, 0, 1f) else params()).apply { topMargin = dp(8) }
-        guide.scrollTo(0, 0)
-        when (next) {
-            Guide.PAIR -> {
-                guideHeading("Pair your Mac", "Use your phone as a shortcut to the apps and windows on your Mac.")
-                guideBody.addView(label("Open bunnyhop on your Mac. Click the bunny in the menu bar and choose Pair phone…", 16).apply {
-                    background = background(card)
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                }, guideRow())
-                guideBody.addView(label("Keep both devices on the same local network.", 14, muted), guideRow())
-                guideBody.addView(button("Scan Mac QR code", wine, ::scanMac), guideRow())
-                guideBody.addView(button("Paste pairing link") { pastePairingLink() }, guideRow())
-                guideBody.addView(button("I need the Mac app") {
-                    message("The Mac companion", "Open bunnyhop from Applications on your Mac. If you need a copy, ask the person who invited you to test for the Mac app.")
-                }, guideRow())
-            }
-            Guide.MAKE -> buildFirstButtonForm()
-            Guide.TRY -> guideHeading("Try your first hop", "Tap your new button to bring the app forward on your Mac.")
-            Guide.LATER -> guideBody.addView(button("Continue setup") {
-                deck.pauseFirstHop(false)
-                showPage(deck.firstHopPage.takeIf { it >= 0 } ?: page)
-            })
-            Guide.NONE -> return
-        }
-        if (next != Guide.LATER) guideBody.addView(button("Set up later") {
-            deck.pauseFirstHop(true); updateGuide()
-        }.apply { setTextColor(cream); background = background(paper) }, guideRow())
-        if (intro) guideBody.addView(button("Privacy policy", paper, ::openPrivacyPolicy), guideRow())
-    }
-
-    private fun guideRow() = params().apply { topMargin = dp(8) }
-    private fun guideHeading(title: String, description: String) {
-        guideBody.addView(label(title, 24).apply { setTypeface(typeface, Typeface.BOLD) }, guideRow())
-        guideBody.addView(label(description, 16, muted), guideRow())
-    }
-
-    private fun buildFirstButtonForm() {
-        guideHeading("Make your first button", "Choose an app that’s open on your Mac.")
-        val choices = column()
-        guideBody.addView(choices, guideRow())
-        val feedback = label("", 14, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        guideBody.addView(feedback, guideRow())
-        val refreshApps = button("Refresh open apps") { refreshFirstApps?.invoke() }
-        guideBody.addView(refreshApps)
-        val name = EditText(this).apply {
-            id = View.generateViewId()
-            setSingleLine(); imeOptions = EditorInfo.IME_ACTION_DONE
-            setTextColor(Color.WHITE); backgroundTintList = ColorStateList.valueOf(cream)
-            setText(deck.firstPageName); setSelectAllOnFocus(true)
-        }
-        guideBody.addView(label("Page name", 15).apply { labelFor = name.id }, guideRow())
-        guideBody.addView(name)
-        guideBody.addView(label("Pages group your buttons. Swipe between them.", 14, muted))
-        var apps = emptyList<OpenMacApp>()
-        val create = button("Create page and button", wine) {
-            val app = apps.find { it.id == deck.firstAppID } ?: return@button
-            if (connected && deck.createFirstButton(name.text.toString(), app)) {
-                getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(name.windowToken, 0)
-                showPage(deck.count - 1)
-            }
-        }
-        guideBody.addView(create, guideRow())
-        fun validate() {
-            create.isEnabled = connected && name.text.isNotBlank() && apps.any { it.id == deck.firstAppID }
-            create.alpha = if (create.isEnabled) 1f else .45f
-        }
-        fun showChoices() {
-            choices.removeAllViews()
-            val selected = apps.find { it.id == deck.firstAppID }
-            val short = apps.take(3).toMutableList()
-            if (selected != null && selected !in short) short[short.lastIndex] = selected
-            for (app in short) {
-                val row = Tile(this).apply {
-                    minimumHeight = dp(48)
-                    isSelected = app == selected
-                    if (isSelected) background = RippleDrawable(ColorStateList.valueOf(0x33ffffff), background(wine), null)
-                    contentDescription = app.name
-                    setOnClickListener { deck.firstAppID = app.id; showChoices() }
-                }
-                val icon = ImageView(this).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-                row.addView(icon, params(dp(28), dp(28)).apply { marginEnd = dp(9) })
-                mac?.let { connection -> icons.load(connection, app.id) { icon.setImageBitmap(it) } }
-                row.addView(label(app.name, 16), LinearLayout.LayoutParams(0, -2, 1f))
-                if (row.isSelected) row.addView(label("✓", 18, cream))
-                choices.addView(row, params().apply { topMargin = dp(3) })
-            }
-            if (apps.size > short.size) choices.addView(button("More apps…") {
-                val offered = apps
-                menu("Open Mac apps", offered.map { app ->
-                    app.name to { if (guideScreen == Guide.MAKE && offered === apps) { deck.firstAppID = app.id; showChoices() } }
-                })
-            })
-            validate()
-        }
-        name.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                deck.firstPageName = s.toString(); validate()
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-        var request = 0
-        refreshFirstApps = {
-            val version = ++request
-            apps = emptyList(); showChoices()
-            refreshApps.isEnabled = false
-            feedback.visibility = View.VISIBLE
-            feedback.text = if (connected) "Loading open apps…" else "Waiting for your Mac…"
-            val connection = mac
-            if (connected && connection != null) fetchOpenApps(connection) { result ->
-                if (version == request && choices.parent === guideBody) {
-                    refreshApps.isEnabled = true
-                    result.onSuccess { latest ->
-                        apps = latest
-                        if (apps.none { it.id == deck.firstAppID }) deck.firstAppID = null
-                        feedback.text = "Open an app on your Mac, then refresh."
-                        feedback.visibility = if (apps.isEmpty()) View.VISIBLE else View.GONE
-                    }.onFailure { feedback.text = errorText(it) }
-                    showChoices()
-                }
-            }
-        }
-        refreshFirstApps?.invoke()
     }
 
     private fun resetPageState() {
@@ -528,7 +384,7 @@ class DeckActivity : Activity() {
             if (visible && session == generation && !isDestroyed) {
                 actionNotice = failure ?: if (deck.finishFirstHop(entry)) "First hop complete. Use + to add another button." else ""
                 notice(actionNotice)
-                updateGuide()
+                guide.update()
             }
         })
     }
@@ -745,7 +601,7 @@ class DeckActivity : Activity() {
         val rename = if (tmux) "Rename tmux window" to { renameWindow(route, entry.string("label"), pinSource(entry)) }
             else "Rename" to { input(surface, "Button name", entry.string("label")) { entry.put("label", it); deck.save(); renderPins() } }
         menu(entry.string("label"), listOf(rename, "Pick again…" to { pickAgain(index) },
-            "Remove button" to { deck.removePin(page, index); renderPins(); updateGuide() }))
+            "Remove button" to { deck.removePin(page, index); renderPins(); guide.update() }))
     }
     /** Read a Mac route behind a progress dialog, and pass on its reply while the page and connection stay the same. */
     private fun load(path: String, tmuxSource: TmuxSource, ready: (JSONObject) -> Unit) {
@@ -1073,7 +929,7 @@ class DeckActivity : Activity() {
         dictation.setEnabled(enabled)
         windowTiles.values.forEach { it.alpha = if (enabled) 1f else .65f }
         pinTiles.forEach { it.alpha = if (enabled) 1f else .65f }
-        updateGuide(reloadApps = changed)
+        guide.update(reloadApps = changed)
     }
     override fun onResume() {
         super.onResume(); visible = true; discoverAfter = 0
@@ -1082,7 +938,7 @@ class DeckActivity : Activity() {
         } else if (mac != null && !connected) {
             offlineNotice("Connecting to your Mac…")
         }
-        if (connected) refreshFirstApps?.invoke()
+        if (connected) guide.reloadApps()
         refreshState()
     }
     override fun onPause() {
