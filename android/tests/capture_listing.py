@@ -103,8 +103,14 @@ def mac_icons():
     if saved.exists():
         return json.loads(saved.read_text())
     worker = ScriptWorker(Path("mac/mac_apps.js"))
+    icons = {}
     try:
-        return {app: worker.call({"op": "icon", "app": app}) for app in APPS}
+        for app, name in APPS.items():
+            try:
+                icons[app] = worker.call({"op": "icon", "app": app})
+            except ValueError as error:
+                raise ValueError(f"{name} ({app}): {error}") from error
+        return icons
     finally:
         worker.close()
 
