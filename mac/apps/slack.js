@@ -56,8 +56,6 @@ function slackUnread(owner, app, threads) {
         "Slack’s unread filter is unavailable in this view.");
 }
 
-// Name the pinnable Slack view the window shows: unread threads, unread activity, or To-dos. These views read the
-// same selected states that opening them confirms.
 // Which saved view Slack shows: unread threads or unread activity with the unread filter on, or To-dos. One
 // breadth-first walk of the window notes the first element of each kind the answer needs. A walk from the window
 // meets a container's elements in the same order as a walk from the container, so each element is the one a search
