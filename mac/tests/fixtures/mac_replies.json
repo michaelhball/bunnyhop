@@ -1,0 +1,266 @@
+{
+ "tabs": {
+  "request": {
+   "method": "GET",
+   "path": "/tabs",
+   "headers": {},
+   "body": null
+  },
+  "status": 200,
+  "reply": {
+   "tabs": [
+    {
+     "id": "AAAAAAAA-0000-4000-8000-000000000001",
+     "name": "tmux",
+     "location": "Window 1 · Tab 1",
+     "tmux": true,
+     "sessionName": "work",
+     "sessionKey": "42-100/$0"
+    },
+    {
+     "id": "AAAAAAAA-0000-4000-8000-000000000002",
+     "name": "tmux",
+     "location": "Window 1 · Tab 2",
+     "tmux": true,
+     "sessionName": "play",
+     "sessionKey": "42-100/$1"
+    },
+    {
+     "id": "AAAAAAAA-0000-4000-8000-000000000003",
+     "name": "tail",
+     "location": "Window 1 · Tab 3",
+     "tmux": false
+    }
+   ]
+  }
+ },
+ "state": {
+  "request": {
+   "method": "GET",
+   "path": "/state",
+   "headers": {
+    "X-Bunny-Hop-Source": "AAAAAAAA-0000-4000-8000-000000000001",
+    "X-Bunny-Hop-Session": "42-100/$0",
+    "X-Bunny-Hop-Focus": "app,com.googlecode.iterm2,tmux",
+    "X-Bunny-Hop-Codex": "cccccccc-1111-4111-8111-0123456789ab",
+    "X-Bunny-Hop-Claude-Code": "dddddddd-2222-4222-8222-0123456789ab",
+    "X-Bunny-Hop-Tabs": "aaaaaaaa-0000-4000-8000-000000000003",
+    "X-Bunny-Hop-OpenCode": "ses_Op3nC0deOp3nC0deOp3nC0deAb"
+   },
+   "body": null
+  },
+  "status": 200,
+  "reply": {
+   "windows": [
+    {
+     "target": "$0:@1",
+     "name": "editor",
+     "detail": "work · window 0 · zsh",
+     "active": true,
+     "pinRoute": "/tmux/42-100/$0:@1"
+    },
+    {
+     "target": "$0:@2",
+     "name": "api",
+     "detail": "work · window 1 · claude",
+     "active": false,
+     "pinRoute": "/tmux/42-100/$0:@2",
+     "agentStatus": "waiting",
+     "agent": "claude"
+    },
+    {
+     "target": "$0:@3",
+     "name": "review",
+     "detail": "work · window 2 · codex",
+     "active": false,
+     "pinRoute": "/tmux/42-100/$0:@3",
+     "agentStatus": "waiting",
+     "agent": "codex"
+    },
+    {
+     "target": "$0:@4",
+     "name": "tests",
+     "detail": "work · window 3 · python3",
+     "active": false,
+     "pinRoute": "/tmux/42-100/$0:@4",
+     "agentStatus": "busy",
+     "agent": "program",
+     "program": "python3"
+    }
+   ],
+   "pinWindows": [
+    {
+     "pinRoute": "/tmux/42-100/$0:@1",
+     "name": "editor"
+    },
+    {
+     "pinRoute": "/tmux/42-100/$0:@2",
+     "name": "api",
+     "agentStatus": "waiting",
+     "agent": "claude"
+    },
+    {
+     "pinRoute": "/tmux/42-100/$0:@3",
+     "name": "review",
+     "agentStatus": "waiting",
+     "agent": "codex"
+    },
+    {
+     "pinRoute": "/tmux/42-100/$0:@4",
+     "name": "tests",
+     "agentStatus": "busy",
+     "agent": "program",
+     "program": "python3"
+    },
+    {
+     "pinRoute": "/tmux/42-100/$1:@5",
+     "name": "notes"
+    }
+   ],
+   "notice": "",
+   "focusRoutes": [
+    "/tmux/42-100/$0:@1"
+   ],
+   "sessionKey": "42-100/$0",
+   "macVersion": "1.0.0",
+   "codexActivity": {
+    "cccccccc-1111-4111-8111-0123456789ab": "busy"
+   },
+   "claudeCodeActivity": {
+    "dddddddd-2222-4222-8222-0123456789ab": "waiting"
+   },
+   "tabActivity": {
+    "aaaaaaaa-0000-4000-8000-000000000003": {
+     "status": "busy",
+     "agent": "program",
+     "program": "python3"
+    }
+   },
+   "openCodeActivity": {
+    "ses_Op3nC0deOp3nC0deOp3nC0deAb": "idle"
+   }
+  }
+ },
+ "chooseSession": {
+  "request": {
+   "method": "GET",
+   "path": "/state",
+   "headers": {
+    "X-Bunny-Hop-Session": "auto"
+   },
+   "body": null
+  },
+  "status": 200,
+  "reply": {
+   "windows": [],
+   "pinWindows": [
+    {
+     "pinRoute": "/tmux/42-100/$0:@1",
+     "name": "editor"
+    },
+    {
+     "pinRoute": "/tmux/42-100/$0:@2",
+     "name": "api",
+     "agentStatus": "waiting",
+     "agent": "claude"
+    },
+    {
+     "pinRoute": "/tmux/42-100/$0:@3",
+     "name": "review",
+     "agentStatus": "waiting",
+     "agent": "codex"
+    },
+    {
+     "pinRoute": "/tmux/42-100/$0:@4",
+     "name": "tests",
+     "agentStatus": "busy",
+     "agent": "program",
+     "program": "python3"
+    },
+    {
+     "pinRoute": "/tmux/42-100/$1:@5",
+     "name": "notes"
+    }
+   ],
+   "notice": "Multiple tmux clients are attached. Choose the iTerm tab for this session.",
+   "needsTmuxClient": true,
+   "macVersion": "1.0.0"
+  }
+ },
+ "focus": {
+  "request": {
+   "method": "GET",
+   "path": "/focus",
+   "headers": {
+    "X-Bunny-Hop-Focus": "app,com.googlecode.iterm2,tmux"
+   },
+   "body": null
+  },
+  "status": 200,
+  "reply": {
+   "focusRoutes": [
+    "/tmux/42-100/$0:@1"
+   ]
+  }
+ },
+ "hop": {
+  "request": {
+   "method": "POST",
+   "path": "/tmux/42-100/$0:@2",
+   "headers": {
+    "X-Bunny-Hop-Source": "AAAAAAAA-0000-4000-8000-000000000001",
+    "X-Bunny-Hop-Session": "42-100/$0"
+   },
+   "body": null
+  },
+  "status": 200,
+  "reply": {}
+ },
+ "rename": {
+  "request": {
+   "method": "POST",
+   "path": "/tmux/42-100/$0:@1/rename",
+   "headers": {
+    "X-Bunny-Hop-Source": "AAAAAAAA-0000-4000-8000-000000000001",
+    "X-Bunny-Hop-Session": "42-100/$0",
+    "Content-Type": "application/json"
+   },
+   "body": {
+    "name": "server"
+   }
+  },
+  "status": 200,
+  "reply": {
+   "name": "server"
+  }
+ },
+ "missingWindow": {
+  "request": {
+   "method": "POST",
+   "path": "/tmux/42-100/$0:@4",
+   "headers": {
+    "X-Bunny-Hop-Source": "AAAAAAAA-0000-4000-8000-000000000001",
+    "X-Bunny-Hop-Session": "42-100/$0"
+   },
+   "body": null
+  },
+  "status": 410,
+  "reply": {
+   "error": "No tmux window called “tests” is open in the session “work”.",
+   "missing": true
+  }
+ },
+ "missingTab": {
+  "request": {
+   "method": "POST",
+   "path": "/tab/AAAAAAAA-0000-4000-8000-000000000009",
+   "headers": {},
+   "body": null
+  },
+  "status": 410,
+  "reply": {
+   "error": "That iTerm tab has closed.",
+   "missing": true
+  }
+ }
+}

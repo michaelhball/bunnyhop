@@ -23,6 +23,7 @@
 		707DA0B14D0713E3B9E23E28 /* DeckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4518F26958F8E6CED6E76D6 /* DeckView.swift */; };
 		76ACA90D8766ED3DB2828323 /* PairQRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA7B52FFA4631720EA47ABE /* PairQRScanner.swift */; };
 		77C7C4A6E884E7D1B91BE56A /* CompanionFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 886F42120CCEABFEF29C2251 /* CompanionFlowTests.swift */; };
+		7D67BC6942913BC40284CDE7 /* MacRepliesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D64FFDD41749B0FA3BC1EFF /* MacRepliesTests.swift */; };
 		889803F8AFFC3A1F5772B783 /* ConnectionSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5CB2D065ED9061C0E30B0E0 /* ConnectionSettings.swift */; };
 		A3CD42B49312298A85CD8540 /* DMSans-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 51A714D58EA48866E75D3D13 /* DMSans-Bold.ttf */; };
 		A64B910BCC7C977E471E7586 /* DeckStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43FDB2BC135410399C99AF4D /* DeckStore.swift */; };
@@ -68,6 +69,7 @@
 		72A18B004F239FBB49163812 /* DeckStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckStoreTests.swift; sourceTree = "<group>"; };
 		74773B1AFE03C3DFEAA56E3C /* Editors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Editors.swift; sourceTree = "<group>"; };
 		7A1EA7DED5DF121066DA8CFD /* DeckPickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckPickers.swift; sourceTree = "<group>"; };
+		7D64FFDD41749B0FA3BC1EFF /* MacRepliesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRepliesTests.swift; sourceTree = "<group>"; };
 		7DFF179AFE20C5A8265F0830 /* DeckModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckModels.swift; sourceTree = "<group>"; };
 		886F42120CCEABFEF29C2251 /* CompanionFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionFlowTests.swift; sourceTree = "<group>"; };
 		9DC6853CEAF0CCE23ABFED6C /* BunnyHopApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BunnyHopApp.swift; sourceTree = "<group>"; };
@@ -93,6 +95,7 @@
 				62B6D31CBFAE3CC429083205 /* DeckPresentationTests.swift */,
 				72A18B004F239FBB49163812 /* DeckStoreTests.swift */,
 				0DA84E4D04045BC01F261C5A /* HopFontTests.swift */,
+				7D64FFDD41749B0FA3BC1EFF /* MacRepliesTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -295,6 +298,7 @@
 				565C6B7F82A379E9DDFC4545 /* DeckPresentationTests.swift in Sources */,
 				BA586607FBE0FFAE00079D13 /* DeckStoreTests.swift in Sources */,
 				04F595AF6388AFD77D6DACA5 /* HopFontTests.swift in Sources */,
+				7D67BC6942913BC40284CDE7 /* MacRepliesTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

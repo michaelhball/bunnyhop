@@ -2,9 +2,9 @@ name: iOS CI
 on:
   push:
     branches: ['**']
-    paths: ['ios/**', 'mac/*.py', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'mac/*.py', 'mac/tests/stand_in.py', 'mac/tests/fixtures/**', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['ios/**', 'mac/*.py', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'mac/*.py', 'mac/tests/stand_in.py', 'mac/tests/fixtures/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 # A newer push to the same branch supersedes a running check. Each release tag has its own group and is never cancelled.
 concurrency:

@@ -3,9 +3,9 @@ on:
   push:
     branches: [main]
     tags: ['android-v*']
-    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/*.py', '.github/workflows/android.yml']
+    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/*.py', 'mac/tests/stand_in.py', 'mac/tests/fixtures/**', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/*.py', '.github/workflows/android.yml']
+    paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/*.py', 'mac/tests/stand_in.py', 'mac/tests/fixtures/**', '.github/workflows/android.yml']
   workflow_dispatch:
 # A newer push to the same branch supersedes a running check. Each release tag has its own group and is never cancelled.
 concurrency:
