@@ -5,12 +5,15 @@ import tempfile
 import threading
 import time
 import unittest
+from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 from contextlib import closing
 from pathlib import Path
 
+from mac import api
 from mac import bunny_hop as bridge
 from mac import commands, iterm_tabs, tmux
+from mac.iterm_focus import MissingTarget
 from mac import companion
 
 
@@ -19,7 +22,7 @@ class BridgeTest(unittest.TestCase):
         # The companion's own handler checks each request against a device paired with a real invite.
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.server = bridge.ThreadingHTTPServer(("127.0.0.1", 0), companion.LANHandler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), companion.LANHandler)
         self.server.devices = companion.Devices(Path(folder.name, "devices.json"))
         self.server.on_pair = None
         self.token = self.server.devices.redeem(self.server.devices.issue().encode(), "Test phone")
@@ -73,7 +76,7 @@ class BridgeTest(unittest.TestCase):
             worker.assert_not_called()
 
     def test_state_reports_the_companion_version_from_its_info_plist(self):
-        with open(Path(bridge.__file__).with_name("app") / "Info.plist", "rb") as file:
+        with open(Path(api.__file__).with_name("app") / "Info.plist", "rb") as file:
             version = plistlib.load(file)["CFBundleShortVersionString"]
         with patch.object(self.server.deck, "state", side_effect=lambda *args, **kwargs: {"windows": []}):
             self.assertEqual(self.send("GET", "/state")[1]["macVersion"], version)
@@ -81,21 +84,21 @@ class BridgeTest(unittest.TestCase):
 
     def test_a_button_whose_target_is_gone_gets_410_so_the_phone_offers_to_pick_again(self):
         tab = "/tab/AAAAAAAA-0000-0000-0000-000000000001"
-        with patch.object(self.server.deck, "action", side_effect=bridge.MissingTarget("That iTerm tab has closed.")):
+        with patch.object(self.server.deck, "action", side_effect=MissingTarget("That iTerm tab has closed.")):
             self.assertEqual(self.send("POST", tab), (410, {"error": "That iTerm tab has closed.", "missing": True}))
         with patch.object(self.server.deck, "action", side_effect=ValueError("Open iTerm and try again.")):
             self.assertEqual(self.send("POST", tab), (400, {"error": "Open iTerm and try again."}))
 
     def test_button_headers_are_bounded_and_lowercase_ids_unless_case_sensitive(self):
         chat, other = "abcdefab-0123-4567-89ab-cdef12345678", "12345678-0123-4567-89ab-cdef12345678"
-        self.assertEqual(bridge.watch_ids([], bridge.SESSION_ID), frozenset())
-        self.assertIsNone(bridge.watch_ids(["all"], bridge.SESSION_ID))
-        self.assertEqual(bridge.watch_ids([chat.upper() + "," + other], bridge.SESSION_ID), {chat, other})
+        self.assertEqual(api.watch_ids([], bridge.SESSION_ID), frozenset())
+        self.assertIsNone(api.watch_ids(["all"], bridge.SESSION_ID))
+        self.assertEqual(api.watch_ids([chat.upper() + "," + other], bridge.SESSION_ID), {chat, other})
         session = "ses_" + "Ab3" * 8 + "Cd"
-        self.assertEqual(bridge.watch_ids([session], bridge.opencode.SESSION_ID, lower=False), {session})
+        self.assertEqual(api.watch_ids([session], bridge.opencode.SESSION_ID, lower=False), {session})
         for headers in ([chat, other], ["../file"], [""], [",".join([chat] * 97)]):
             with self.assertRaises(ValueError):
-                bridge.watch_ids(headers, bridge.SESSION_ID)
+                api.watch_ids(headers, bridge.SESSION_ID)
 
     def test_codex_status_requires_authentication_and_explicit_page_interest(self):
         chat = "abcdefab-0123-4567-89ab-cdef12345678"

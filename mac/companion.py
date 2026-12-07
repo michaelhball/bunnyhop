@@ -13,15 +13,18 @@ import sys
 import tempfile
 import threading
 import time
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode
 
 if __package__:
-    from .bunny_hop import Deck, Handler, ThreadingHTTPServer
+    from .api import Handler
+    from .bunny_hop import Deck
     from .files import atomic_write
     from .target_names import TargetNames
 else:
-    from bunny_hop import Deck, Handler, ThreadingHTTPServer
+    from api import Handler
+    from bunny_hop import Deck
     from files import atomic_write
     from target_names import TargetNames
 

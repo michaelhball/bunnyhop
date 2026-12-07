@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from mac import bunny_hop
+from mac import api
 from mac.tests.stand_in import Client, StandIn, Window
 
 FIXTURE = Path(__file__).parent / "fixtures/mac_replies.json"
@@ -25,7 +25,7 @@ OPENCODE = "ses_" + "Op3nC0de" * 3 + "Ab"
 FOCUS = "app,com.googlecode.iterm2,tmux"
 
 
-class DirectRequest(bunny_hop.Handler):
+class DirectRequest(api.Handler):
     """The companion's request handler, given one request directly instead of reading it from a socket."""
 
     def __init__(self, server, method, path, headers, body):
@@ -79,7 +79,7 @@ def replies():
     """Each named request and the companion's status and reply."""
     work = {"X-Bunny-Hop-Source": WORK_TAB, "X-Bunny-Hop-Session": "42-100/$0"}
     result = {}
-    with work_mac() as mac, patch.object(bunny_hop, "MAC_VERSION", "1.0.0"):
+    with work_mac() as mac, patch.object(api, "MAC_VERSION", "1.0.0"):
         server = SimpleNamespace(deck=mac.deck)
 
         def ask(name, method, path, headers=None, body=None):

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from mac import bunny_hop as bridge
 from mac import commands, tmux
+from mac.iterm_focus import MissingTarget
 
 
 class TmuxIntegrationTest(unittest.TestCase):
@@ -148,7 +149,7 @@ class TmuxIntegrationTest(unittest.TestCase):
                     deck.action(path, source, session)
                     self.assertEqual(run_tmux("display", "-p", "#{window_name}"), "logs")
                     run_tmux("rename-window", "-t", "work:logs", "renamed")
-                    with self.assertRaisesRegex(bridge.MissingTarget, "No tmux window called “logs” is open in the session “work”"):
+                    with self.assertRaisesRegex(MissingTarget, "No tmux window called “logs” is open in the session “work”"):
                         deck.follow_restart(route, None, key)
             finally:
                 subprocess.run(cmd + ["kill-server"], env=env, capture_output=True, timeout=5)
