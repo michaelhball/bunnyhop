@@ -31,19 +31,6 @@ def companion_version():
 MAC_VERSION = companion_version()
 
 
-def watch_ids(headers, pattern, lower=True):
-    """Read the IDs of the buttons a phone shows from one comma-separated header: none, "all", or up to 96 IDs.
-    Chat, session, and tab IDs are compared in lowercase. OpenCode session IDs are case-sensitive."""
-    if not headers:
-        return frozenset()
-    if headers == ["all"]:
-        return None
-    ids = (headers[0].lower() if lower else headers[0]).split(",")
-    if len(headers) != 1 or len(ids) > 96 or not all(pattern.fullmatch(s) for s in ids):
-        raise ValueError("Invalid button selection")
-    return frozenset(ids)
-
-
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     disable_nagle_algorithm = True
@@ -115,31 +102,9 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.deck.tap(self.path, source)
                         response = {}
                 self.reply(200, response)
-            elif self.path in ("/state", "/focus"):
-                details = self.headers.get("X-Bunny-Hop-Focus", "")
-                if details and (len(details) > 4096 or not re.fullmatch(r"[a-zA-Z0-9._,-]+", details)):
-                    raise ValueError("Invalid focus request")
-                if self.path == "/focus":
-                    return self.reply(200, {"focusRoutes": self.server.deck.focus_routes(details.split(","))})
-                wanted = watch_ids(self.headers.get_all("X-Bunny-Hop-Codex", []), SESSION_ID)
-                sessions = watch_ids(self.headers.get_all("X-Bunny-Hop-Claude-Code", []), SESSION_ID)
-                tabs = watch_ids(self.headers.get_all("X-Bunny-Hop-Tabs", []), SESSION_ID)
-                openers = watch_ids(self.headers.get_all("X-Bunny-Hop-OpenCode", []), opencode.SESSION_ID, lower=False)
-                if details:
-                    state = self.server.deck.state(source, session or "auto", focus=details.split(","))
-                else:
-                    state = self.server.deck.state(source, session or "auto")
-                # Phones compare this with the companion version they need and ask for an update when it is older.
-                state["macVersion"] = MAC_VERSION
-                if wanted is None or wanted:
-                    state["codexActivity"] = self.server.deck.codex.snapshot(wanted)
-                if sessions is None or sessions:
-                    state["claudeCodeActivity"] = self.server.deck.claude_code_activity(sessions)
-                if tabs:
-                    state["tabActivity"] = self.server.deck.tab_activity(tabs)
-                if openers is None or openers:
-                    state["openCodeActivity"] = self.server.deck.opencode.by_session(openers)
-                self.reply(200, state)
+            elif self.path == "/state":
+                # The tmux window picker reads a session's windows once, and phones check a new address with it.
+                self.reply(200, stream.page(self.server.deck.state(source, session or "auto")))
             elif self.path == "/apps" or self.path.startswith("/apps/"):
                 self.reply(200, self.server.deck.list_apps(self.path))
             elif (icon := re.fullmatch(r"/icons/(" + APP_ID.pattern + ")", self.path)):

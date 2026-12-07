@@ -12,7 +12,7 @@ from pathlib import Path
 
 from mac import api
 from mac import bunny_hop as bridge
-from mac import commands, iterm_tabs, targets, tmux
+from mac import commands, iterm_tabs, stream, tmux
 from mac.iterm_focus import MissingTarget
 from mac import companion
 
@@ -39,16 +39,10 @@ class BridgeTest(unittest.TestCase):
             resp = conn.getresponse()
             return resp.status, json.loads(resp.read())
 
-    def test_focus_poll_requires_pairing_and_skips_unrelated_state(self):
-        deck = self.server.deck
-        with patch.object(deck, "foreground", return_value=(["/apps/demo"], None, {})) as observe, \
-             patch.object(deck, "state") as state, patch.object(tmux, "clients") as clients:
-            self.assertEqual(self.send("GET", "/focus", token="wrong")[0], 401)
-            observe.assert_not_called()
-            self.assertEqual(self.send("GET", "/focus", headers={"X-Bunny-Hop-Focus": "app"}),
-                             (200, {"focusRoutes": ["/apps/demo"]}))
-            state.assert_not_called()
-            clients.assert_not_called()
+    def buttons(self, *routes):
+        """Return the status the Mac's stream reports for a page with buttons for these routes."""
+        subscription = stream.Subscription.parse({"routes": list(routes)})
+        return stream.button_states(self.server.deck, subscription, {"pinWindows": []})
 
     @patch.object(commands, "run")
     def test_focus_uses_front_iterm_client_even_when_page_displays_another_session(self, run):
@@ -75,12 +69,20 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual(self.send("POST", "/slack/other")[0], 400)
             worker.assert_not_called()
 
-    def test_state_reports_the_companion_version_from_its_info_plist(self):
+    def test_the_companion_reports_the_version_in_its_info_plist(self):
         with open(Path(api.__file__).with_name("app") / "Info.plist", "rb") as file:
             version = plistlib.load(file)["CFBundleShortVersionString"]
-        with patch.object(self.server.deck, "state", side_effect=lambda *args, **kwargs: {"windows": []}):
-            self.assertEqual(self.send("GET", "/state")[1]["macVersion"], version)
+        self.assertEqual(api.MAC_VERSION, version)
         self.assertRegex(version, r"^0\.0\.[0-9]+$")
+
+    def test_a_state_read_answers_with_the_page_alone(self):
+        state = {"windows": [], "pinWindows": [], "notice": "Choose a session.", "needsTmuxClient": True}
+        with patch.object(self.server.deck, "state", return_value=state) as read:
+            self.assertEqual(self.send("GET", "/state", "wrong")[0], 401)
+            self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Session": "41-100/$1"}),
+                             (200, {"windows": [], "notice": "Choose a session.", "needsTmuxClient": True}))
+            read.assert_called_once_with(None, "41-100/$1")
+        self.assertEqual(self.send("GET", "/focus")[0], 404)
 
     def test_a_button_whose_target_is_gone_gets_410_so_the_phone_offers_to_pick_again(self):
         tab = "/tab/AAAAAAAA-0000-0000-0000-000000000001"
@@ -89,46 +91,28 @@ class BridgeTest(unittest.TestCase):
         with patch.object(self.server.deck, "tap", side_effect=ValueError("Open iTerm and try again.")):
             self.assertEqual(self.send("POST", tab), (400, {"error": "Open iTerm and try again."}))
 
-    def test_button_headers_are_bounded_and_lowercase_ids_unless_case_sensitive(self):
-        chat, other = "abcdefab-0123-4567-89ab-cdef12345678", "12345678-0123-4567-89ab-cdef12345678"
-        self.assertEqual(api.watch_ids([], targets.UUID), frozenset())
-        self.assertIsNone(api.watch_ids(["all"], targets.UUID))
-        self.assertEqual(api.watch_ids([chat.upper() + "," + other], targets.UUID), {chat, other})
-        session = "ses_" + "Ab3" * 8 + "Cd"
-        self.assertEqual(api.watch_ids([session], bridge.opencode.SESSION_ID, lower=False), {session})
-        for headers in ([chat, other], ["../file"], [""], [",".join([chat] * 97)]):
-            with self.assertRaises(ValueError):
-                api.watch_ids(headers, targets.UUID)
-
-    def test_codex_status_requires_authentication_and_explicit_page_interest(self):
+    def test_codex_status_is_read_only_for_the_chats_a_page_shows(self):
         chat = "abcdefab-0123-4567-89ab-cdef12345678"
-        headers = {"X-Bunny-Hop-Codex": chat.upper()}
-        with patch.object(self.server.deck, "state", side_effect=lambda *args: {"windows": []}), \
-             patch.object(self.server.deck.codex, "snapshot", return_value={chat: "busy"}) as snapshot:
-            self.assertEqual(self.send("GET", "/state", "wrong", headers=headers)[0], 401)
-            self.assertNotIn("codexActivity", self.send("GET", "/state")[1])
-            self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Codex": "invalid"})[0], 400)
+        route = "/chat/codex/" + chat.upper()
+        with patch.object(self.server.deck.codex, "snapshot", return_value={chat: "busy"}) as snapshot:
+            self.assertEqual(self.buttons("/apps/com.apple.Notes", "/chat/codex/invalid"), {})
             snapshot.assert_not_called()
-            self.assertEqual(self.send("GET", "/state", headers=headers)[1]["codexActivity"], {chat: "busy"})
+            self.assertEqual(self.buttons(route), {route: {"status": "busy"}})
             snapshot.assert_called_once_with({chat})
 
     def test_claude_code_sessions_list_open_and_report_status_for_requested_buttons(self):
         session = "abcdefab-0123-4567-89ab-cdef12345678"
         listed = [{"id": session, "name": "Fix login", "project": "atlas"}]
-        with patch.object(self.server.deck, "state", side_effect=lambda *args: {"windows": []}), \
-             patch.object(bridge.conversations, "recent_claude_code", return_value=listed), \
+        with patch.object(bridge.conversations, "recent_claude_code", return_value=listed), \
              patch.object(self.server.deck.claude, "by_session", return_value={"engine": "waiting"}), \
              patch.object(bridge.conversations, "claude_code_activity", return_value={session: "waiting"}) as activity, \
              patch.object(self.server.deck.mac_apps, "call") as worker:
             self.assertEqual(self.send("GET", "/chats/claude-code"), (200, {"items": listed}))
-            self.assertNotIn("claudeCodeActivity", self.send("GET", "/state")[1])
-            self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Claude-Code": "invalid"})[0], 400)
+            self.assertEqual(self.buttons("/chat/claude-code/invalid"), {})
             activity.assert_not_called()
-            state = self.send("GET", "/state", headers={"X-Bunny-Hop-Claude-Code": session.upper()})[1]
-            self.assertEqual(state["claudeCodeActivity"], {session: "waiting"})
+            route = "/chat/claude-code/" + session.upper()
+            self.assertEqual(self.buttons(route), {route: {"status": "waiting"}})
             activity.assert_called_once_with({session}, {"engine": "waiting"})
-            self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Claude-Code": "all"})[0], 200)
-            activity.assert_called_with(None, {"engine": "waiting"})
             self.assertEqual(self.send("POST", "/chat/claude-code/" + session)[0], 200)
             worker.assert_called_once_with({"op": "chat", "app": "com.anthropic.claudefordesktop",
                                             "url": "claude://code/continue?session=local_" + session})
@@ -136,17 +120,14 @@ class BridgeTest(unittest.TestCase):
     def test_opencode_sessions_list_open_and_report_status_for_requested_buttons(self):
         session = "ses_" + "Ab3" * 8 + "Cd"
         listed = [{"id": session, "name": "Fix login", "project": "atlas"}]
-        with patch.object(self.server.deck, "state", side_effect=lambda *args: {"windows": []}), \
-             patch.object(bridge.opencode, "recent", return_value=listed), \
+        with patch.object(bridge.opencode, "recent", return_value=listed), \
              patch.object(self.server.deck.opencode, "by_session", return_value={session: "waiting"}) as activity, \
              patch.object(self.server.deck.mac_apps, "call") as worker:
             self.assertEqual(self.send("GET", "/chats/opencode"), (200, {"items": listed}))
-            self.assertNotIn("openCodeActivity", self.send("GET", "/state")[1])
-            for invalid in ("invalid", session.lower() + "x", session + ",../x"):
-                self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-OpenCode": invalid})[0], 400)
+            self.assertEqual(self.buttons("/chat/opencode/invalid", "/chat/opencode/" + session.lower() + "x"), {})
             activity.assert_not_called()
-            state = self.send("GET", "/state", headers={"X-Bunny-Hop-OpenCode": session})[1]
-            self.assertEqual(state["openCodeActivity"], {session: "waiting"})
+            route = "/chat/opencode/" + session
+            self.assertEqual(self.buttons(route), {route: {"status": "waiting"}})
             activity.assert_called_once_with({session})
             self.assertEqual(self.send("POST", "/chat/opencode/" + session)[0], 200)
             worker.assert_called_once_with({"op": "chat", "app": "ai.opencode.desktop",
@@ -321,31 +302,28 @@ class BridgeTest(unittest.TestCase):
         iterm = {codex_tab: "busy", reported_claude_tab: "waiting", program_tab: "idle"}
         programs_found = {"/dev/ttys1": "claude", "/dev/ttys2": "python3", "/dev/ttys5": "codex", "/dev/ttys6": "codex",
                           "/dev/ttys7": "claude"}
-        with patch.object(deck, "state", side_effect=lambda *args: {"windows": []}), \
-             patch.object(deck.claude, "by_terminal", side_effect=only({"/dev/ttys1": "waiting", "/dev/ttys7": "busy"})) as claude, \
+        with patch.object(deck.claude, "by_terminal", side_effect=only({"/dev/ttys1": "waiting", "/dev/ttys7": "busy"})) as claude, \
              patch.object(deck.programs, "snapshot", side_effect=only(programs_found)) as programs, \
              patch.object(deck.iterm.session_status, "snapshot", side_effect=only(iterm)) as reported, \
              patch.object(iterm_tabs, "Thread") as reader:
-            self.assertNotIn("tabActivity", self.send("GET", "/state")[1])
-            self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": "invalid"})[0], 400)
+            self.assertEqual(self.buttons("/tab/invalid"), {})
             reader.assert_not_called()
-            ids = ",".join((claude_tab, program_tab, idle_tab, codex_tab, quiet_codex_tab, reported_claude_tab))
-            state = self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": ids})[1]
-            self.assertEqual(state["tabActivity"], {
-                claude_tab.lower(): {"status": "waiting", "agent": "claude"},
-                program_tab.lower(): {"status": "busy", "agent": "program", "program": "python3"},
-                codex_tab.lower(): {"status": "busy", "agent": "codex"},
-                reported_claude_tab.lower(): {"status": "waiting", "agent": "claude"}})
+            tabs = (claude_tab, program_tab, idle_tab, codex_tab, quiet_codex_tab, reported_claude_tab)
+            self.assertEqual(self.buttons(*("/tab/" + tab for tab in tabs)), {
+                "/tab/" + claude_tab: {"status": "waiting", "agent": "claude"},
+                "/tab/" + program_tab: {"status": "busy", "agent": "program", "program": "python3"},
+                "/tab/" + codex_tab: {"status": "busy", "agent": "codex"},
+                "/tab/" + reported_claude_tab: {"status": "waiting", "agent": "claude"}})
             self.assertEqual(claude.call_args.args[0].keys(), {f"/dev/ttys{n}" for n in (1, 2, 3, 5, 6, 7)})
             self.assertEqual(set(reported.call_args.args[0]), {claude_tab, codex_tab, quiet_codex_tab, reported_claude_tab})
             self.assertEqual(programs.call_count, 1)
             reader.assert_not_called()
             # An unknown tab triggers at most one iTerm read every 15 seconds.
-            self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
+            self.buttons("/tab/" + new_tab)
             reader.assert_not_called()
             deck.iterm.read_at -= 16
-            self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
-            self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
+            self.buttons("/tab/" + new_tab)
+            self.buttons("/tab/" + new_tab)
             reader.assert_called_once_with(target=deck.iterm.read_quietly, daemon=True)
 
     @patch.object(commands, "run")

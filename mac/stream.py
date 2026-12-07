@@ -20,6 +20,8 @@ TAP_FOCUS_FOR = 2.0
 # A stream with nothing new sends an empty object this often, so the phone can tell the Mac is still there.
 HEARTBEAT_EVERY = 5.0
 MAX_BUTTONS = 96
+# The fields of the state that a live page shows.
+PAGE = ("windows", "notice", "needsTmuxClient", "sessionKey", "sourceTab")
 
 
 @dataclass(frozen=True)
@@ -81,11 +83,13 @@ def snapshot(deck, subscription):
     the routes of what is in front."""
     details = subscription.focus_details()
     state = deck.state(subscription.source, subscription.session, focus=details or None)
-    page = {}
-    if subscription.live:
-        page = {key: state[key] for key in ("windows", "notice", "needsTmuxClient", "sessionKey", "sourceTab")
-                if key in state}
-    return {"page": page, "buttons": button_states(deck, subscription, state), "focus": state.get("focusRoutes", [])}
+    return {"page": page(state) if subscription.live else {}, "buttons": button_states(deck, subscription, state),
+            "focus": state.get("focusRoutes", [])}
+
+
+def page(state):
+    """Return the fields of a state that a live page shows: its tmux session's windows, or why it shows none."""
+    return {key: state[key] for key in PAGE if key in state}
 
 
 def button_states(deck, subscription, state):

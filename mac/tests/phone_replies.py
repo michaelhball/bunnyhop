@@ -22,7 +22,6 @@ CLOSED_TAB = "AAAAAAAA-0000-4000-8000-000000000009"
 CHAT = "cccccccc-1111-4111-8111-0123456789ab"
 SESSION = "dddddddd-2222-4222-8222-0123456789ab"
 OPENCODE = "ses_" + "Op3nC0de" * 3 + "Ab"
-FOCUS = "app,com.googlecode.iterm2,tmux"
 
 
 class DirectRequest(api.Handler):
@@ -88,11 +87,8 @@ def replies():
                             "status": status, "reply": reply}
 
         ask("tabs", "GET", "/tabs")
-        ask("state", "GET", "/state", {**work, "X-Bunny-Hop-Focus": FOCUS, "X-Bunny-Hop-Codex": CHAT,
-                                       "X-Bunny-Hop-Claude-Code": SESSION, "X-Bunny-Hop-Tabs": LOGS_TAB.lower(),
-                                       "X-Bunny-Hop-OpenCode": OPENCODE})
+        ask("state", "GET", "/state", work)
         ask("chooseSession", "GET", "/state", {"X-Bunny-Hop-Session": "auto"})
-        ask("focus", "GET", "/focus", {"X-Bunny-Hop-Focus": FOCUS})
         # A stream's first line, and the line after Claude Code in the api window starts working.
         page = {"source": WORK_TAB, "session": "42-100/$0", "live": True,
                 "routes": ["/tmux/42-100/$0:@2", "/tmux/42-100/$1:@5", f"/chat/codex/{CHAT}",

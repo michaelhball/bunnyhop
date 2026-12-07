@@ -78,8 +78,7 @@ final class MacRepliesTests: XCTestCase {
         XCTAssertEqual(tabs.first?.source, TmuxSource(tab: workTab, session: "42-100/$0"))
     }
 
-    func testFocusRenameAndGoneTargets() throws {
-        XCTAssertEqual(try reply("focus")["focusRoutes"] as? [String], ["/tmux/42-100/$0:@1"])
+    func testRenameAndGoneTargets() throws {
         XCTAssertEqual(try reply("rename")["name"] as? String, "server")
         XCTAssertEqual(try entry("hop")["status"] as? Int, 200)
         for name in ["missingWindow", "missingTab"] {

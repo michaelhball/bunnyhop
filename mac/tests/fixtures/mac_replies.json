@@ -40,12 +40,7 @@
    "path": "/state",
    "headers": {
     "X-Bunny-Hop-Source": "AAAAAAAA-0000-4000-8000-000000000001",
-    "X-Bunny-Hop-Session": "42-100/$0",
-    "X-Bunny-Hop-Focus": "app,com.googlecode.iterm2,tmux",
-    "X-Bunny-Hop-Codex": "cccccccc-1111-4111-8111-0123456789ab",
-    "X-Bunny-Hop-Claude-Code": "dddddddd-2222-4222-8222-0123456789ab",
-    "X-Bunny-Hop-Tabs": "aaaaaaaa-0000-4000-8000-000000000003",
-    "X-Bunny-Hop-OpenCode": "ses_Op3nC0deOp3nC0deOp3nC0deAb"
+    "X-Bunny-Hop-Session": "42-100/$0"
    },
    "body": null
   },
@@ -88,57 +83,8 @@
      "program": "python3"
     }
    ],
-   "pinWindows": [
-    {
-     "pinRoute": "/tmux/42-100/$0:@1",
-     "name": "editor"
-    },
-    {
-     "pinRoute": "/tmux/42-100/$0:@2",
-     "name": "api",
-     "agentStatus": "waiting",
-     "agent": "claude"
-    },
-    {
-     "pinRoute": "/tmux/42-100/$0:@3",
-     "name": "review",
-     "agentStatus": "waiting",
-     "agent": "codex"
-    },
-    {
-     "pinRoute": "/tmux/42-100/$0:@4",
-     "name": "tests",
-     "agentStatus": "busy",
-     "agent": "program",
-     "program": "python3"
-    },
-    {
-     "pinRoute": "/tmux/42-100/$1:@5",
-     "name": "notes"
-    }
-   ],
    "notice": "",
-   "sessionKey": "42-100/$0",
-   "focusRoutes": [
-    "/tmux/42-100/$0:@1"
-   ],
-   "macVersion": "1.0.0",
-   "codexActivity": {
-    "cccccccc-1111-4111-8111-0123456789ab": "busy"
-   },
-   "claudeCodeActivity": {
-    "dddddddd-2222-4222-8222-0123456789ab": "waiting"
-   },
-   "tabActivity": {
-    "aaaaaaaa-0000-4000-8000-000000000003": {
-     "status": "busy",
-     "agent": "program",
-     "program": "python3"
-    }
-   },
-   "openCodeActivity": {
-    "ses_Op3nC0deOp3nC0deOp3nC0deAb": "idle"
-   }
+   "sessionKey": "42-100/$0"
   }
  },
  "chooseSession": {
@@ -153,54 +99,8 @@
   "status": 200,
   "reply": {
    "windows": [],
-   "pinWindows": [
-    {
-     "pinRoute": "/tmux/42-100/$0:@1",
-     "name": "editor"
-    },
-    {
-     "pinRoute": "/tmux/42-100/$0:@2",
-     "name": "api",
-     "agentStatus": "waiting",
-     "agent": "claude"
-    },
-    {
-     "pinRoute": "/tmux/42-100/$0:@3",
-     "name": "review",
-     "agentStatus": "waiting",
-     "agent": "codex"
-    },
-    {
-     "pinRoute": "/tmux/42-100/$0:@4",
-     "name": "tests",
-     "agentStatus": "busy",
-     "agent": "program",
-     "program": "python3"
-    },
-    {
-     "pinRoute": "/tmux/42-100/$1:@5",
-     "name": "notes"
-    }
-   ],
    "notice": "Multiple tmux clients are attached. Choose the iTerm tab for this session.",
-   "needsTmuxClient": true,
-   "macVersion": "1.0.0"
-  }
- },
- "focus": {
-  "request": {
-   "method": "GET",
-   "path": "/focus",
-   "headers": {
-    "X-Bunny-Hop-Focus": "app,com.googlecode.iterm2,tmux"
-   },
-   "body": null
-  },
-  "status": 200,
-  "reply": {
-   "focusRoutes": [
-    "/tmux/42-100/$0:@1"
-   ]
+   "needsTmuxClient": true
   }
  },
  "stream": {

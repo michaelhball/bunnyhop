@@ -79,7 +79,7 @@ class MacRepliesTest {
         assertEquals("42-100/\$0", tabs[0].string("sessionKey"))
     }
 
-    @Test fun focusRenameAndGoneTargets() {
+    @Test fun renameAndGoneTargets() {
         assertEquals("server", reply("rename").string("name"))
         assertEquals(200, status("hop"))
         for (name in listOf("missingWindow", "missingTab")) {

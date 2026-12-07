@@ -134,10 +134,7 @@ class LocalHandler(companion.LANHandler):
 
     def log_request(self, code="-", size="-"):
         # CI keeps this log, so a failed run shows the requests the simulator sent, their status, and their duration.
-        # Polls repeat several times a second, so the log keeps only the polls that failed or took a second or more.
         took = time.monotonic() - self.started
-        if self.path in {"/state", "/focus"} and code == 200 and took < 1:
-            return
         note(self.server.label, f"{self.command} {self.path} {code} in {took * 1000:.0f} ms")
 
     def do_GET(self):
@@ -148,9 +145,9 @@ class LocalHandler(companion.LANHandler):
                 return self.reply(200, {"items": [{"id": CHAT, "name": "Design review", "pinned": True, "project": "QA"}]})
             with self.server.mac.lock:
                 return self.reply(200, {"recording": list(self.server.mac.recordings), "renames": self.server.mac.renames})
-        if self.path in {"/state", "/focus"} and self.server.mac.offline:
+        if self.path == "/state" and self.server.mac.offline:
             return self.reply(503, {"error": "Test connection unavailable."})
-        if self.path not in {"/state", "/focus", "/tabs", "/apps"}:
+        if self.path not in {"/state", "/tabs", "/apps"}:
             self.close_connection = True
             return self.reply(404, {"error": "Unsupported fixture route."})
         return super().do_GET()
