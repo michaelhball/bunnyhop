@@ -49,9 +49,9 @@ final class PinnedTransport: @unchecked Sendable {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Reply, Error>) in
                 queue.async {
                     attempt.continuation = continuation
-                    let timer = DispatchWorkItem { [weak attempt] in
-                        attempt?.channel?.connection.cancel()
-                        attempt?.finish(.failure(URLError(.timedOut)))
+                    let timer = DispatchWorkItem {
+                        attempt.channel?.connection.cancel()
+                        attempt.finish(.failure(URLError(.timedOut)))
                     }
                     attempt.timer = timer
                     self.queue.asyncAfter(deadline: .now() + timeout, execute: timer)
@@ -96,6 +96,7 @@ final class PinnedTransport: @unchecked Sendable {
 
         func finish(_ result: Result<Reply, Error>) {
             timer?.cancel()
+            timer = nil
             continuation?.resume(with: result)
             continuation = nil
         }
