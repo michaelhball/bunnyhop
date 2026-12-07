@@ -95,7 +95,7 @@ final class DeckStore: ObservableObject {
         icons.countLimit = 64
     }
 
-    var page: DeckPage? { layout.pages.first { $0.id == layout.selected } }
+    var page: DeckPage? { layout.page }
     var paired: Bool { host != nil }
 
     private func openDeck(for fingerprint: String?) {
@@ -121,108 +121,47 @@ final class DeckStore: ObservableObject {
     private func persist() {
         if let data = try? JSONEncoder().encode(layout) { defaults.set(data, forKey: layoutKey) }
     }
-    func select(_ id: UUID?) {
-        guard layout.selected != id, layout.pages.contains(where: { $0.id == id }) else { return }
-        layout.selected = id; persist(); changedPage()
+    /// Apply a person's change to the layout and save it. A change that selects another page, or changes what the
+    /// selected page shows, clears the page's state and reads it afresh.
+    private func edit(_ change: (inout DeckLayout) -> Void) {
+        var next = layout
+        change(&next)
+        guard next != layout else { return }
+        let anotherPage = next.showsAnotherPage(than: layout)
+        layout = next; persist()
+        if anotherPage { changedPage() }
     }
-    func addPage(_ name: String, live: Bool) {
-        if layout.pages.isEmpty { layout.firstHop = nil }
-        let page = DeckPage(name: name, live: live)
-        layout.pages.append(page); layout.selected = page.id; persist(); changedPage()
+    func select(_ id: UUID?) { edit { $0.select(id) } }
+    func addPage(_ name: String, live: Bool) { edit { $0.addPage(name, live: live) } }
+    func editFirstHop(_ change: (inout FirstHop) -> Void) {
+        edit { layout in
+            guard var guide = layout.firstHop else { return }
+            change(&guide)
+            layout.firstHop = guide
+        }
     }
-    func editFirstHop(_ edit: (inout FirstHop) -> Void) {
-        guard var guide = layout.firstHop else { return }
-        edit(&guide)
-        guard guide != layout.firstHop else { return }
-        layout.firstHop = guide; persist()
-    }
-    func resumeFirstHop() {
-        editFirstHop { $0.paused = false }
-        if let id = layout.firstHop?.pinID,
-           let owner = layout.pages.first(where: { $0.pins.contains { $0.id == id } }) { select(owner.id) }
-    }
+    func resumeFirstHop() { edit { $0.resumeFirstHop() } }
     func createFirstButton(_ app: MacEntry) {
-        guard let guide = layout.firstHop, !guide.paused, layout.pages.isEmpty, connected,
-              guide.appID == app.id, app.running != false, safeID(app.id) else { return }
-        let name = guide.pageName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        let pin = DeckPin(name: app.name, kind: "Mac app", route: "/apps/" + app.id)
-        let page = DeckPage(name: name, live: false, pins: [pin])
-        layout.pages.append(page); layout.selected = page.id; layout.firstHop?.pinID = pin.id
-        persist(); changedPage()
+        guard connected else { return }
+        edit { $0.createFirstButton(app) }
     }
-    private func changePage(_ id: UUID, _ edit: (inout DeckPage) -> Void) {
-        guard let i = layout.pages.firstIndex(where: { $0.id == id }) else { return }
-        edit(&layout.pages[i]); persist()
-    }
-    func movePage(_ from: UUID, to: UUID) {
-        guard from != to, let source = layout.pages.firstIndex(where: { $0.id == from }),
-              let destination = layout.pages.firstIndex(where: { $0.id == to }) else { return }
-        let page = layout.pages.remove(at: source)
-        layout.pages.insert(page, at: destination)
-        persist()
-    }
-
+    func movePage(_ from: UUID, to: UUID) { edit { $0.movePage(from, to: to) } }
     func moveButton(_ from: String, to: String, on id: UUID, visible: [String]) {
-        guard from != to, visible.contains(from), visible.contains(to) else { return }
-        changePage(id) { page in
-            var seen = Set<String>()
-            var order = ((page.buttonOrder ?? []) + visible).filter { seen.insert($0).inserted }
-            guard let source = order.firstIndex(of: from), let destination = order.firstIndex(of: to) else { return }
-            order.remove(at: source)
-            order.insert(from, at: destination)
-            page.buttonOrder = order
-        }
+        edit { $0.moveButton(from, to: to, on: id, visible: visible) }
     }
-
-    func renamePage(_ id: UUID, to value: String) { changePage(id) { $0.name = value } }
-    func setLive(_ id: UUID, _ live: Bool) {
-        changePage(id) { $0.live = live }
-        if id == layout.selected { changedPage() }
-    }
-    func setSource(_ id: UUID, _ source: TmuxSource) {
-        changePage(id) { $0.source = source }
-        if id == layout.selected { changedPage() }
-    }
-    func deletePage(_ id: UUID) {
-        guard let i = layout.pages.firstIndex(where: { $0.id == id }) else { return }
-        if layout.pages[i].pins.contains(where: { $0.id == layout.firstHop?.pinID }) { layout.firstHop = nil }
-        layout.pages.remove(at: i)
-        if layout.selected == id {
-            layout.selected = layout.pages.isEmpty ? nil : layout.pages[min(i, layout.pages.count - 1)].id
-            changedPage()
-        }
-        persist()
-    }
-    func addPin(_ pin: DeckPin, to id: UUID) {
-        changePage(id) { if !($0.pins.contains { $0.route == pin.route }) { $0.pins.append(pin) } }
-    }
-    /// Point a button at a new target and keep its place. A tmux window button shows its window's name, so it takes
-    /// the new window's name. Other buttons keep theirs. Refuse a target another button on the page has.
+    func renamePage(_ id: UUID, to value: String) { edit { $0.renamePage(id, to: value) } }
+    func setLive(_ id: UUID, _ live: Bool) { edit { $0.setLive(id, live) } }
+    func setSource(_ id: UUID, _ source: TmuxSource) { edit { $0.setSource(id, source) } }
+    func deletePage(_ id: UUID) { edit { $0.deletePage(id) } }
+    func addPin(_ pin: DeckPin, to id: UUID) { edit { $0.addPin(pin, to: id) } }
+    /// Point a button at a new target and keep its place, unless another button on the page opens that target.
     func replacePin(_ pin: UUID, on page: UUID, with target: DeckPin) -> Bool {
         var replaced = false
-        changePage(page) { value in
-            guard let index = value.pins.firstIndex(where: { $0.id == pin }),
-                  !value.pins.contains(where: { $0.id != pin && $0.route == target.route }) else { return }
-            let old = value.pins[index]
-            let name = target.route.hasPrefix("/tmux/") ? target.name : old.name
-            value.pins[index] = DeckPin(id: old.id, name: name, kind: target.kind, route: target.route, source: target.source)
-            // The saved order names buttons by route, so the new route takes the old one's place.
-            value.buttonOrder = value.buttonOrder?.filter { $0 != target.route }.map { $0 == old.route ? target.route : $0 }
-            replaced = true
-        }
+        edit { replaced = $0.replacePin(pin, on: page, with: target) }
         return replaced
     }
-    func renamePin(_ pin: UUID, on page: UUID, to name: String) {
-        changePage(page) { value in
-            guard let index = value.pins.firstIndex(where: { $0.id == pin }) else { return }
-            value.pins[index].name = name
-        }
-    }
-    func removePin(_ pin: UUID, from page: UUID) {
-        if layout.firstHop?.pinID == pin { layout.firstHop = nil }
-        changePage(page) { $0.pins.removeAll { $0.id == pin } }
-    }
+    func renamePin(_ pin: UUID, on page: UUID, to name: String) { edit { $0.renamePin(pin, on: page, to: name) } }
+    func removePin(_ pin: UUID, from page: UUID) { edit { $0.removePin(pin, from: page) } }
     private func changedPage() {
         awaitingFocus = nil
         snapshot = DeckSnapshot(); actionNotice = ""; restartPoll()
@@ -479,7 +418,7 @@ final class DeckStore: ObservableObject {
                     self.actionNotice = failure.localizedDescription
                 }
             case .success where guided && self.layout.firstHop?.pinID == pinID:
-                self.layout.firstHop = nil; self.persist()
+                self.edit { $0.firstHop = nil }
                 self.actionNotice = "First hop complete. Use + to add another button."
             case .success: break
             }
