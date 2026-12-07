@@ -32,13 +32,13 @@ final class DeckUITests: XCTestCase {
         if let firstPage {
             let first = app.buttons[firstPage]
             XCTAssertTrue(appearsBefore(first, page))
-            page.press(forDuration: 0.7, thenDragTo: first)
+            hold(page, thenDragTo: first)
             XCTAssertTrue(appearsBefore(page, first))
             app.terminate(); app.launch()
             XCTAssertTrue(page.waitForExistence(timeout: 5))
             XCTAssertTrue(appearsBefore(page, first))
         }
-        page.press(forDuration: 0.7)
+        hold(page)
         let rename = app.buttons["Rename page"]
         XCTAssertTrue(rename.waitForExistence(timeout: 5))
         rename.tap()
@@ -51,7 +51,7 @@ final class DeckUITests: XCTestCase {
         app.buttons["Save"].tap()
         let saved = app.buttons[renamed]
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
-        saved.press(forDuration: 0.7)
+        hold(saved)
         app.buttons["Delete page"].tap()
         let confirm = app.alerts.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "confirm-delete", "Delete")).firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
@@ -115,7 +115,7 @@ final class DeckUITests: XCTestCase {
             capture(orientation == .portrait ? "iPad portrait deck" : "iPad landscape deck")
         }
         let personal = app.buttons["Personal"], reading = app.buttons["Reading"]
-        personal.press(forDuration: 0.7, thenDragTo: reading)
+        hold(personal, thenDragTo: reading)
         XCTAssertTrue(appearsBefore(reading, personal))
         personal.tap()
         XCTAssertTrue(personal.isSelected)
@@ -165,8 +165,7 @@ final class DeckUITests: XCTestCase {
         app.terminate(); app.launch()
         XCTAssertTrue(app.buttons[pageName].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Try your first hop"].exists)
-        let online = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: app.buttons["dictate"])
-        XCTAssertEqual(XCTWaiter.wait(for: [online], timeout: 15), .completed)
+        waitUntilConnected(app)
         capture("Try your first hop")
         let pin = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pin-'")).firstMatch
         pin.tap()
@@ -187,7 +186,8 @@ final class DeckUITests: XCTestCase {
         XCTAssertTrue(pin.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Try your first hop"].exists)
         XCTAssertFalse(app.buttons["Continue setup"].exists)
-        pin.press(forDuration: 0.7)
+        waitUntilConnected(app)
+        hold(pin)
         let rename = app.buttons["Rename button"]
         XCTAssertTrue(rename.waitForExistence(timeout: 5))
         rename.tap()
@@ -228,7 +228,7 @@ final class DeckUITests: XCTestCase {
         chat.tap()
         waitLabel(chat, "Codex Ready")
         XCTAssertGreaterThan(chat.frame.midX, notes.frame.midX)
-        chat.press(forDuration: 0.7, thenDragTo: notes)
+        hold(chat, thenDragTo: notes)
         XCTAssertLessThan(chat.frame.midX, notes.frame.midX)
         app.terminate(); app.launch()
         XCTAssertTrue(chat.waitForExistence(timeout: 8))
@@ -270,6 +270,18 @@ final class DeckUITests: XCTestCase {
             .withOffset(CGVector(dx: -25, dy: 0)).tap()
         let enabled = XCTNSPredicateExpectation(predicate: isOn, object: control)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 8), .completed, control.debugDescription)
+    }
+
+    /// Hold a button until its menu opens, or drag it once the hold starts. The app opens the menu after a 0.45 s hold,
+    /// and a busy simulator can deliver the press late, so the test holds well past that.
+    private func hold(_ button: XCUIElement, thenDragTo target: XCUIElement? = nil) {
+        if let target { button.press(forDuration: 1.5, thenDragTo: target) } else { button.press(forDuration: 1.5) }
+    }
+
+    /// Wait until the app has connected to the Mac and shown its first reply, which enables the dictate button.
+    private func waitUntilConnected(_ app: XCUIApplication) {
+        let online = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: app.buttons["dictate"])
+        XCTAssertEqual(XCTWaiter.wait(for: [online], timeout: 15), .completed)
     }
 
     private func capture(_ name: String) {
