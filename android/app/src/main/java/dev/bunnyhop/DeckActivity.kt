@@ -40,13 +40,6 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val codexChatRoute = Regex("/chat/codex/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
-private val claudeCodeRoute = Regex("/chat/claude-code/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
-private val itermTabRoute = Regex("/tab/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
-// OpenCode session IDs are case-sensitive.
-private val openCodeRoute = Regex("/chat/opencode/(ses_[0-9A-Za-z]{26})")
-private const val openCodeApp = "ai.opencode.desktop"
-private const val claudeApp = "com.anthropic.claudefordesktop"
 private const val claudeCodeChoice = "Choose a Claude Code session…"
 
 class DeckActivity : Activity() {
@@ -494,21 +487,6 @@ class DeckActivity : Activity() {
         setTypeface(typeface, Typeface.BOLD); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
     }
 
-    private enum class AgentStatus(val label: String, val color: Int) {
-        BUSY("Working", 0xff91caff.toInt()),
-        WAITING("Needs input", 0xffffcc7c.toInt()),
-        IDLE("Ready", 0xffa3d8b2.toInt());
-
-        companion object {
-            fun parse(value: String) = when (value) {
-                "busy" -> BUSY
-                "waiting" -> WAITING
-                "idle" -> IDLE
-                else -> null
-            }
-        }
-    }
-
     private open inner class ActivityTile(private var provider: String) : Tile() {
         private var description = ""
         val activityLabel = label("", 13).apply {
@@ -569,16 +547,6 @@ class DeckActivity : Activity() {
             bind(name, window.string("detail"))
             showActivity(agentStatus(window), agentName(window))
         }
-    }
-
-    private fun routeApp(route: String): String = when {
-        route.startsWith("/apps/") -> route.removePrefix("/apps/").substringBefore('/')
-        route.startsWith("/slack/") -> "com.tinyspeck.slackmacgap"
-        route.startsWith("/chat/codex/") -> "com.openai.codex"
-        route.startsWith("/chat/claude/") || route.startsWith("/chat/claude-code/") -> claudeApp
-        route.startsWith("/chat/opencode/") -> openCodeApp
-        route.startsWith("/tab/") || route.startsWith("/tmux/") -> "com.googlecode.iterm2"
-        else -> ""
     }
 
     private fun renderPins() {
@@ -662,15 +630,6 @@ class DeckActivity : Activity() {
         for ((route, tile) in pinnedWindows) {
             tile.showActivity(agentStatus(pinState[route]), agentName(pinState[route]))
         }
-    }
-
-    private fun agentStatus(window: JSONObject?) = AgentStatus.parse(window?.string("agentStatus").orEmpty())
-    // A program other than an agent is named by its command, such as python3.
-    private fun agentName(window: JSONObject?) = when (window?.string("agent")) {
-        "codex" -> "Codex"
-        "opencode" -> "OpenCode"
-        "program" -> window?.string("program").orEmpty().ifEmpty { "Program" }
-        else -> "Claude"
     }
 
     private fun tryFirstHop(entry: JSONObject) {
@@ -1417,14 +1376,6 @@ class DeckActivity : Activity() {
             }.show()
     }
 
-    private fun tabLabel(tab: JSONObject) = tab.string("name") + " · " + tab.string("location")
-    private fun tmuxClientLabel(tab: JSONObject): String {
-        val sessionName = tab.opt("sessionName") as? String
-        val location = (tab.opt("location") as? String).orEmpty()
-        if (sessionName.isNullOrBlank()) return location.ifBlank { "iTerm tab" }
-        return if (location.isBlank()) sessionName else "$sessionName · $location"
-    }
-
     private fun add(target: Int, name: String, kind: String, route: String, tmuxSource: String = "") {
         val replacement = replacing?.takeIf {
             it.page == target && deck.pins(target).optJSONObject(it.index)?.string("route") == it.route
@@ -1438,9 +1389,6 @@ class DeckActivity : Activity() {
         }
         deck.addPin(target, pin(name, kind, route, tmuxSource)); showPage(target)
     }
-    private fun sessionKey(route: String): String = if (route.startsWith("/tmux/"))
-        route.removePrefix("/tmux/").substringBefore(':') else ""
-
     private fun pinSource(entry: JSONObject) = TmuxSource(entry.string("tmuxSource"), sessionKey(entry.string("route")))
 
     private fun renameWindow(route: String, name: String, targetSource: TmuxSource = source) {
