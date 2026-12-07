@@ -1,22 +1,28 @@
 import CryptoKit
 import Foundation
+import Network
 import Security
 
-final class PinnedTransport: NSObject, URLSessionDataDelegate {
-    private let maxReply: Int
-    private final class Reply {
-        let finish: CheckedContinuation<(Data, URLResponse), Error>
-        var bytes = Data()
-        var response: URLResponse?
-        var error: Error?
-        init(_ finish: CheckedContinuation<(Data, URLResponse), Error>) { self.finish = finish }
+/// Sends HTTP/1.1 requests to the paired Mac over TLS and accepts only the Mac's pinned certificate.
+///
+/// Network.framework leaves the certificate decision to this class, so no request waits on the system's trust
+/// service (trustd). URLSession asks trustd to evaluate every new connection's certificate, even one its delegate
+/// accepted, and trustd can stay busy for seconds while it updates its own databases. A connection stays open for
+/// the next request after a successful reply, as the Mac keeps it open for 15 seconds.
+final class PinnedTransport: @unchecked Sendable {
+    struct Reply {
+        let status: Int
+        let body: Data
     }
-    private let lock = NSLock()
-    private var replies: [Int: Reply] = [:]
 
     let host: String
     let port: Int
     let fingerprint: String
+    private let maxReply: Int
+    private let queue = DispatchQueue(label: "dev.bunnyhop.mac-transport")
+    // The fields below are read and written on the queue only.
+    private var idle: [Channel] = []
+    private var closed = false
 
     init(host: String, port: Int, fingerprint: String, maxReply: Int = 4 * 1024 * 1024) {
         self.maxReply = maxReply
@@ -25,97 +31,193 @@ final class PinnedTransport: NSObject, URLSessionDataDelegate {
         self.fingerprint = fingerprint
     }
 
-    func configuration() -> URLSessionConfiguration {
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.urlCredentialStorage = nil
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.waitsForConnectivity = false
-        config.allowsCellularAccess = false
-        config.tlsMinimumSupportedProtocolVersion = .TLSv12
-        config.connectionProxyDictionary = ["HTTPEnable": false, "HTTPSEnable": false, "SOCKSEnable": false,
-                                            "ProxyAutoConfigEnable": false, "ProxyAutoDiscoveryEnable": false]
-        return config
-    }
-
-    func payload(for request: URLRequest, using session: URLSession) async throws -> (Data, URLResponse) {
-        let task = session.dataTask(with: request)
+    /// Send one request and return the Mac's reply. Header values must be printable ASCII. The request fails with a
+    /// URLError when the Mac cannot be reached, its certificate does not match, or no full reply arrives in time.
+    func send(_ method: String, _ path: String, headers: [(String, String)], body: Data?,
+              timeout: TimeInterval) async throws -> Reply {
+        var head = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\n"
+        var fields = headers
+        if method == "POST" { fields.append(("Content-Length", String(body?.count ?? 0))) }
+        for (name, value) in fields {
+            guard value.utf8.allSatisfy({ (32...126).contains($0) }) else { throw ConnectionError("Invalid Mac action.") }
+            head += "\(name): \(value)\r\n"
+        }
+        var request = Data((head + "\r\n").utf8)
+        if let body { request.append(body) }
+        let attempt = Attempt()
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { finish in
-                lock.lock()
-                guard !Task.isCancelled else {
-                    lock.unlock(); task.cancel(); finish.resume(throwing: CancellationError()); return
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Reply, Error>) in
+                queue.async {
+                    attempt.continuation = continuation
+                    let timer = DispatchWorkItem { [weak attempt] in
+                        attempt?.channel?.connection.cancel()
+                        attempt?.finish(.failure(URLError(.timedOut)))
+                    }
+                    attempt.timer = timer
+                    self.queue.asyncAfter(deadline: .now() + timeout, execute: timer)
+                    self.run(attempt, request, reuse: true)
                 }
-                replies[task.taskIdentifier] = Reply(finish)
-                lock.unlock()
-                task.resume()
             }
-        } onCancel: { task.cancel() }
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        lock.lock()
-        let reply = replies[dataTask.taskIdentifier]
-        let allow = reply != nil && response.expectedContentLength <= maxReply
-        reply?.response = response
-        if !allow { reply?.error = ConnectionError("The Mac response is too large.") }
-        lock.unlock()
-        completionHandler(allow ? .allow : .cancel)
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        lock.lock()
-        guard let reply = replies[dataTask.taskIdentifier], reply.error == nil else { lock.unlock(); return }
-        if data.count > maxReply - reply.bytes.count {
-            reply.error = ConnectionError("The Mac response is too large.")
-            lock.unlock()
-            dataTask.cancel()
-        } else {
-            reply.bytes.append(data)
-            lock.unlock()
+        } onCancel: {
+            queue.async {
+                attempt.cancelled = true
+                attempt.channel?.connection.cancel()
+                attempt.finish(.failure(CancellationError()))
+            }
         }
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        lock.lock()
-        let reply = replies.removeValue(forKey: task.taskIdentifier)
-        lock.unlock()
-        guard let reply else { return }
-        if let error = reply.error ?? error { reply.finish.resume(throwing: error) }
-        else if let response = reply.response { reply.finish.resume(returning: (reply.bytes, response)) }
-        else { reply.finish.resume(throwing: ConnectionError("The Mac returned no response.")) }
+    /// Close the connections kept for later requests.
+    func close() {
+        queue.async {
+            self.closed = true
+            self.idle.forEach { $0.connection.cancel() }
+            self.idle = []
+        }
     }
 
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let space = challenge.protectionSpace
-        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, !space.isProxy(),
-              space.host == host, space.port == port, let trust = space.serverTrust, accepts(trust: trust)
-        else { completionHandler(.cancelAuthenticationChallenge, nil); return }
-        completionHandler(.useCredential, URLCredential(trust: trust))
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-
-    func accepts(trust: SecTrust, now: Date = Date()) -> Bool {
-        // The session delivers every reply on one queue, and this check runs on it, so the check never asks trustd.
-        // SecTrustCopyCertificateChain and SecTrustEvaluateWithError both make a synchronous trustd call, which
-        // holds every reply of the session while trustd is slow. SecTrustGetCertificateAtIndex(_, 0) reads the
-        // certificate the Mac sent without one.
-        guard let leaf = SecTrustGetCertificateAtIndex(trust, 0) else { return false }
-        let der = SecCertificateCopyData(leaf) as Data
+    /// Whether the certificate the Mac sent is the pinned one and has not expired.
+    func accepts(certificate der: Data, now: Date = Date()) -> Bool {
         let digest = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
         // The pinned fingerprint identifies the Mac's exact certificate, and the TLS handshake has checked that the
         // Mac holds its private key, so only expiry remains. A phone whose clock runs behind the Mac's must not
         // reject a certificate the Mac made moments ago, so the start date is not checked.
         guard digest == fingerprint, let validity = Self.validity(der) else { return false }
         return now <= validity.end
+    }
+
+    /// One request on its way: the connection it uses and the caller waiting for its reply. Only the queue reads or
+    /// writes its fields.
+    private final class Attempt: @unchecked Sendable {
+        var continuation: CheckedContinuation<Reply, Error>?
+        var channel: Channel?
+        var timer: DispatchWorkItem?
+        var cancelled = false
+
+        func finish(_ result: Result<Reply, Error>) {
+            timer?.cancel()
+            continuation?.resume(with: result)
+            continuation = nil
+        }
+    }
+
+    /// A TLS connection to the Mac, and whether its certificate check refused the Mac's certificate.
+    private final class Channel {
+        var connection: NWConnection!
+        var refused = false
+        var idleSince = DispatchTime.now()
+    }
+
+    private func run(_ attempt: Attempt, _ request: Data, reuse: Bool) {
+        guard !attempt.cancelled else { return attempt.finish(.failure(CancellationError())) }
+        let reused = reuse ? takeIdle() : nil
+        let channel = reused ?? open()
+        attempt.channel = channel
+        var reader = ReplyReader(maxReply: maxReply)
+        var replied = false
+        let current = { attempt.continuation != nil && attempt.channel === channel }
+        func fail(_ error: Error) {
+            channel.connection.cancel()
+            // The Mac closes a connection it kept open once it has waited long enough. A request sent on such a
+            // connection gets no reply at all, and goes again on a new connection.
+            if reused != nil && !replied && !attempt.cancelled { run(attempt, request, reuse: false) }
+            else { attempt.finish(.failure(error)) }
+        }
+        func done(_ reply: Reply) {
+            attempt.finish(.success(reply))
+            // The Mac closes its side after any reply other than 200.
+            if reply.status == 200, reader.keepAlive, !closed { keep(channel) } else { channel.connection.cancel() }
+        }
+        func receive() {
+            channel.connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, ended, error in
+                guard current() else { return }
+                do {
+                    if let data, !data.isEmpty {
+                        replied = true
+                        if let reply = try reader.read(data) { return done(reply) }
+                    }
+                    if ended {
+                        if let reply = reader.end() { return done(reply) }
+                        return fail(URLError(.networkConnectionLost))
+                    }
+                    if let error { return fail(self.failure(error, channel)) }
+                    receive()
+                } catch {
+                    fail(error)
+                }
+            }
+        }
+        func start() {
+            channel.connection.send(content: request, completion: .contentProcessed { error in
+                if let error, current() { fail(self.failure(error, channel)) }
+            })
+            receive()
+        }
+        channel.connection.stateUpdateHandler = { state in
+            guard current() else { return }
+            switch state {
+            case .ready: if reused == nil { start() }
+            // A connection that waits has no route to the Mac, which the deck reports at once instead of waiting.
+            case .waiting(let error), .failed(let error): fail(self.failure(error, channel))
+            case .cancelled: fail(URLError(.networkConnectionLost))
+            default: break
+            }
+        }
+        if reused != nil { start() } else { channel.connection.start(queue: queue) }
+    }
+
+    private func open() -> Channel {
+        let tls = NWProtocolTLS.Options()
+        let security = tls.securityProtocolOptions
+        sec_protocol_options_set_min_tls_protocol_version(security, .TLSv12)
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let channel = Channel()
+        sec_protocol_options_set_verify_block(security, { [weak self, weak channel] metadata, _, complete in
+            // The certificate the Mac sent comes first in the chain. Reading it does not involve trustd.
+            var leaf: Data?
+            _ = sec_protocol_metadata_access_peer_certificate_chain(metadata) { certificate in
+                if leaf == nil { leaf = SecCertificateCopyData(sec_certificate_copy_ref(certificate).takeRetainedValue()) as Data }
+            }
+            let accepted = leaf.map { self?.accepts(certificate: $0) ?? false } ?? false
+            if !accepted { channel?.refused = true }
+            complete(accepted)
+        }, queue)
+        let parameters = NWParameters(tls: tls, tcp: tcp)
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        channel.connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: UInt16(port)) ?? .https,
+                                          using: parameters)
+        return channel
+    }
+
+    private func keep(_ channel: Channel) {
+        channel.idleSince = .now()
+        channel.connection.stateUpdateHandler = { [weak self, weak channel] state in
+            switch state {
+            case .failed, .cancelled: self?.idle.removeAll { $0 === channel }
+            default: break
+            }
+        }
+        idle.append(channel)
+    }
+
+    /// The most recently used open connection, if one has been idle for under 10 seconds.
+    private func takeIdle() -> Channel? {
+        let fresh = DispatchTime.now() - 10
+        for channel in idle where channel.idleSince < fresh { channel.connection.cancel() }
+        idle.removeAll { $0.idleSince < fresh }
+        return idle.popLast()
+    }
+
+    private func failure(_ error: NWError, _ channel: Channel) -> Error {
+        if channel.refused { return URLError(.serverCertificateUntrusted) }
+        switch error {
+        case .tls: return URLError(.secureConnectionFailed)
+        case .posix(.ETIMEDOUT): return URLError(.timedOut)
+        case .posix(.ECONNRESET), .posix(.EPIPE), .posix(.ENOTCONN), .posix(.ECONNABORTED), .posix(.ECANCELED):
+            return URLError(.networkConnectionLost)
+        default: return URLError(.cannotConnectToHost)
+        }
     }
 
     // Security.framework exposes a certificate's dates directly starting in iOS
@@ -129,6 +231,68 @@ final class PinnedTransport: NSObject, URLSessionDataDelegate {
               var validity = tbs.take(0x30), let start = validity.time(), let end = validity.time(),
               validity.bytes.isEmpty, start <= end else { return nil }
         return (start, end)
+    }
+}
+
+/// Reads one HTTP/1.1 reply from the bytes the Mac sends: the status line, the headers, and a body of at most
+/// maxReply bytes.
+struct ReplyReader {
+    let maxReply: Int
+    private var buffer = Data()
+    private var status = 0
+    private var length: Int?
+    private var headRead = false
+    /// Whether the connection can carry another request after this reply.
+    private(set) var keepAlive = false
+
+    init(maxReply: Int) { self.maxReply = maxReply }
+
+    /// Add bytes as they arrive. Return the reply once it is complete.
+    mutating func read(_ data: Data) throws -> PinnedTransport.Reply? {
+        buffer.append(data)
+        if !headRead {
+            guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+                if buffer.count > 16_384 { throw ConnectionError("The Mac returned an invalid response.") }
+                return nil
+            }
+            try readHead(String(decoding: buffer[..<end.lowerBound], as: UTF8.self))
+            buffer = Data(buffer[end.upperBound...])
+            headRead = true
+        }
+        if buffer.count > maxReply || (length ?? 0) > maxReply { throw ConnectionError("The Mac response is too large.") }
+        guard let length, buffer.count >= length else { return nil }
+        return PinnedTransport.Reply(status: status, body: Data(buffer.prefix(length)))
+    }
+
+    /// The reply when the Mac has closed the connection, which ends a body sent without a length.
+    func end() -> PinnedTransport.Reply? {
+        headRead && length == nil ? PinnedTransport.Reply(status: status, body: buffer) : nil
+    }
+
+    private mutating func readHead(_ head: String) throws {
+        let invalid = ConnectionError("The Mac returned an invalid response.")
+        var lines = head.components(separatedBy: "\r\n")
+        let start = lines.removeFirst().split(separator: " ", maxSplits: 2)
+        guard start.count >= 2, start[0].hasPrefix("HTTP/1."), let code = Int(start[1]), (100...599).contains(code)
+        else { throw invalid }
+        status = code
+        keepAlive = start[0] == "HTTP/1.1"
+        for line in lines {
+            guard let colon = line.firstIndex(of: ":") else { throw invalid }
+            let name = line[..<colon].lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            switch name {
+            case "content-length":
+                guard length == nil, value.count <= 10, value.allSatisfy(\.isASCII), let count = Int(value), count >= 0
+                else { throw invalid }
+                length = count
+            // The Mac never sends a chunked body.
+            case "transfer-encoding": throw invalid
+            case "connection": if value.lowercased() == "close" { keepAlive = false }
+            default: break
+            }
+        }
+        if length == nil { keepAlive = false }
     }
 }
 

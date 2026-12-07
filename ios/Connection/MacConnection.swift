@@ -90,7 +90,6 @@ final class MacConnection {
     private let record: Credentials
     private let generation: UUID
     private let transport: PinnedTransport
-    private let https: URLSession
     var host: String { record.host }
     var identityFingerprint: String { record.fingerprint }
 
@@ -98,10 +97,9 @@ final class MacConnection {
         self.record = record
         self.generation = generation
         transport = PinnedTransport(host: record.host, port: record.port, fingerprint: record.fingerprint)
-        https = URLSession(configuration: transport.configuration(), delegate: transport, delegateQueue: nil)
     }
 
-    deinit { https.invalidateAndCancel() }
+    deinit { transport.close() }
 
     static func saved() throws -> MacConnection? {
         let (record, generation) = try PairingVault.shared.snapshot()
@@ -139,60 +137,52 @@ final class MacConnection {
             throw ConnectionError("Connect this device to your Mac’s local network and try again.")
         }
         guard path.hasPrefix("/"), !path.contains("//"), !path.contains(".."), path.utf8.count <= 1024,
-              path.unicodeScalars.allSatisfy(routes.contains), post || body == nil,
-              let url = URL(string: "https://\(record.host):\(record.port)\(path)") else {
+              path.unicodeScalars.allSatisfy(routes.contains), post || body == nil else {
             throw ConnectionError("Invalid Mac action.")
         }
-        var request = URLRequest(url: url)
-        request.httpMethod = post ? "POST" : "GET"
-        request.timeoutInterval = !post && path.hasPrefix("/apps/") ? 50 : 8
-        request.setValue((pairing ? "Pair " : "Bearer ") + record.token, forHTTPHeaderField: "Authorization")
+        var headers = [("Authorization", (pairing ? "Pair " : "Bearer ") + record.token)]
         for (field, value) in [("X-Bunny-Hop-Source", source), ("X-Bunny-Hop-Session", session)] {
             if let value, !value.isEmpty {
                 guard value.utf8.count <= 256, value.utf8.allSatisfy({ (33...126).contains($0) }) else {
                     throw ConnectionError("Invalid tmux selection.")
                 }
-                request.setValue(value, forHTTPHeaderField: field)
+                headers.append((field, value))
             }
         }
         if (path == "/state" || path == "/focus"), !focusApps.isEmpty {
             let ids = focusApps.filter { $0.range(of: #"^[a-zA-Z0-9._-]{1,255}$"#, options: .regularExpression) != nil }
             let value = ids.joined(separator: ",")
-            request.setValue(value.utf8.count <= 4096 ? value : "app", forHTTPHeaderField: "X-Bunny-Hop-Focus")
+            headers.append(("X-Bunny-Hop-Focus", value.utf8.count <= 4096 ? value : "app"))
         }
         for (field, ids) in [("X-Bunny-Hop-Codex", codexIDs), ("X-Bunny-Hop-Claude-Code", claudeCodeIDs)]
         where path == "/state" && !ids.isEmpty {
-            request.setValue(ids.count > 96 ? "all" : ids.map { $0.uuidString.lowercased() }.joined(separator: ","),
-                             forHTTPHeaderField: field)
+            headers.append((field, ids.count > 96 ? "all" : ids.map { $0.uuidString.lowercased() }.joined(separator: ",")))
         }
         if path == "/state", !openCodeIDs.isEmpty {
-            request.setValue(openCodeIDs.count > 96 ? "all" : openCodeIDs.joined(separator: ","),
-                             forHTTPHeaderField: "X-Bunny-Hop-OpenCode")
+            headers.append(("X-Bunny-Hop-OpenCode", openCodeIDs.count > 96 ? "all" : openCodeIDs.joined(separator: ",")))
         }
         // The Mac reports iTerm tabs only by ID, so a page with more tabs reports its first 96.
         if path == "/state", !tabIDs.isEmpty {
-            request.setValue(tabIDs.prefix(96).map { $0.uuidString.lowercased() }.joined(separator: ","),
-                             forHTTPHeaderField: "X-Bunny-Hop-Tabs")
+            headers.append(("X-Bunny-Hop-Tabs", tabIDs.prefix(96).map { $0.uuidString.lowercased() }.joined(separator: ",")))
         }
         if path == "/pair" || path == "/state" {
             let (name, model) = await MainActor.run { (UIDevice.current.name, UIDevice.current.model) }
             let clean = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(64))
             let encoded = Data((clean.isEmpty ? model : clean).utf8).base64EncodedString()
                 .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-            request.setValue(model, forHTTPHeaderField: "X-Bunny-Hop-Model")
-            request.setValue(encoded, forHTTPHeaderField: "X-Bunny-Hop-Device-Name")
+            headers.append(("X-Bunny-Hop-Model", model))
+            headers.append(("X-Bunny-Hop-Device-Name", encoded))
         }
+        var data: Data?
         if let body {
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            data = try JSONSerialization.data(withJSONObject: body)
+            headers.append(("Content-Type", "application/json"))
         }
-        let (data, response) = try await transport.payload(for: request, using: https)
-        guard let http = response as? HTTPURLResponse, http.url == url else {
-            throw ConnectionError("The Mac returned an invalid response.")
-        }
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        guard http.statusCode == 200 else {
-            throw MacHTTPError(status: http.statusCode, errorDescription: object?["error"] as? String ?? "The Mac returned HTTP \(http.statusCode).")
+        let reply = try await transport.send(post ? "POST" : "GET", path, headers: headers, body: data,
+                                             timeout: !post && path.hasPrefix("/apps/") ? 50 : 8)
+        let object = (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any]
+        guard reply.status == 200 else {
+            throw MacHTTPError(status: reply.status, errorDescription: object?["error"] as? String ?? "The Mac returned HTTP \(reply.status).")
         }
         guard let object else { throw ConnectionError("The Mac returned an unreadable response.") }
         return object

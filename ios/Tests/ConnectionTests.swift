@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Security
 import XCTest
 @testable import BunnyHop
 
@@ -36,44 +35,55 @@ final class ConnectionTests: XCTestCase {
         }
     }
 
-    func testTrustRequiresExactLeafAndCurrentValidity() async throws {
+    func testTrustRequiresExactLeafAndCurrentValidity() throws {
         let der = try XCTUnwrap(Data(base64Encoded: certificate, options: .ignoreUnknownCharacters))
-        let cert = try XCTUnwrap(SecCertificateCreateWithData(nil, der as CFData))
-        var result: SecTrust?
-        XCTAssertEqual(SecTrustCreateWithCertificates(cert, SecPolicyCreateBasicX509(), &result), errSecSuccess)
-        let trust = try XCTUnwrap(result)
         let hash = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
         let right = PinnedTransport(host: "192.168.1.30", port: 47832, fingerprint: hash)
         let wrong = PinnedTransport(host: "192.168.1.30", port: 47832, fingerprint: digest)
         let valid = Date(timeIntervalSince1970: 1_830_297_600) // January 2028
-        XCTAssertTrue(right.accepts(trust: trust, now: valid))
-        XCTAssertFalse(wrong.accepts(trust: trust, now: valid))
+        XCTAssertTrue(right.accepts(certificate: der, now: valid))
+        XCTAssertFalse(wrong.accepts(certificate: der, now: valid))
         // A phone whose clock runs behind the Mac's still trusts the pinned certificate. An expired one is refused.
-        XCTAssertTrue(right.accepts(trust: trust, now: Date(timeIntervalSince1970: 0)))
-        XCTAssertFalse(right.accepts(trust: trust, now: Date(timeIntervalSince1970: 2_524_608_000)))
+        XCTAssertTrue(right.accepts(certificate: der, now: Date(timeIntervalSince1970: 0)))
+        XCTAssertFalse(right.accepts(certificate: der, now: Date(timeIntervalSince1970: 2_524_608_000)))
         XCTAssertNil(PinnedTransport.validity(Data(der.prefix(20))))
-        XCTAssertNil(right.configuration().urlCredentialStorage)
-        XCTAssertNil(right.configuration().httpCookieStorage)
-        XCTAssertFalse(right.configuration().httpShouldSetCookies)
-        XCTAssertFalse(right.configuration().allowsCellularAccess)
     }
 
-    func testReplySizeLimitWithAndWithoutContentLength() async throws {
-        let transport = PinnedTransport(host: "fixture.invalid", port: 443, fingerprint: digest, maxReply: 8)
-        let config = transport.configuration()
-        config.protocolClasses = [SizeFixture.self]
-        let session = URLSession(configuration: config, delegate: transport, delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        for path in ["announced", "streamed", "fits"] {
-            let url = try XCTUnwrap(URL(string: "https://fixture.invalid/" + path))
-            do {
-                let (data, _) = try await transport.payload(for: URLRequest(url: url), using: session)
-                XCTAssertEqual(path, "fits")
-                XCTAssertEqual(String(decoding: data, as: UTF8.self), "12345678")
-            } catch {
-                XCTAssertNotEqual(path, "fits")
+    func testReplySizeLimitWithAndWithoutContentLength() throws {
+        func read(_ head: String, _ parts: [String]) throws -> String? {
+            var reader = ReplyReader(maxReply: 8)
+            for part in [head + "\r\n"] + parts {
+                if let reply = try reader.read(Data(part.utf8)) { return String(decoding: reply.body, as: UTF8.self) }
+            }
+            return reader.end().map { String(decoding: $0.body, as: UTF8.self) }
+        }
+        let ok = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+        XCTAssertEqual(try read(ok + "Content-Length: 8\r\n", ["1234", "5678"]), "12345678")
+        XCTAssertEqual(try read(ok, ["1234", "5678"]), "12345678")
+        for (head, parts) in [(ok + "Content-Length: 9\r\n", ["1234"]), (ok, ["1234", "56789"])] {
+            XCTAssertThrowsError(try read(head, parts)) { error in
                 XCTAssertEqual(error.localizedDescription, "The Mac response is too large.")
             }
+        }
+    }
+
+    func testRepliesKeepTheConnectionOnlyWhenTheMacCan() throws {
+        func reader(_ head: String) throws -> ReplyReader {
+            var reader = ReplyReader(maxReply: 64)
+            XCTAssertNotNil(try reader.read(Data((head + "\r\n{}").utf8)))
+            return reader
+        }
+        XCTAssertTrue(try reader("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n").keepAlive)
+        XCTAssertFalse(try reader("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n").keepAlive)
+        XCTAssertFalse(try reader("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n").keepAlive)
+        var split = ReplyReader(maxReply: 64)
+        XCTAssertNil(try split.read(Data("HTTP/1.1 410 Gone\r\nContent-Len".utf8)))
+        let reply = try XCTUnwrap(try split.read(Data("gth: 2\r\n\r\n{}".utf8)))
+        XCTAssertEqual(reply.status, 410)
+        for invalid in ["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n", "HTTP/2 200\r\n",
+                        "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n", "HTTP/1.1 OK\r\n"] {
+            var reader = ReplyReader(maxReply: 64)
+            XCTAssertThrowsError(try reader.read(Data((invalid + "\r\n").utf8)), invalid)
         }
     }
 
@@ -93,20 +103,4 @@ g/gPwIU3dAt2Z802KaDQNZ6YXkJYZJ6Wu93qdHHnhee/AGrCSL2i4aKT501rbjYvueyVt/AQDxTv
 YAVfmDG+uQy22zhL3/MT9hbgpKgY93FaXQvZ8YBhbib9YXxhEnh/MZ2/qCqgoJrf1fnADIosclJ1
 XW0pD4BDYskay7XX1LE5letjgHlZapo5umU=
 """
-}
-
-// In-memory replies exercise URLSession's delegate callbacks using at most nine bytes.
-private final class SizeFixture: URLProtocol {
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "fixture.invalid" }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        guard let url = request.url else { return }
-        let length: Int = switch url.lastPathComponent { case "announced": 9; case "fits": 8; default: -1 }
-        let response = URLResponse(url: url, mimeType: "text/plain", expectedContentLength: length, textEncodingName: "utf-8")
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data("1234".utf8))
-        client?.urlProtocol(self, didLoad: Data((url.lastPathComponent == "fits" ? "5678" : "56789").utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
-    override func stopLoading() {}
 }
