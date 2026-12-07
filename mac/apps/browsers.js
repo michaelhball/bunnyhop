@@ -101,33 +101,52 @@ function browserEvents(pid, bundle) {
     });
 }
 
+// One interface to Safari's and Chromium's tabs. A tab's key is Chromium's tab ID. Safari has no tab IDs, so a
+// Safari tab's key names its window, its position, and a hash of its address.
+function browserFor(owner) {
+    const browser = browserEvents(owner.pid, owner.bundle), safari = owner.bundle === SAFARI;
+    return Object.assign({}, browser, {
+        safari,
+        // Each tab of the window with its key, title, and address. A second read of the keys, or of Safari's
+        // addresses, catches a tab that opened, closed, or moved meanwhile.
+        tabs(windowID) {
+            let keys, titles, urls, same;
+            if (safari) {
+                urls = browser.urls(windowID);
+                titles = browser.titles(windowID);
+                same = browser.urls(windowID).join("\n") === urls.join("\n");
+                keys = urls.map((url, i) => safariTabID(windowID, i + 1, url));
+            } else {
+                keys = browser.tabIDs(windowID);
+                titles = browser.titles(windowID);
+                urls = browser.urls(windowID);
+                same = browser.tabIDs(windowID).join("\n") === keys.join("\n");
+            }
+            if (!same || titles.length !== keys.length || urls.length !== keys.length)
+                throw Error("The tabs changed while loading. Refresh and try again.");
+            return keys.map((key, i) => ({key, title: titles[i], url: urls[i]}));
+        },
+        // The position of the window's active tab, counted from 1, among tabs read by tabs().
+        activeIndex: (windowID, tabs) => safari ? browser.current(windowID)
+                                                : tabs.findIndex(tab => tab.key === browser.active(windowID)) + 1,
+        activeKey: (windowID, url) => safari ? safariTabID(windowID, browser.current(windowID), url)
+                                             : browser.active(windowID),
+        showTab: (windowID, index) => safari ? browser.show(windowID, index) : browser.select(windowID, index)
+    });
+}
+
 function browserTabs(owner) {
     if (!scriptedTabs(owner.bundle)) throw Error("This app does not support browser tab buttons.");
-    const items = [], browser = browserEvents(owner.pid, owner.bundle);
+    const items = [], browser = browserFor(owner);
     browser.windowIDs().forEach((windowID, index) => {
-        if (owner.bundle === SAFARI) {
-            const urls = browser.urls(windowID), titles = browser.titles(windowID), confirmed = browser.urls(windowID);
-            if (titles.length !== urls.length || confirmed.join("\n") !== urls.join("\n"))
-                throw Error("The tabs changed while loading. Refresh and try again.");
-            const window = windowHeading(index, titles[browser.current(windowID) - 1], urls.length);
-            urls.forEach((url, i) => items.push(tabItem(safariTabID(windowID, i + 1, url), i, titles[i], url, window)));
-            return;
-        }
-        const ids = browser.tabIDs(windowID), titles = browser.titles(windowID), urls = browser.urls(windowID);
-        const confirmed = browser.tabIDs(windowID);
-        if (titles.length !== ids.length || urls.length !== ids.length || confirmed.length !== ids.length ||
-            !ids.every((id, i) => id === confirmed[i]))
-            throw Error("The tabs changed while loading. Refresh and try again.");
-        const window = windowHeading(index, browser.givenName(windowID) || titles[ids.indexOf(browser.active(windowID))],
-                                     ids.length);
-        ids.forEach((id, i) => items.push(tabItem(id, i, titles[i], urls[i], window)));
-
+        const tabs = browser.tabs(windowID);
+        const front = browser.givenName(windowID) || (tabs[browser.activeIndex(windowID, tabs) - 1] || {}).title;
+        const heading = windowHeading(index, front, tabs.length);
         // The bridge keeps each tab's address and position to find it again after the browser restarts.
-        function tabItem(key, i, title, url, heading) {
-            return {id: "tab_" + owner.instance + "_" + key, name: title || "Untitled tab",
-                    location: "Window " + (index + 1) + " · Tab " + (i + 1), window: heading, windowID,
-                    address: addressHash(url), position: i + 1};
-        }
+        tabs.forEach((tab, i) => items.push({
+            id: "tab_" + owner.instance + "_" + tab.key, name: tab.title || "Untitled tab",
+            location: "Window " + (index + 1) + " · Tab " + (i + 1), window: heading, windowID,
+            address: addressHash(tab.url), position: i + 1}));
     });
     return items;
 }
@@ -179,13 +198,9 @@ function focusRemembered(owner, browser, windows, remembered) {
             });
         }
         if (!best) return false;
-        if (owner.bundle === SAFARI) {
-            browser.show(best.w, best.index);
-            raiseBrowserWindow(owner, browser, best.w);
-            return true;
-        }
-        browser.select(best.w, best.index);
-        raiseBrowserWindow(owner, browser, best.w, browser.active(best.w));
+        browser.showTab(best.w, best.index);
+        // A Chromium tab must stay the active one while its window comes forward.
+        raiseBrowserWindow(owner, browser, best.w, browser.safari ? undefined : browser.active(best.w));
         return true;
     }
     if (remembered.given) {

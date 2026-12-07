@@ -3,7 +3,7 @@ const axWindows = new Map();
 
 function windowList(owner) {
     if (scriptedTabs(owner.bundle)) {
-        const browser = browserEvents(owner.pid, owner.bundle);
+        const browser = browserFor(owner);
         // The bridge keeps the given name and tab addresses to find the window again after the browser restarts.
         return browser.windowIDs().map(id => {
             const urls = browser.urls(id), given = browser.givenName(id);
@@ -53,17 +53,17 @@ function adoptTitledWindow(owner, target, title) {
 
 function focusWindow(owner, target, remembered) {
     if (scriptedTabs(owner.bundle)) {
-        const browser = browserEvents(owner.pid, owner.bundle), windows = browser.windowIDs();
-        const safari = /^tab_([0-9]+_[0-9.]+)_s([0-9]+)-([0-9]+)-([0-9a-f]{8})$/.exec(target);
+        const browser = browserFor(owner), windows = browser.windowIDs();
+        const safariTab = /^tab_([0-9]+_[0-9.]+)_s([0-9]+)-([0-9]+)-([0-9a-f]{8})$/.exec(target);
         // A Safari tab button holds its own address and position, so it also works after Safari restarts.
-        if (owner.bundle === SAFARI && safari) {
-            return focusSafariTab(owner, browser, windows, safari, safari[1] === owner.instance);
+        if (browser.safari && safariTab) {
+            return focusSafariTab(owner, browser, windows, safariTab, safariTab[1] === owner.instance);
         }
         const match = /^(browser|tab)_([0-9]+_[0-9.]+)_([0-9]+)$/.exec(target);
         if (match && match[2] === owner.instance) {
             const id = match[3];
             if (match[1] === "browser" && windows.includes(id)) return raiseBrowserWindow(owner, browser, id);
-            if (match[1] === "tab" && owner.bundle !== SAFARI) {
+            if (match[1] === "tab" && !browser.safari) {
                 for (const w of windows) {
                     const index = browser.tabIDs(w).indexOf(id);
                     if (index < 0) continue;

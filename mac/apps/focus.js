@@ -11,19 +11,13 @@ function currentFocus(owner, details) {
     if (!details.includes(owner.bundle) && !details.includes("process_" + owner.instance)) return result;
     try {
         if (scriptedTabs(owner.bundle)) {
-            const browser = browserEvents(owner.pid, owner.bundle), w = browser.front();
+            const browser = browserFor(owner), w = browser.front(), url = browser.activeURL(w);
             const prefix = owner.instance + "_";
             result.routes.unshift(base + "/browser_" + prefix + w);
             // The front tab's address and the window's given name let buttons from before a restart get the outline.
-            if (owner.bundle === SAFARI) {
-                const index = browser.current(w), url = browser.activeURL(w);
-                result.routes.unshift(base + "/tab_" + prefix + safariTabID(w, index, url));
-                result.frontAddress = addressHash(url);
-            } else {
-                result.routes.unshift(base + "/tab_" + prefix + browser.active(w));
-                result.frontAddress = addressHash(browser.activeURL(w));
-                result.frontGiven = browser.givenName(w);
-            }
+            result.routes.unshift(base + "/tab_" + prefix + browser.activeKey(w, url));
+            result.frontAddress = addressHash(url);
+            if (!browser.safari) result.frontGiven = browser.givenName(w);
         } else if (owner.bundle === "com.googlecode.iterm2") {
             const session = Application(owner.pid).currentWindow.currentSession;
             result.routes.unshift("/tab/" + session.id());
