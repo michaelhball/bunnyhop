@@ -248,7 +248,7 @@ class DeckActivity : Activity() {
         for (i in 0 until deck.count) {
             val tab = button(deck.title(i), if (i == page) wine else card) { showPage(i) }
             tab.isSelected = i == page
-            reorderable(tab, { DragItem.Tab(i) }) { editPage(i) }
+            reordering.attach(tab, { DragItem.Tab(i) }) { editPage(i) }
             nav.addView(tab, params(-2, dp(46)).apply { rightMargin = dp(6) })
             if (i == page) navScroll.post { navScroll.smoothScrollTo(tab.left - dp(6), 0) }
         }
@@ -453,7 +453,7 @@ class DeckActivity : Activity() {
 
     private fun windowTile(target: String) = WindowTile(this, target).apply {
         setOnClickListener { action(pinRoute) }
-        reorderable(this, { DragItem.Hop(page, pinRoute) }) { renameWindow(pinRoute, name) }
+        reordering.attach(this, { DragItem.Hop(page, pinRoute) }) { renameWindow(pinRoute, name) }
     }
 
     private fun renderPins() {
@@ -479,7 +479,7 @@ class DeckActivity : Activity() {
                     if (entry.optBoolean("firstHop")) tryFirstHop(entry)
                     else action(route, targetSource = pinSource(entry))
                 }
-                reorderable(this, { DragItem.Hop(page, route) }) { editPin(index) }
+                reordering.attach(this, { DragItem.Hop(page, route) }) { editPin(index) }
                 alpha = if (connected) 1f else .65f
             }
             val app = routeApp(route)
@@ -564,6 +564,7 @@ class DeckActivity : Activity() {
         layoutTiles(grid, visibleRoutes.mapNotNull(tiles::get) + addButton)
     }
 
+    private val reordering = Reordering({ if (it is DragItem.Tab) nav else grid }, ::neighbour, ::move)
     private var visibleRoutes = emptyList<String>()
     private var visibleTiles = emptyMap<String, View>()
     private var focusRoutes = emptyList<String>()
@@ -577,10 +578,6 @@ class DeckActivity : Activity() {
                 setStroke(dp(3), Color.rgb(201, 72, 115))
             } else null
         }
-    }
-    private sealed interface DragItem {
-        data class Tab(val index: Int) : DragItem
-        data class Hop(val owner: Int, val route: String) : DragItem
     }
 
     private fun move(from: DragItem, to: DragItem) {
@@ -601,122 +598,6 @@ class DeckActivity : Activity() {
         is DragItem.Tab -> (item.index + offset).takeIf { it in 0 until deck.count }?.let { DragItem.Tab(it) }
         is DragItem.Hop -> visibleRoutes.indexOf(item.route).takeIf { item.owner == page && it >= 0 }
             ?.let { visibleRoutes.getOrNull(it + offset) }?.let { DragItem.Hop(page, it) }
-    }
-
-    private class DragSource(val item: () -> DragItem)
-    private fun dropTarget(item: DragItem, x: Float, y: Float): Pair<View, DragItem>? {
-        val container = if (item is DragItem.Tab) nav else grid
-        val point = IntArray(2)
-        fun hit(view: View): Pair<View, DragItem>? {
-            val source = view.getTag(R.id.drag_source) as? DragSource
-            if (source != null && view.isShown) {
-                view.getLocationOnScreen(point)
-                if (x >= point[0] && x < point[0] + view.width && y >= point[1] && y < point[1] + view.height)
-                    return view to source.item()
-            } else if (view is android.view.ViewGroup) {
-                for (i in 0 until view.childCount) hit(view.getChildAt(i))?.let { return it }
-            }
-            return null
-        }
-        return hit(container)
-    }
-
-    @Suppress("ClickableViewAccessibility")
-    private fun reorderable(view: View, item: () -> DragItem, edit: () -> Unit) {
-        view.setTag(R.id.drag_source, DragSource(item))
-        view.setOnLongClickListener { edit(); true }
-        val slop = ViewConfiguration.get(this).scaledTouchSlop
-        val timeout = ViewConfiguration.getLongPressTimeout().toLong()
-        var held = false
-        var moved = false
-        var x = 0f
-        var y = 0f
-        var hovered: View? = null
-        var ghost: android.graphics.drawable.BitmapDrawable? = null
-        fun root() = view.rootView
-        fun arm() {
-            if (held || !view.isAttachedToWindow) return
-            held = true
-            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            view.parent?.requestDisallowInterceptTouchEvent(true)
-        }
-        val hold = Runnable { arm() }
-        fun highlight(target: View?) {
-            if (target === hovered) return
-            hovered?.scaleX = 1f; hovered?.scaleY = 1f
-            hovered = target
-            target?.scaleX = .94f; target?.scaleY = .94f
-        }
-        fun preview(event: MotionEvent) {
-            if (ghost == null && view.width > 0 && view.height > 0) {
-                val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
-                view.draw(android.graphics.Canvas(bitmap))
-                ghost = android.graphics.drawable.BitmapDrawable(resources, bitmap).also { it.alpha = 215; root().overlay.add(it) }
-            }
-            val position = IntArray(2)
-            view.getLocationOnScreen(position)
-            val rootPosition = IntArray(2)
-            root().getLocationOnScreen(rootPosition)
-            val left = (position[0] - rootPosition[0] + event.rawX - x).roundToInt()
-            val top = (position[1] - rootPosition[1] + event.rawY - y).roundToInt()
-            ghost?.setBounds(left, top, left + view.width, top + view.height)
-            highlight(dropTarget(item(), event.rawX, event.rawY)?.first?.takeUnless { it === view })
-        }
-        fun finish() {
-            view.removeCallbacks(hold)
-            ghost?.let { root().overlay.remove(it) }; ghost = null
-            highlight(null); view.isPressed = false
-            view.parent?.requestDisallowInterceptTouchEvent(false)
-            held = false; moved = false
-        }
-        view.setOnTouchListener { _, event ->
-            val outsideSlop = abs(event.rawX - x) > slop || abs(event.rawY - y) > slop
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    x = event.rawX; y = event.rawY; held = false; moved = false; view.isPressed = true
-                    view.postDelayed(hold, timeout)
-                }
-                MotionEvent.ACTION_MOVE -> if (outsideSlop || moved) {
-                    if (!held && !moved && event.eventTime - event.downTime >= timeout) arm()
-                    moved = true; view.isPressed = false
-                    if (held) preview(event) else view.removeCallbacks(hold)
-                }
-                MotionEvent.ACTION_UP -> {
-                    val longPress = held || (!moved && event.eventTime - event.downTime >= timeout)
-                    val from = item()
-                    val dragging = longPress && (moved || outsideSlop)
-                    val tap = !longPress && !moved && !outsideSlop
-                    val to = if (dragging) dropTarget(from, event.rawX, event.rawY)?.second else null
-                    finish()
-                    when {
-                        to != null -> move(from, to)
-                        longPress && !dragging -> view.performLongClick()
-                        tap -> view.performClick()
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> finish()
-            }
-            true
-        }
-
-        view.accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                if (neighbour(item(), -1) != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.move_earlier, "Move earlier"))
-                if (neighbour(item(), 1) != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.move_later, "Move later"))
-            }
-            override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
-                val offset = when (action) {
-                    R.id.move_earlier -> -1
-                    R.id.move_later -> 1
-                    else -> return super.performAccessibilityAction(host, action, args)
-                }
-                val from = item()
-                val to = neighbour(from, offset) ?: return false
-                move(from, to)
-                return true
-            }
-        }
     }
 
     private fun editPage(target: Int) {
