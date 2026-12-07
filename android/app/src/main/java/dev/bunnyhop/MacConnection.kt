@@ -26,9 +26,18 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 import javax.net.ssl.X509TrustManager
 
 class MacError(message: String, val status: Int) : IOException(message)
+
+/** What a failed request to the Mac means to the person holding the phone. The Mac's own errors carry its text. */
+fun errorText(error: Throwable): String = when (error) {
+    is MacError -> error.message
+    is SSLException -> "Couldn’t verify the Mac’s certificate. Check its address or scan a fresh pairing code."
+    is IOException -> "Mac unavailable. Check your local Wi-Fi and that your VPN allows local connections."
+    else -> error.message
+} ?: "Mac request failed"
 
 /** Compares the companion version a Mac reports with the oldest one this app's features need. */
 object MacVersion {

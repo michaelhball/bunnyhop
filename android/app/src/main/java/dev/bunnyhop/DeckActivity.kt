@@ -34,6 +34,8 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private const val REVOKED = "Disconnected by Mac. Pair again to reconnect."
+
 class DeckActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("DeckActivity", MODE_PRIVATE) }
     private val deckPrefs by lazy { layoutPreferences(mac?.fingerprint) }
@@ -1116,11 +1118,11 @@ class DeckActivity : Activity() {
                     return@execute
                 }
                 val failure = result.exceptionOrNull() ?: continue
-                error = if (failure is MacError && failure.status == 401) "This Mac has disconnected your phone. Pair again." else errorText(failure)
+                error = errorText(failure)
                 if (failure is MacError && failure.status == 401) {
                     ui.post {
                         if (mac === original && session == generation && visible) forgetRevokedMac()
-                        finished?.invoke("This Mac has disconnected your phone. Pair again.")
+                        finished?.invoke(REVOKED)
                     }
                     return@execute
                 }
@@ -1132,7 +1134,7 @@ class DeckActivity : Activity() {
     private fun forgetRevokedMac() {
         prefs.edit().remove("pairedMac").apply()
         useConnection(null)
-        notice("Disconnected by Mac. Pair again to reconnect.")
+        notice(REVOKED)
     }
 
     private fun discardPending() {
@@ -1223,13 +1225,7 @@ class DeckActivity : Activity() {
                         forgetRevokedMac()
                     } else {
                         controls(false)
-                        val detail = when (it) {
-                            is javax.net.ssl.SSLException -> "Couldn’t verify the Mac at its saved address. Looking for your paired Mac…"
-                            is MacError -> errorText(it)
-                            is java.io.IOException -> "Mac unavailable. Check that both devices are on the same Wi-Fi and your VPN allows local access."
-                            else -> errorText(it)
-                        }
-                        offlineNotice(detail)
+                        offlineNotice(errorText(it))
                         findMac(connection)
                     }
                 }
@@ -1237,12 +1233,6 @@ class DeckActivity : Activity() {
                 schedule(if (result.isSuccess && (deck.live(page) || visibleRoutes.isNotEmpty())) 350 else 1500)
             }
         }
-    }
-    private fun errorText(error: Throwable) = when (error) {
-        is MacError -> error.message ?: "Mac request failed"
-        is javax.net.ssl.SSLException -> "Mac identity could not be verified. Scan the Mac’s QR code again."
-        is java.io.IOException -> "Mac unavailable · check the local network and VPN local access."
-        else -> error.message ?: "Mac request failed"
     }
     private fun render(data: JSONObject) {
         networkChanged = false
