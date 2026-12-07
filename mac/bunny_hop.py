@@ -3,26 +3,26 @@
 import json
 import plistlib
 import re
-import subprocess
 import time
 import unicodedata
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Lock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if __package__:
     from . import (claude_activity, codex_activity, commands, conversations, opencode, slack_targets,
                    terminal_activity, tmux)
     from .dictation import Dictation
-    from .iterm_focus import ItermFocus, MissingTarget, ScriptWorker, SessionStatus
+    from .iterm_focus import MissingTarget, ScriptWorker
+    from .iterm_tabs import ItermTabs
     from .target_names import TargetNames
 else:
     import claude_activity, codex_activity, commands, conversations, opencode, slack_targets, terminal_activity, tmux
     from dictation import Dictation
-    from iterm_focus import ItermFocus, MissingTarget, ScriptWorker, SessionStatus
+    from iterm_focus import MissingTarget, ScriptWorker
+    from iterm_tabs import ItermTabs
     from target_names import TargetNames
 
-ITERM_SCRIPT = str(Path(__file__).with_name("iterm.js"))
 # A browser tab or window button: its kind, the browser process it was pinned in, and the tab or window.
 BROWSER_ITEM = re.compile(r"(tab|browser)_([0-9]+_[0-9.]+)_([0-9A-Za-z.-]+)")
 SESSION_ID = re.compile(conversations.UUID)
@@ -70,13 +70,7 @@ class Deck:
         self.live_windows = []
         self.live_windows_at = 0
         self.action_lock = Lock()
-        self.tabs = None
-        self.tabs_read_at = 0
-        self.reading_tabs = Lock()
-        self.focus = ItermFocus(ITERM_SCRIPT)
-        # Listing tabs has its own worker, so a listing never delays a tap.
-        self.tab_reader = ScriptWorker(ITERM_SCRIPT)
-        self.session_status = SessionStatus(ITERM_SCRIPT)
+        self.iterm = ItermTabs(self.names)
         self.mac_apps = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
         self.focus_observer = ScriptWorker(Path(__file__).with_name("mac_apps.js"))
         self.claude = claude_activity.ClaudeActivity()
@@ -157,80 +151,7 @@ class Deck:
                 elif not live and (name := self.names.name("window:" + route[len("/tmux/"):])):
                     raise MissingTarget(f"No tmux window called “{name[1]}” is open in the session “{name[0]}”.")
             session = self.current_session(session, windows)
-        return path, self.current_tab(source), session
-
-    def discover_tabs(self, clients=None):
-        rows = self.tab_reader.call({"op": "tabs"}, timeout=10)["tabs"]
-        if clients is None:
-            try:
-                clients = tmux.clients(include_session_name=True)
-            except ValueError:
-                clients = {}
-        named = clients
-        if any(not client.session_name for client in clients.values()):
-            try:
-                # Passed-in clients may lack session names, which identify a tab that shows tmux after a restart.
-                named = tmux.clients(include_session_name=True)
-            except ValueError:
-                named = {}
-        items, names = [], {}
-        for tab in rows:
-            client = clients.get(tab["tty"])
-            tab["client"] = client.identity if client else None
-            item = {"id": tab["id"], "name": tab["name"], "location": tab["location"], "tmux": client is not None}
-            if client and client.session_name:
-                item["sessionName"] = client.session_name
-            if client and tmux.SESSION_KEY.fullmatch(client.session_key):
-                item["sessionKey"] = client.session_key
-            items.append(item)
-            # A tab is known by the tmux session it shows, or else by a title the person gave it.
-            shown = named.get(tab["tty"])
-            if shown and shown.session_name:
-                tab["tabName"] = ("tmux", shown.session_name)
-            elif tab.get("title"):
-                tab["tabName"] = ("title", tab["title"])
-            if "tabName" in tab:
-                names["tab:" + tab["id"].lower()] = tab["tabName"]
-        self.names.remember(names)
-        self.tabs = {tab["id"]: tab for tab in rows}
-        self.tabs_read_at = time.monotonic()
-        return {"tabs": items}
-
-    def current_tab(self, tab_id, discover=True):
-        """Return the live iTerm tab ID for a tab button or a page's tmux tab: its own tab while that exists,
-        otherwise the one tab that shows the same tmux session or has the same title. Keep the ID when nothing
-        matches, so the usual notice explains."""
-        if not tab_id:
-            return tab_id
-        name = None
-        for attempt in range(2):
-            live = {key.lower(): key for key in self.tabs or {}}
-            if tab_id.lower() in live:
-                return live[tab_id.lower()]
-            name = name or self.names.name("tab:" + tab_id.lower())
-            if not name:
-                return tab_id
-            found = [key for key, tab in (self.tabs or {}).items() if tab.get("tabName") == name]
-            if len(found) == 1:
-                return found[0]
-            # The tab list may predate the restart. Read it again, at most every 15 seconds.
-            if attempt or not discover or time.monotonic() - self.tabs_read_at < 15 or self.reading_tabs.locked():
-                return tab_id
-            try:
-                with self.reading_tabs:
-                    self.discover_tabs()
-            except (OSError, ValueError, subprocess.SubprocessError):
-                return tab_id
-        return tab_id
-
-    def former_tabs(self, tab_id):
-        """Return the uppercase IDs of tabs remembered from before a restart that lead to this live tab now."""
-        tab = (self.tabs or {}).get(tab_id)
-        if not tab or "tabName" not in tab:
-            return []
-        live = {key.lower() for key in self.tabs}
-        return [key[len("tab:"):].upper() for key, name in self.names.keys("tab:").items()
-                if name == tab["tabName"] and key[len("tab:"):] not in live]
+        return path, self.iterm.current(source), session
 
     def session_client(self, clients, session, source):
         attached = {tty: client for tty, client in clients.items() if tmux.SESSION_KEY.fullmatch(client.session_key)
@@ -239,43 +160,9 @@ class Deck:
             raise tmux.ChooseTmuxClient("Attach a client to this tmux session, or choose another session.")
         if len(attached) == 1:
             return next(iter(attached))
-        if source:
-            if self.tabs is None:
-                self.discover_tabs(clients)
-            tab = self.tabs.get(source)
-            client = attached.get(tab["tty"]) if tab else None
-            if client and client.identity == tab["client"]:
-                return tab["tty"]
+        if source and (tty := self.iterm.client_tty(source, attached, clients)):
+            return tty
         raise tmux.ChooseTmuxClient("Multiple tmux clients are attached. Choose the iTerm tab for this session.")
-
-    def iterm_source(self, tty, clients):
-        identity = clients[tty].identity
-        def match():
-            return next((tab["id"] for tab in (self.tabs or {}).values()
-                         if tab["tty"] == tty and tab["client"] == identity), None)
-
-        source = match()
-        if not source:
-            self.discover_tabs(clients)
-            source = match()
-        if not source:
-            raise ValueError("No matching iTerm tab. Choose the tab running this tmux session.")
-        return source
-
-    def focus_tab(self, source):
-        if not SESSION_ID.fullmatch(source):
-            raise ValueError("Invalid iTerm session")
-        source = self.current_tab(source)
-        tab = (self.tabs or {}).get(source)
-        try:
-            return self.focus.select(source, tab or {})
-        except MissingTarget:
-            name = self.names.name("tab:" + source.lower())
-            if name and name[0] == "tmux":
-                raise MissingTarget(f"No iTerm tab shows the tmux session “{name[1]}”.") from None
-            if name:
-                raise MissingTarget(f"No iTerm tab has the title “{name[1]}”.") from None
-            raise
 
     def foreground(self, details):
         try:
@@ -330,7 +217,7 @@ class Deck:
                                           for row in window_rows])
             # A page's tmux session and tab may date from before a restart. The page learns the ones that show it now.
             requested = source
-            session, source = self.current_session(session, live), self.current_tab(source)
+            session, source = self.current_session(session, live), self.iterm.current(source)
             if source and source != requested:
                 response["sourceTab"] = source
             if tty_in_focus:
@@ -369,7 +256,7 @@ class Deck:
             result.append(route)
             result += former.get(route, [])
             if route.startswith("/tab/"):
-                result += ["/tab/" + tab for tab in self.former_tabs(route[len("/tab/"):])]
+                result += ["/tab/" + tab for tab in self.iterm.former(route[len("/tab/"):])]
         return result
 
     def read_windows(self, rows, active, sessions):
@@ -408,46 +295,29 @@ class Deck:
     def tab_activity(self, ids):
         """Return the status of each requested iTerm tab, by lowercase tab ID: the coding agent's status, or busy
         while another program runs."""
-        tabs = {key.lower(): tab for key, tab in (self.tabs or {}).items()}
-        sessions = {key.lower(): key for key in self.tabs or {}}
-        # A tab button pinned before a restart reports the tab that has its tmux session or title now.
-        current = {i: self.current_tab(i, discover=False).lower() for i in ids}
-        now = time.monotonic()
-        stale = now - self.tabs_read_at > (15 if any(i not in tabs for i in current.values()) else 60)
-        if stale and not self.reading_tabs.locked():
-            # Reading iTerm takes a moment, so pinned tabs learn their terminals in the background.
-            self.tabs_read_at = now
-            Thread(target=self.read_tabs, daemon=True).start()
-        ttys = {tabs[i]["tty"]: i for i in set(current.values()) if i in tabs}
-        claude = self.claude.by_terminal(ttys)
-        programs = self.programs.snapshot(ttys)
+        shown = self.iterm.shown(ids)
+        tabs = {tab["tty"]: (key, tab) for key, tab in shown.values()}
+        claude = self.claude.by_terminal(tabs)
+        programs = self.programs.snapshot(tabs)
         # Claude Code and Codex report their status to iTerm. iTerm keeps a status after the agent quits, so it
         # counts only while the agent runs in front.
         agents = {tty for tty, program in programs.items() if program in ("claude", "codex")}
-        reported = self.session_status.snapshot({sessions[ttys[tty]]: (tabs[ttys[tty]].get("windowId"),
-                                                                      tabs[ttys[tty]].get("tabIndex"))
-                                                 for tty in agents})
+        reported = self.iterm.session_status.snapshot({tabs[tty][0]: (tabs[tty][1].get("windowId"),
+                                                                       tabs[tty][1].get("tabIndex"))
+                                                       for tty in agents})
         activity = {}
-        for tty, key in ttys.items():
-            program, session = programs.get(tty), sessions[key]
-            if tty in agents and session in reported:
-                activity[key] = {"status": reported[session], "agent": program}
+        for tty, (key, tab) in tabs.items():
+            program = programs.get(tty)
+            if tty in agents and key in reported:
+                activity[key] = {"status": reported[key], "agent": program}
             elif tty in claude:
                 activity[key] = {"status": claude[tty], "agent": "claude"}
             elif program == "opencode":
                 # OpenCode names its session in the terminal title, which iTerm reports as the tab's name.
-                activity[key] = {"status": self.opencode.by_title(tabs[key].get("name", "")) or "idle",
-                                 "agent": "opencode"}
+                activity[key] = {"status": self.opencode.by_title(tab.get("name", "")) or "idle", "agent": "opencode"}
             elif program and program not in terminal_activity.OWN_STATUS:
                 activity[key] = {"status": "busy", "agent": "program", "program": program}
-        return {requested: activity[live] for requested, live in current.items() if live in activity}
-
-    def read_tabs(self):
-        with self.reading_tabs:
-            try:
-                self.discover_tabs()
-            except (OSError, ValueError, subprocess.SubprocessError):
-                pass  # iTerm is closed or slow. Tab buttons show no status until the next read.
+        return {requested: activity[key] for requested, (key, _) in shown.items() if key in activity}
 
     def mac_target(self, path, listing=False):
         parts = path.split("/")
@@ -566,7 +436,7 @@ class Deck:
             bundle, prefix = conversations.ROUTES[parts[2]]
             self.mac_apps.call({"op": "chat", "app": bundle, "url": prefix + parts[3]})
         elif path.startswith("/tab/"):
-            self.focus_tab(path[5:])
+            self.iterm.select(path[5:])
         elif path.startswith("/apps/"):
             self.mac_target(path)
         else:
@@ -576,8 +446,8 @@ class Deck:
         """Show a tmux window in the terminal tab of the client that shows its session."""
         client, clients = self.window_client(target, source, session, server)
         if source or self.terminal == "iTerm":
-            source = self.iterm_source(client, clients)
-        if source and self.focus_tab(source) != client:
+            source = self.iterm.source(client, clients)
+        if source and self.iterm.select(source) != client:
             raise ValueError("The chosen terminal changed. Choose a tmux client again.")
         tmux.change_session_window(target, session, clients[client].identity)
         if not source:
@@ -698,7 +568,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/chats/clipboard":
                 self.reply(200, conversations.chat_target(commands.run("pbpaste")))
             elif self.path == "/tabs":
-                self.reply(200, self.server.deck.discover_tabs())
+                self.reply(200, self.server.deck.iterm.discover())
             else:
                 self.reply(404, {"error": "Unknown route"})
         except MissingTarget as exc:

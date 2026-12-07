@@ -158,9 +158,9 @@ class StandIn:
         self.lock = threading.Lock()
         self.deck = bunny_hop.Deck(terminal)
         deck = self.deck
-        deck.focus = SimpleNamespace(select=self.select_tab, close=lambda: None)
-        deck.tab_reader = SimpleNamespace(call=lambda request, timeout=None: {"tabs": [dict(t) for t in self.tabs]},
-                                          close=lambda: None)
+        deck.iterm.focus = SimpleNamespace(select=self.select_tab, close=lambda: None)
+        deck.iterm.reader = SimpleNamespace(call=lambda request, timeout=None: {"tabs": [dict(t) for t in self.tabs]},
+                                            close=lambda: None)
         deck.mac_apps = SimpleNamespace(call=self.mac_app, try_call=self.mac_app, close=lambda: None)
         deck.focus_observer = SimpleNamespace(call=self.front, close=lambda: None)
         deck.claude.snapshot = lambda terminals: {
@@ -169,7 +169,7 @@ class StandIn:
         deck.claude.by_terminal = lambda ttys: {}
         deck.claude.by_session = lambda: {}
         deck.programs.snapshot = lambda ttys: {tty: self.programs[tty] for tty in ttys if tty in self.programs}
-        deck.session_status.snapshot = lambda places: {}
+        deck.iterm.session_status.snapshot = lambda places: {}
         deck.codex.snapshot = lambda wanted: {k: v for k, v in self.chats.items() if wanted is None or k in wanted}
         deck.claude_code_activity = lambda wanted: {k: v for k, v in self.sessions.items() if wanted is None or k in wanted}
         deck.opencode = SimpleNamespace(by_session=lambda wanted: {k: v for k, v in self.opencode.items()

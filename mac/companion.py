@@ -286,8 +286,7 @@ def main():
             server.shutdown()
             deck.names.close()
             deck.dictation.close()
-            deck.focus.close()
-            deck.tab_reader.close()
+            deck.iterm.close()
             deck.mac_apps.close()
             deck.focus_observer.close()
 

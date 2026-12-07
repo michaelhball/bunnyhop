@@ -94,8 +94,8 @@ class FollowRestartTest(unittest.TestCase):
         old_tab, new_tab = "AAAAAAAA-0000-0000-0000-000000000001", "BBBBBBBB-0000-0000-0000-000000000001"
         self.deck.remember_windows([tmux.LiveWindow("10-100", "$1:@1", "0", "work", "editor")])
         self.deck.names.remember({"tab:" + old_tab.lower(): ("tmux", "work")})
-        self.deck.tabs = {new_tab: {"id": new_tab, "tty": "/dev/ttys011", "tabName": ("tmux", "work")}}
-        self.deck.tabs_read_at = time.monotonic()
+        self.deck.iterm.tabs = {new_tab: {"id": new_tab, "tty": "/dev/ttys011", "tabName": ("tmux", "work")}}
+        self.deck.iterm.read_at = time.monotonic()
         rows = ("client\t/dev/ttys011\t$4:@7\t1/1\t20-200\n"
                 "window\t$4:@7\twork\t0\teditor\tzsh\t20-200\t%1=/dev/ttys011\t")
         with patch.object(commands, "run", return_value=rows), patch.object(self.deck.claude, "snapshot", return_value={}):
@@ -113,22 +113,22 @@ class FollowRestartTest(unittest.TestCase):
         new_tabs = [{**old_tabs[1], "id": "BBBBBBBB-0000-0000-0000-000000000002", "tty": "/dev/ttys012"},
                     {**old_tabs[0], "id": "BBBBBBBB-0000-0000-0000-000000000001", "tty": "/dev/ttys011"}]
         work = "/dev/ttys001\t$1:@1\t1/1\t10-100\twork"
-        with patch.object(self.deck.tab_reader, "call", return_value={"tabs": old_tabs}), \
+        with patch.object(self.deck.iterm.reader, "call", return_value={"tabs": old_tabs}), \
              patch.object(commands, "run", return_value=work):
-            self.deck.discover_tabs()
-        with patch.object(self.deck.tab_reader, "call", return_value={"tabs": new_tabs}), \
+            self.deck.iterm.discover()
+        with patch.object(self.deck.iterm.reader, "call", return_value={"tabs": new_tabs}), \
              patch.object(commands, "run", return_value=work.replace("ttys001", "ttys011")):
-            self.deck.discover_tabs()
+            self.deck.iterm.discover()
         old, new = old_tabs[0]["id"], new_tabs[1]["id"]
-        self.assertEqual(self.deck.current_tab(old), new)
-        self.assertEqual(self.deck.current_tab(old.lower()), new)
-        self.assertEqual(self.deck.current_tab(old_tabs[1]["id"]), new_tabs[0]["id"])
+        self.assertEqual(self.deck.iterm.current(old), new)
+        self.assertEqual(self.deck.iterm.current(old.lower()), new)
+        self.assertEqual(self.deck.iterm.current(old_tabs[1]["id"]), new_tabs[0]["id"])
         # A tab with neither a tmux session nor its own title keeps its old ID, so the usual notice explains.
-        self.assertEqual(self.deck.current_tab(old_tabs[2]["id"], discover=False), old_tabs[2]["id"])
+        self.assertEqual(self.deck.iterm.current(old_tabs[2]["id"], discover=False), old_tabs[2]["id"])
         self.assertEqual(self.deck.with_former_routes(["/tab/" + new], []), ["/tab/" + new, "/tab/" + old])
         with patch.object(self.deck.programs, "snapshot", return_value={"/dev/ttys011": "python3"}), \
              patch.object(self.deck.claude, "by_terminal", return_value={}), \
-             patch.object(self.deck.session_status, "snapshot", return_value={}):
+             patch.object(self.deck.iterm.session_status, "snapshot", return_value={}):
             activity = self.deck.tab_activity([old.lower(), new.lower()])
         busy = {"status": "busy", "agent": "program", "program": "python3"}
         self.assertEqual(activity, {old.lower(): busy, new.lower(): busy})

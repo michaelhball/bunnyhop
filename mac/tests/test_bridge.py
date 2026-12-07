@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from mac import bunny_hop as bridge
-from mac import commands, tmux
+from mac import commands, iterm_tabs, tmux
 from mac import companion
 
 
@@ -163,8 +163,8 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual([(w["name"], w.get("agentStatus"), w.get("agent")) for w in windows],
                          [("api", "busy", "opencode"), ("new", "idle", "opencode"), ("sh", "busy", "opencode")])
         tab = "ABCDEFAB-0123-4567-89AB-CDEF12345678"
-        deck.tabs = {tab: {"tty": "/dev/ttys1", "name": "OC | Fix login (opencode)"}}
-        deck.tabs_read_at = bridge.time.monotonic()
+        deck.iterm.tabs = {tab: {"tty": "/dev/ttys1", "name": "OC | Fix login (opencode)"}}
+        deck.iterm.read_at = bridge.time.monotonic()
         with patch.object(deck.claude, "by_terminal", return_value={}), \
              patch.object(deck.programs, "snapshot", return_value={"/dev/ttys1": "opencode"}), \
              patch.object(deck.opencode, "by_title", return_value="waiting") as by_title:
@@ -230,7 +230,7 @@ class BridgeTest(unittest.TestCase):
             {"id": "c", "tty": "/dev/c", "name": "notes", "location": "Window 3 · Tab 1"},
         ]
         run.return_value = f"/dev/b\t$2:@2\t2/2\t41-100\t{names[1]}\n/dev/a\t$1:@1\t1/1\t41-100\t{names[0]}"
-        with patch.object(self.server.deck.tab_reader, "call", return_value={"tabs": rows}) as reader:
+        with patch.object(self.server.deck.iterm.reader, "call", return_value={"tabs": rows}) as reader:
             status, response = self.send("GET", "/tabs")
         reader.assert_called_once_with({"op": "tabs"}, timeout=10)
         self.assertEqual(status, 200)
@@ -268,7 +268,7 @@ class BridgeTest(unittest.TestCase):
     @patch.object(commands, "run")
     def test_a_page_shows_only_its_own_sessions_windows(self, run):
         deck = self.server.deck
-        deck.tabs = {"chosen": {"tty": "/dev/test", "client": "42/7"}}
+        deck.iterm.tabs = {"chosen": {"tty": "/dev/test", "client": "42/7"}}
         run.return_value = ("client\t/dev/test\t$1:@1\t42/7\t41-100\n"
                             "window\t$1:@1\ts1\t0\tOne\tshell\t41-100\t%1=/dev/tty1\n"
                             "window\t$2:@2\ts2\t0\tTwo\tshell\t41-100\t%3=/dev/tty3")
@@ -304,11 +304,11 @@ class BridgeTest(unittest.TestCase):
         deck = self.server.deck
         claude_tab, program_tab, idle_tab, new_tab, codex_tab, quiet_codex_tab, reported_claude_tab = (
             f"{n}BCDEFAB-0123-4567-89AB-CDEF12345678" for n in "ABCDEF0")
-        deck.tabs = {claude_tab: {"id": claude_tab, "tty": "/dev/ttys1"}, program_tab: {"id": program_tab, "tty": "/dev/ttys2"},
+        deck.iterm.tabs = {claude_tab: {"id": claude_tab, "tty": "/dev/ttys1"}, program_tab: {"id": program_tab, "tty": "/dev/ttys2"},
                      idle_tab: {"id": idle_tab, "tty": "/dev/ttys3"}, codex_tab: {"id": codex_tab, "tty": "/dev/ttys5"},
                      quiet_codex_tab: {"id": quiet_codex_tab, "tty": "/dev/ttys6"},
                      reported_claude_tab: {"id": reported_claude_tab, "tty": "/dev/ttys7"}}
-        deck.tabs_read_at = bridge.time.monotonic()
+        deck.iterm.read_at = bridge.time.monotonic()
         def only(found):
             def read(keys):
                 keys = set(keys)
@@ -321,8 +321,8 @@ class BridgeTest(unittest.TestCase):
         with patch.object(deck, "state", side_effect=lambda *args: {"windows": []}), \
              patch.object(deck.claude, "by_terminal", side_effect=only({"/dev/ttys1": "waiting", "/dev/ttys7": "busy"})) as claude, \
              patch.object(deck.programs, "snapshot", side_effect=only(programs_found)) as programs, \
-             patch.object(deck.session_status, "snapshot", side_effect=only(iterm)) as reported, \
-             patch.object(bridge, "Thread") as reader:
+             patch.object(deck.iterm.session_status, "snapshot", side_effect=only(iterm)) as reported, \
+             patch.object(iterm_tabs, "Thread") as reader:
             self.assertNotIn("tabActivity", self.send("GET", "/state")[1])
             self.assertEqual(self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": "invalid"})[0], 400)
             reader.assert_not_called()
@@ -340,10 +340,10 @@ class BridgeTest(unittest.TestCase):
             # An unknown tab triggers at most one iTerm read every 15 seconds.
             self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
             reader.assert_not_called()
-            deck.tabs_read_at -= 16
+            deck.iterm.read_at -= 16
             self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
             self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
-            reader.assert_called_once_with(target=deck.read_tabs, daemon=True)
+            reader.assert_called_once_with(target=deck.iterm.read_quietly, daemon=True)
 
     @patch.object(commands, "run")
     def test_pinned_tmux_window_rejects_recycled_ids_after_restart(self, run):
@@ -359,7 +359,7 @@ class BridgeTest(unittest.TestCase):
                             "window\t$2:@2\tHome\t0\tSame\tsh\t41-100\t%2=/dev/p2\n"
                             "window\t$3:@3\tDetached\t0\tOther\tsh\t41-100\t%3=/dev/p3")
         deck = self.server.deck
-        deck.tabs = {"old": {"tty": "/dev/b", "client": "22/2"}}
+        deck.iterm.tabs = {"old": {"tty": "/dev/b", "client": "22/2"}}
         with patch.object(deck.claude, "snapshot", return_value={("41-100","%2"): "busy"}) as snapshot:
             for key, target in [("41-100/$1", "$1:@1"), ("41-100/$2", "$2:@2"), ("auto", None), ("99-999/$1", None)]:
                 status = deck.state("old" if key != "auto" else None, key)
@@ -374,7 +374,7 @@ class BridgeTest(unittest.TestCase):
     def test_ambiguous_clients_require_a_matching_tab_and_actions_reject_another_session(self):
         deck = self.server.deck
         clients = {t: tmux.TmuxClient("$1:@1", t + "/1", "41-100") for t in ("a", "b")}
-        deck.tabs = {"second": {"tty": "b", "client": "b/1"}}
+        deck.iterm.tabs = {"second": {"tty": "b", "client": "b/1"}}
         self.assertEqual(deck.session_client(clients, "41-100/$1", "second"), "b")
         for source in (None, "closed"):
             with self.assertRaises(tmux.ChooseTmuxClient):
@@ -389,9 +389,9 @@ class BridgeTest(unittest.TestCase):
     @patch.object(commands, "run")
     def test_single_iterm_client_finds_host_tab_without_setup(self, run):
         deck = bridge.Deck("iTerm")
-        deck.tabs = {"asession": {"id": "asession", "tty": "/dev/test", "client": "42/7"}}
+        deck.iterm.tabs = {"asession": {"id": "asession", "tty": "/dev/test", "client": "42/7"}}
         run.side_effect = ["41-100\n$1:@2\n/dev/test\t$1:@1\t42/7\t41-100", "ok:Two"]
-        with patch.object(deck, "focus_tab", return_value="/dev/test") as focus:
+        with patch.object(deck.iterm, "select", return_value="/dev/test") as focus:
             deck.action("/tmux/41-100/$1:@2", None, "41-100/$1")
         focus.assert_called_once_with("asession")
         self.assertEqual(run.call_args.args[:3], ("tmux", "if-shell", "-F"))
