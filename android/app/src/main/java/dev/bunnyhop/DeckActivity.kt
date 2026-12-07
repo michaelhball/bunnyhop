@@ -101,7 +101,7 @@ class DeckActivity : Activity() {
     private var sessionStates: JSONObject? = null
     private var tabStates: JSONObject? = null
     private var openCodeStates: JSONObject? = null
-    private lateinit var dictate: Button
+    private lateinit var dictation: Dictation
     private var columns = 1
 
     private fun layoutPreferences(fingerprint: String?): SharedPreferences {
@@ -209,9 +209,10 @@ class DeckActivity : Activity() {
                 layoutPageTiles()
             }
         }
-        dictate = button("Dictate", wine, ::dictateClick)
-        configureDictate()
-        root.addView(dictate, params(-1, dp(60)))
+        dictation = Dictation(this, prefs, { connected }, { route, finished -> action(route, finished = finished) },
+            { route -> mac?.let { connection -> commands.execute { runCatching { connection.request(route, true) } } } },
+            { problem -> if (visible) { actionNotice = problem; notice(problem) } })
+        root.addView(dictation.button, params(-1, dp(60)))
         showPage(deckPrefs.getInt("currentPage", 0))
         controls(false)
         localNetwork.start()
@@ -268,7 +269,7 @@ class DeckActivity : Activity() {
         refreshFirstApps = null
         guideBody.removeAllViews()
         val intro = next == Guide.PAIR || next == Guide.MAKE
-        for (view in listOf(setup, navScroll, surface, dictate)) view.visibility = if (intro) View.GONE else View.VISIBLE
+        for (view in listOf(setup, navScroll, surface, dictation.button)) view.visibility = if (intro) View.GONE else View.VISIBLE
         brandIcon.visibility = if (intro) View.VISIBLE else View.GONE
         if (next == Guide.TRY) {
             guide.removeView(guideBody); pageContent.addView(guideBody, 0, params())
@@ -643,98 +644,9 @@ class DeckActivity : Activity() {
             }
         }
     }
-    private var recording: String? = null
-    private val holdToDictate get() = prefs.getBoolean("holdToDictate", false)
-    private val sendDictation get() = prefs.getBoolean("sendDictation", false)
-    private val keepRecording = object : Runnable {
-        override fun run() {
-            val token = recording ?: return
-            action("/mic/$token/keep", finished = { problem ->
-                if (token == recording) {
-                    if (problem == null) ui.postDelayed(this, 3500)
-                    else { clearRecording(); actionNotice = problem; notice(problem) }
-                }
-            })
-        }
-    }
-    private fun updateDictate() {
-        dictate.text = when {
-            recording != null -> if (holdToDictate) "Release to finish" else "Finish dictation"
-            holdToDictate -> "Hold to dictate"
-            else -> "Dictate"
-        }
-        dictate.contentDescription = if (recording != null) "Finish Mac dictation" else
-            if (holdToDictate) "Hold to dictate · record on the Mac" else "Dictate · toggle the Mac microphone"
-    }
-    private fun clearRecording() {
-        ui.removeCallbacks(keepRecording)
-        recording = null
-        updateDictate()
-    }
-    private fun startDictation() {
-        if (!connected || recording != null) return
-        val token = java.util.UUID.randomUUID().toString()
-        recording = token; updateDictate()
-        val verb = if (sendDictation) "start-send" else "start"
-        action("/mic/$token/$verb", finished = { failure ->
-            if (recording == token) {
-                if (failure == null) ui.postDelayed(keepRecording, 3500)
-                else clearRecording()
-            }
-            if (failure != null && visible) { actionNotice = failure; notice(failure) }
-        })
-    }
-    private fun finishDictation(submit: Boolean) {
-        val token = recording ?: return
-        clearRecording()
-        action("/mic/$token/" + if (submit) "finish" else "stop")
-    }
-    private fun abandonDictation() {
-        val token = recording ?: return
-        clearRecording()
-        val connection = mac ?: return
-        commands.execute { runCatching { connection.request("/mic/$token/stop", true) } }
-    }
-    private fun dictateClick() {
-        if (recording != null) finishDictation(true) else startDictation()
-    }
-    @Suppress("ClickableViewAccessibility")
-    private fun configureDictate() {
-        updateDictate()
-        dictate.setOnTouchListener { view, event ->
-            if (!holdToDictate) return@setOnTouchListener false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { view.isPressed = true; startDictation() }
-                MotionEvent.ACTION_UP -> {
-                    view.isPressed = false
-                    finishDictation(event.x >= 0 && event.y >= 0 && event.x < view.width && event.y < view.height)
-                }
-                MotionEvent.ACTION_CANCEL -> { view.isPressed = false; finishDictation(false) }
-            }
-            true
-        }
-    }
     private fun openSettings() {
         val body = column().apply { setPadding(dp(22), dp(12), dp(22), dp(8)) }
-        body.addView(label("Dictation", 16, muted))
-        val modes = RadioGroup(this)
-        for ((title, hold) in listOf("Tap to start and finish" to false, "Hold to dictate" to true)) {
-            val choice = RadioButton(this).apply {
-                id = View.generateViewId(); text = title
-                setOnClickListener {
-                    if (hold != holdToDictate) abandonDictation()
-                    prefs.edit().putBoolean("holdToDictate", hold).apply(); updateDictate()
-                }
-            }
-            modes.addView(choice)
-            if (hold == holdToDictate) modes.check(choice.id)
-        }
-        body.addView(modes)
-        body.addView(Switch(this).apply {
-            text = "Press Return after dictation"; minHeight = dp(48); isChecked = sendDictation
-            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("sendDictation", checked).apply() }
-        })
-        body.addView(label("Uses Superwhisper’s Send shortcut on your Mac.", 14, muted))
+        dictation.addSettings(body)
         body.addView(label("Display", 16, muted).apply { setPadding(0, dp(18), 0, dp(6)) })
         body.addView(Switch(this).apply {
             text = "Keep screen on while bunnyhop is open"
@@ -1131,7 +1043,7 @@ class DeckActivity : Activity() {
     private fun useConnection(connection: MacConnection?, state: JSONObject? = null) {
         discovery.stop(); discoverAfter = 0
         if (connection?.fingerprint != mac?.fingerprint) { missedHop = false; networkChanged = false }
-        abandonDictation()
+        dictation.abandon()
         generation++; discardPending()
         if (connection != null && layoutPreferences(connection.fingerprint) !== deckPrefs) {
             // Drop views, editors and callbacks tied to the old Mac together.
@@ -1399,7 +1311,7 @@ class DeckActivity : Activity() {
         if (!enabled) { focusRoutes = emptyList(); updateFocus() }
         val changed = connected != enabled
         if (!enabled && connected) {
-            abandonDictation()
+            dictation.abandon()
             previous = ""
             pinState = emptyMap()
             chatStates = null
@@ -1417,7 +1329,7 @@ class DeckActivity : Activity() {
             indicator.tooltipText = description
             indicator.background = background(if (enabled) Color.rgb(106, 216, 152) else muted, 5)
         }
-        dictate.isEnabled = enabled; dictate.alpha = if (enabled) 1f else .45f
+        dictation.setEnabled(enabled)
         windowTiles.values.forEach { it.alpha = if (enabled) 1f else .65f }
         pinTiles.forEach { it.alpha = if (enabled) 1f else .65f }
         updateGuide(reloadApps = changed)
@@ -1435,7 +1347,7 @@ class DeckActivity : Activity() {
     override fun onPause() {
         visible = false
         generation++
-        abandonDictation()
+        dictation.abandon()
         controls(false)
         discovery.stop()
         discardPending()
