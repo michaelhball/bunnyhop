@@ -11,12 +11,13 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from android.tests.lan_smoke import APK, EmulatorLANServer, current_tree, install_saved_layout, present_invite
 from android.tests.scanner_smoke import DECK, PACKAGE, adb, tap, wait_for_text
 from mac import companion
 from mac.iterm_focus import ScriptWorker
+from mac.tests.stand_in import Client, StandIn, Window
 
 SERVER = "42-100"
 SESSION = SERVER + "/$0"
@@ -46,21 +47,32 @@ CHATS = [
 CODEX_STATES = {CHATS[0]["id"]: "busy"}
 
 
-def tmux_windows():
-    rows = []
-    for index, (name, command, status) in enumerate(TMUX):
-        target = f"$0:@{index}"
-        row = dict(target=target, pinRoute=f"/tmux/{SERVER}/{target}", name=name,
-                   detail=f"atlas · window {index} · {command}", active=index == 0)
-        if status:
-            row.update(agentStatus=status, agent="claude")
-        rows.append(row)
-    return rows
+class ListingMac(StandIn):
+    """The stand-in Mac with the sample tmux windows, apps, Brave windows, and chats that the screenshots show."""
+
+    def __init__(self, icons):
+        super().__init__("iTerm")
+        self.icons = icons
+        self.tmux.server = SERVER
+        self.tmux.sessions = {"$0": "atlas"}
+        self.tmux.windows = [Window("$0", f"@{index}", index, name, command=command, tty=f"/dev/ttys{300 + index}")
+                             for index, (name, command, _) in enumerate(TMUX)]
+        self.tmux.clients = [Client("/dev/ttys200", "$0", "@0", "200/1")]
+        self.window_status.update({f"@{index}": status for index, (_, _, status) in enumerate(TMUX) if status})
+        self.apps = [dict(id=app, name=name, running=True) for app, name in APPS.items()]
+        brave = next(app for app in self.apps if app["id"] == BRAVE)
+        brave["windows"] = [dict(id=window, name=title) for window, title, _ in BRAVE_WINDOWS]
+        self.chats.update(CODEX_STATES)
+
+    def mac_app(self, request, timeout=None):
+        if request.get("op") == "icon":
+            return self.icons[request["app"]]
+        return super().mac_app(request, timeout)
 
 
-def pages(rows):
+def pages():
     def tmux(index):
-        return dict(label=rows[index]["name"], kind="tmux window", route=rows[index]["pinRoute"])
+        return dict(label=TMUX[index][0], kind="tmux window", route=f"/tmux/{SERVER}/$0:@{index}")
 
     def brave(index):
         window, _, label = BRAVE_WINDOWS[index]
@@ -96,14 +108,6 @@ def mac_icons():
         return {app: worker.call({"op": "icon", "app": app}) for app in APPS}
     finally:
         worker.close()
-
-
-def mac_target(path, listing=False):
-    if path == "/apps":
-        return {"items": [dict(id=app, name=name, running=True) for app, name in APPS.items()]}
-    if path == "/apps/" + BRAVE:
-        return {"items": [dict(id=window, name=title) for window, title, _ in BRAVE_WINDOWS]}
-    return {"items": []}
 
 
 def showing(label):
@@ -185,23 +189,12 @@ def run():
                     "network --es wifi show --es level 4 --es fully true", "network --es mobile hide",
                     "notifications --es visible false"]:
         adb("shell", "am broadcast -a com.android.systemui.demo -e command " + command)
-    rows = tmux_windows()
-    icons = mac_icons()
-    deck = Mock()
-    deck.action_lock = threading.Lock()
-    # The fixture's buttons never date from before a restart.
-    deck.follow_restart.side_effect = lambda path, source, session: (path, source, session)
-    deck.state.return_value = dict(windows=rows, pinWindows=rows, sessionKey=SESSION, notice="")
-    deck.mac_target.side_effect = mac_target
-    deck.mac_apps.call.side_effect = lambda request: icons[request["app"]]
-    deck.codex.snapshot.side_effect = lambda wanted: {key: state for key, state in CODEX_STATES.items()
-                                                      if wanted is None or key in wanted}
     chats = [{"pinned": False, **chat} for chat in CHATS]
     with tempfile.TemporaryDirectory() as temp, patch("mac.conversations.recent_codex", return_value=chats):
         root = Path(temp)
         ctx, fingerprint = companion.identity(root)
         devices = companion.Devices(root / "phones")
-        with EmulatorLANServer(("127.0.0.1", 0), ctx, devices, deck) as server:
+        with ListingMac(mac_icons()) as mac, EmulatorLANServer(("127.0.0.1", 0), ctx, devices, mac.deck) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -215,7 +208,7 @@ def run():
                     adb("shell", "wm", "user-rotation", "lock", rotation)
                     adb("shell", "am", "start", "-n", DECK)
                     wait_for_text("Pair your Mac")
-                    install_saved_layout(dict(deckPages=pages(rows), currentPage=0, layoutVersion=3))
+                    install_saved_layout(dict(deckPages=pages(), currentPage=0, layoutVersion=3))
                     present_invite(server.server_port, fingerprint, devices.issue())
                     wait_for_text("Connected to Mac")
                     photograph(folder, rotation)
