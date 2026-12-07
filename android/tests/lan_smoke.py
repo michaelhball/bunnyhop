@@ -13,8 +13,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
-from android.tests.emulator import (APK, DECK, PACKAGE, adb, bounds, center, current_tree, expect_rotation, read_screen,
-                                    save_text, stop_app, tap, wait_for_text)
+from android.tests.emulator import (APK, DECK, PACKAGE, ScreenUnavailable, adb, attempts, bounds, center, current_tree,
+                                    expect_rotation, read_screen, save_text, stop_app, tap, type_text, wait_for_text)
 from mac import companion
 from mac.tests.stand_in import Client, StandIn, Window, serving
 from mac.iterm_focus import MissingTarget
@@ -123,10 +123,10 @@ def wait_for_action(action, *args):
 
 def wait_for_notice(*parts):
     labels = []
-    for _ in range(12):
+    for _ in attempts(25):
         try:
             labels = [node.get("text", "") for node in read_screen().iter("node")]
-        except subprocess.CalledProcessError:
+        except ScreenUnavailable:
             time.sleep(.2)
             continue
         if any(all(part in label for part in parts) for label in labels):
@@ -345,7 +345,7 @@ def run():
             tap("Brave Browser")
             tap("My Mac")
             adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
-            adb("shell", "input", "text", "Launch")
+            type_text("Launch")
             wait_for_text("Launch", editable=True)
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
             tap("Set up later", scroll=True)
@@ -436,7 +436,7 @@ def run():
             tap("Save")
 
             def verify_columns(count):
-                for _ in range(4):
+                for _ in attempts(10):
                     first, second = [bounds(wait_for_text(label))[:2]
                                      for label in ("First, QA work · window 0 · zsh", "Second, QA work · window 1 · zsh")]
                     if count == 2 and first[1] == second[1] and first[0] < second[0]: return
@@ -547,7 +547,7 @@ def run():
             adb("shell", "input", "keyevent", "KEYCODE_DEL")
             tap("Save")
             wait_for_text("Enter a value to save.")
-            adb("shell", "input", "text", "Stu")
+            type_text("Stu")
             def draft_width():
                 field = wait_for_text("Stu", editable=True)
                 left, _, right, _ = bounds(field)
@@ -557,7 +557,7 @@ def run():
                 adb("shell", "wm", "user-rotation", "lock", "1")
                 expect_rotation("Stu", "1")
                 assert draft_width() > portrait_width, "The editor did not adapt to the landscape window"
-                adb("shell", "input", "text", "dio")
+                type_text("dio")
                 wait_for_text("Studio", editable=True)
                 screenshot("rename-page-landscape")
                 keyboard_top = keyboard_frame()[1]
@@ -799,7 +799,7 @@ def run():
             # Change foreground independently of the most recently tapped tile.
             for focused in (route, "/apps/com.openai.codex", "/apps/org.example.Elsewhere"):
                 foreground[:] = [focused]
-                for _ in range(8):
+                for _ in attempts(15):
                     wait_for_text(button)  # Refresh the emulator accessibility snapshot.
                     tree = current_tree()
                     selected_buttons = {n.get("content-desc") for n in tree.iter("node")

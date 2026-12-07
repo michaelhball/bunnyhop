@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="bunnyhop screen reader" android:allowBackup="false" />
+    <!-- The reader instruments its own package, so it keeps running while the tests stop and restart bunnyhop. -->
+    <instrumentation android:name=".ScreenServer" android:targetPackage="dev.bunnyhop.screen" />
+</manifest>

@@ -1,8 +1,10 @@
-"""Drive the app on a disposable Android emulator: ADB, the screen's accessibility tree, and taps on labelled controls."""
+"""Drive the app on a disposable Android emulator: ADB, the screen's accessibility tree from android/screen, and taps on
+labelled controls."""
 import atexit
 import functools
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -11,16 +13,33 @@ from xml.etree import ElementTree
 PACKAGE = "com.agiantbunny.hop"
 DECK = PACKAGE + "/dev.bunnyhop.DeckActivity"
 APK = "android/app/build/outputs/apk/debug/app-debug.apk"
-SCREEN = "/data/local/tmp/bunny-hop-ui.xml"
+# android/screen serves the screen's accessibility tree from a process that runs for the whole test.
+SCREEN_APK = "android/screen/build/outputs/apk/debug/screen-debug.apk"
+SCREEN_READER = "dev.bunnyhop.screen/.ScreenServer"
+last_tree = None
+# A menu or dialog that an input event opens can take a moment to appear, so the first read after anything that can
+# change the screen waits longer for the screen to stop changing.
+screen_may_change = True
 
 
-def adb(*args):
+class ScreenUnavailable(Exception):
+    """No window is active, as while one screen replaces another."""
+
+
+def emulator():
+    """The disposable emulator's serial. Refuses any other device, and a host that is neither Linux nor macOS."""
     serial = os.environ.get("ANDROID_SERIAL", "")
     if sys.platform not in ("linux", "darwin") or not re.fullmatch(r"emulator-\d+", serial):
         raise SystemExit("Run Android UI tests with ANDROID_SERIAL set to a disposable emulator.")
     if sys.platform == "darwin":
         stop_server_at_exit()
-    return subprocess.check_output(["adb", "-s", serial, *args], text=True, timeout=30).strip()
+    return serial
+
+
+def adb(*args):
+    global screen_may_change
+    screen_may_change = screen_may_change or args[:2] != ("shell", "dumpsys")
+    return subprocess.check_output(["adb", "-s", emulator(), *args], text=True, timeout=30).strip()
 
 
 @functools.cache
@@ -30,18 +49,63 @@ def stop_server_at_exit():
     atexit.register(subprocess.run, ["adb", "kill-server"], timeout=30)
 
 
+@functools.cache
+def screen_reader():
+    """Install and start the screen reader on the emulator, and return the local port forwarded to it."""
+    adb("install", "-r", SCREEN_APK)
+    reader = subprocess.Popen(["adb", "-s", emulator(), "shell", "am", "instrument", "-w", SCREEN_READER],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    port = int(adb("forward", "tcp:0", "localabstract:bunnyhop-screen"))
+
+    def stop():
+        try:
+            ask(port, "quit")
+        except OSError:
+            pass
+        try:
+            reader.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            reader.kill()
+    atexit.register(stop)
+    for _ in range(100):
+        # ADB accepts the forwarded connection and closes it at once until the reader listens.
+        if ask(port, "ping") == "pong":
+            return port
+        time.sleep(.1)
+    raise AssertionError("The screen reader did not start on the emulator.")
+
+
+def ask(port, command):
+    with socket.create_connection(("127.0.0.1", port), timeout=30) as connection:
+        connection.sendall(command.encode() + b"\n")
+        reply = b"".join(iter(lambda: connection.recv(1 << 16), b""))
+    return reply.decode()
+
+
+def type_text(text):
+    """Put the text in place of the focused field's selection, as typing does, with the cursor at the field's end."""
+    global screen_may_change
+    screen_may_change = True
+    reply = ask(screen_reader(), "type " + text)
+    if reply != "typed":
+        raise AssertionError(f"The screen reader could not type {text!r}: {reply}")
+
+
 def read_screen():
-    """Dump the screen's accessibility tree and return it. While the screen is still changing, uiautomator exits
-    with an error or writes no file, and this raises CalledProcessError."""
-    # A failed dump can leave the previous screen's file behind, so each read starts without one.
-    adb("shell", "rm", "-f", SCREEN)
-    adb("shell", "uiautomator", "dump", SCREEN)
-    return current_tree()
+    """Read the screen's accessibility tree, once the screen has settled, and return it."""
+    global last_tree, screen_may_change
+    settled = 750 if screen_may_change else 250
+    screen_may_change = False
+    reply = ask(screen_reader(), f"dump {settled}")
+    if not reply:
+        raise ScreenUnavailable()
+    last_tree = ElementTree.fromstring(reply)
+    return last_tree
 
 
 def current_tree():
-    """The accessibility tree from the last dump."""
-    return ElementTree.fromstring(adb("shell", "cat", SCREEN))
+    """The accessibility tree from the last read."""
+    return last_tree
 
 
 def attempts(seconds):
@@ -64,10 +128,10 @@ def center(node):
 
 def wait_for_text(label, scroll=False, editable=False):
     labels = []
-    for _ in range(12):
+    for _ in attempts(25):
         try:
             tree = read_screen()
-        except subprocess.CalledProcessError:
+        except ScreenUnavailable:
             time.sleep(.5)
             continue
         labels = [node.get("text") for node in tree.iter("node") if node.get("text")]
@@ -118,7 +182,7 @@ def save_text(initial, replacement):
     # Input events issued while the previous menu is closing can go to its
     # window. Wait for the editable field to own focus before sending text.
     wait_for_text(initial, editable=True)
-    adb("shell", "input", "text", replacement)
+    type_text(replacement)
     wait_for_text(replacement, editable=True)
     tap("Save")
 
@@ -132,7 +196,7 @@ def tap(label, scroll=False, hold=False):
 
 
 def expect_rotation(label, expected):
-    for _ in range(4):
+    for _ in attempts(10):
         wait_for_text(label)
         tree = current_tree()
         if tree.get("rotation") == expected:

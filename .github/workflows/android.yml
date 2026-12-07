@@ -39,7 +39,7 @@ jobs:
         run: bundle exec fastlane android check_release tag:"$GITHUB_REF_NAME"
       - name: Build release bundle
         if: github.ref_type == 'tag'
-        run: ./gradlew --no-daemon bundleRelease
+        run: ./gradlew --no-daemon :app:bundleRelease
         working-directory: android
       - name: Save bundle from this run
         if: github.ref_type == 'tag'

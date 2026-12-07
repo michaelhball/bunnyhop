@@ -124,7 +124,7 @@ def close_dialogs():
         if showing("Settings"):
             return
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        time.sleep(.4)
+        time.sleep(1)
     raise AssertionError("A dialog stayed open")
 
 

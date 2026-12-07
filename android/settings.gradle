@@ -7,3 +7,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'bunnyhop'
 include ':app'
+// Serves the screen to the emulator UI tests in android/tests. It never ships.
+include ':screen'
