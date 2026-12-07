@@ -120,6 +120,55 @@ class StreamTest(unittest.TestCase):
         change = self.until(reply, lambda change: "page" in change, seconds=1)
         self.assertEqual([window["name"] for window in change["page"]["windows"] if window["active"]], ["logs"])
 
+    def test_streams_share_one_read_of_what_is_in_front(self):
+        slow = patch.object(stream, "STATE_EVERY", 30)
+        slow.start()
+        self.addCleanup(slow.stop)
+        reads = []  # the details of each focus read the reader makes between full state reads
+        real = self.mac.deck.focus_routes
+
+        def focus_routes(details, *read_already):
+            if not read_already:
+                reads.append(details)
+            return real(details, *read_already)
+        with patch.object(self.mac.deck, "focus_routes", side_effect=focus_routes):
+            work = self.open(PAGE)
+            work.readline()
+            notes_token = self.server.devices.redeem(self.server.devices.issue().encode(), "Second phone")
+            notes = self.open({"routes": ["/apps/com.apple.Notes/item_1"]}, token=notes_token)
+            notes.readline()
+            self.mac.focus_routes[:] = ["/apps/com.apple.Notes/item_1"]
+            for reply in (work, notes):
+                self.assertEqual(self.until(reply, lambda change: change != {}), {"focus": ["/apps/com.apple.Notes/item_1"]})
+        self.assertIn(["app", "com.apple.Notes", "com.googlecode.iterm2", "tmux"], reads)
+        self.assertNotIn(["app", "com.apple.Notes"], reads)
+
+    def test_another_app_coming_to_the_front_is_read_at_once(self):
+        for name in ("FOCUS_EVERY", "STATE_EVERY"):
+            slow = patch.object(stream, name, 30)
+            slow.start()
+            self.addCleanup(slow.stop)
+        reply = self.open({"routes": ["/apps/com.apple.Notes"]})
+        reply.readline()
+        self.mac.focus_routes[:] = ["/apps/com.apple.Notes"]
+        self.mac.deck.streams.switched()
+        self.assertEqual(self.until(reply, lambda change: True, seconds=1), {"focus": ["/apps/com.apple.Notes"]})
+
+    def test_the_reader_stops_with_the_last_stream(self):
+        streams = self.mac.deck.streams
+
+        def reader_running(running):
+            deadline = time.monotonic() + 2
+            while (streams.reader is not None) != running and time.monotonic() < deadline:
+                time.sleep(.01)
+            return streams.reader is not None
+        reply = self.open(PAGE)
+        reply.readline()
+        self.assertTrue(reader_running(True))
+        self.server.devices.revoke()
+        self.assertEqual(reply.read(), b"")
+        self.assertFalse(reader_running(False))
+
     def test_a_stream_ends_when_the_phone_opens_another_or_is_disconnected(self):
         first = self.open(PAGE)
         first.readline()

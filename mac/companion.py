@@ -283,6 +283,9 @@ def main():
                     elif command == "cancel":
                         with devices.lock:
                             devices.invite = ""
+                    elif command == "switched":
+                        # Another app came to the front, so the phones' streams read what is in front at once.
+                        deck.streams.switched()
                 except (OSError, ValueError) as exc:
                     emit(error=str(exc))
         finally:

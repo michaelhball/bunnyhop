@@ -61,7 +61,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenu
         entry("Quit bunnyhop", #selector(quit))
         item.menu = menu
         startBridge()
+        // The bridge reads what is in front at once when another app comes to the front, instead of at its next check.
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appSwitched),
+                                                          name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
+
+    @objc private func appSwitched(_ notification: Notification) { send("switched") }
 
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 

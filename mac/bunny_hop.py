@@ -36,7 +36,7 @@ class Deck:
         # Names behind tmux and iTerm IDs, so buttons pinned before a restart find the same-named targets.
         self.names = names or TargetNames()
         self.action_lock = Lock()
-        self.streams = stream.Streams()
+        self.streams = stream.Streams(self)
         self.restarts = TmuxRestarts(self.names)
         self.iterm = ItermTabs(self.names)
         self.mac_apps = ScriptWorker(*APP_SCRIPTS)

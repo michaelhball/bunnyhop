@@ -2,6 +2,7 @@
 each change, one JSON object per line."""
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 
 if __package__:
@@ -11,10 +12,10 @@ else:
 
 ITERM = "com.googlecode.iterm2"
 SLACK = "com.tinyspeck.slackmacgap"
-# A stream checks what is in front this often, and reads the rest of the state this often.
+# The streams' reader checks what is in front this often, and reads the rest of the state this often.
 FOCUS_EVERY = 0.35
 STATE_EVERY = 1.5
-# What is in front changes within moments of a tap, so after a tap a stream checks it this often, for this long.
+# What is in front changes within moments of a tap, so after a tap the reader checks it this often, for this long.
 TAP_FOCUS_EVERY = 0.09
 TAP_FOCUS_FOR = 2.0
 # A stream with nothing new sends an empty object this often, so the phone can tell the Mac is still there.
@@ -134,19 +135,32 @@ def changes(old, new):
 
 
 class Streams:
-    """The phones' open streams: one per paired phone, and a signal that wakes them after a tap."""
+    """The phones' open streams, and one thread that reads the Mac for all of them. Each pass reads what is in front
+    once, for the apps that every stream's buttons lead into, and every STATE_EVERY seconds, or right after a tap, the
+    full state of each page the streams show. Each stream then writes what changed on its page."""
 
-    def __init__(self):
+    def __init__(self, deck, clock=time.monotonic):
+        self.deck, self.clock = deck, clock
         self.changed = threading.Condition()
-        self.taps = 0
+        self.taps = self.switches = self.passes = 0
         self.tapped_at = float("-inf")
-        self.owners = {}
+        self.owners = {}  # {phone: the number of its current stream}
+        self.pages = {}  # {stream: Subscription}
+        self.states = {}  # {stream: its page's latest state}
+        self.stale = False  # whether a page's state predates a tap or switch, so the next pass reads every page in full
+        self.reader = None
 
     def tapped(self):
-        """Wake every stream: a tap changes what is in front and often the state too."""
+        """Read every page at once: a tap changes what is in front and often the rest of the state too."""
         with self.changed:
             self.taps += 1
-            self.tapped_at = time.monotonic()
+            self.tapped_at = self.clock()
+            self.changed.notify_all()
+
+    def switched(self):
+        """Read what is in front at once: another app has come to the front."""
+        with self.changed:
+            self.switches += 1
             self.changed.notify_all()
 
     def open(self, owner):
@@ -158,43 +172,96 @@ class Streams:
             self.changed.notify_all()
         return lambda: self.owners.get(owner) == generation
 
-    def wait(self, seen_taps, timeout):
-        """Wait until a tap after seen_taps, or timeout seconds. Return the tap count and when the last tap was."""
+    def events(self):
+        """Return the number of taps and app switches so far."""
         with self.changed:
-            if self.taps == seen_taps:
+            return self.taps, self.switches
+
+    def watch(self, subscription, state, events):
+        """Add a stream for a page whose full state is state, read when events() was events, and start the reader if
+        it is not running. Return the stream's key and the number of passes so far."""
+        key = object()
+        with self.changed:
+            self.pages[key], self.states[key] = subscription, state
+            if events != (self.taps, self.switches):
+                self.stale = True
+                self.changed.notify_all()
+            if self.reader is None:
+                self.reader = threading.Thread(target=self.read, args=(self.taps, self.switches), daemon=True)
+                self.reader.start()
+            return key, self.passes
+
+    def unwatch(self, key):
+        with self.changed:
+            self.pages.pop(key, None)
+            self.states.pop(key, None)
+
+    def next(self, key, seen, timeout):
+        """Wait up to timeout seconds for a pass after the seen one. Return the number of passes and the stream's
+        page state."""
+        with self.changed:
+            if self.passes == seen:
                 self.changed.wait(timeout)
-            return self.taps, self.tapped_at
+            return self.passes, self.states[key]
+
+    def read(self, taps, switches):
+        """Read the Mac for the open streams until none is left. taps and switches count those the pages' states
+        already show."""
+        next_state = self.clock() + STATE_EVERY
+        while True:
+            with self.changed:
+                if (self.taps, self.switches) == (taps, switches) and not self.stale:
+                    after_tap = self.clock() - self.tapped_at < TAP_FOCUS_FOR
+                    self.changed.wait(TAP_FOCUS_EVERY if after_tap else FOCUS_EVERY)
+                if not self.pages:
+                    self.reader = None
+                    return
+                tapped, taps, switches = self.taps != taps or self.stale, self.taps, self.switches
+                self.stale = False
+                pages, states = dict(self.pages), dict(self.states)
+            now = self.clock()
+            try:
+                if tapped or now >= next_state:
+                    next_state = now + STATE_EVERY
+                    # Streams that show the same page share one read of it.
+                    read = {page: snapshot(self.deck, page) for page in set(pages.values())}
+                    states = {key: read[page] for key, page in pages.items()}
+                else:
+                    wanted = {key: page.focus_details() for key, page in pages.items()}
+                    details = sorted(set().union(*wanted.values()))
+                    if details:
+                        # A route in front that leads to no button of a page matches nothing on its phone.
+                        focus = self.deck.focus_routes(details)
+                        states = {key: {**state, "focus": focus} if wanted[key] else state
+                                  for key, state in states.items()}
+            except Exception:
+                traceback.print_exc()  # The companion's log keeps it. The streams keep their last state.
+            with self.changed:
+                for key, state in states.items():
+                    if key in self.states:
+                        self.states[key] = state
+                self.passes += 1
+                self.changed.notify_all()
 
 
 def serve(deck, subscription, version, write, alive, clock=time.monotonic):
-    """Write the Mac's version with the full state, then each change, until alive() is false or write raises. Read
-    what is in front every FOCUS_EVERY seconds, every TAP_FOCUS_EVERY seconds just after a tap, and the rest every
-    STATE_EVERY seconds."""
-    details = subscription.focus_details()
+    """Write the Mac's version with the full state, then each change the streams' reader finds, until alive() is
+    false or write raises. A stream with nothing new writes an empty object every HEARTBEAT_EVERY seconds."""
     streams = deck.streams
-    taps = streams.taps
+    events = streams.events()
     last = snapshot(deck, subscription)
     write({"macVersion": version, **last})
-    now = clock()
-    next_state, written_at = now + STATE_EVERY, now
-    while True:
-        after_tap = clock() - streams.tapped_at < TAP_FOCUS_FOR
-        seen, tapped_at = streams.wait(taps, TAP_FOCUS_EVERY if after_tap else FOCUS_EVERY)
-        if not alive():
-            return
-        now = clock()
-        if seen != taps:
-            # The tap may have changed the windows and statuses, not only what is in front.
-            taps, next_state = seen, now
-        if now >= next_state:
-            new = snapshot(deck, subscription)
-            next_state = now + STATE_EVERY
-        elif details:
-            new = {**last, "focus": deck.focus_routes(details)}
-        else:
-            new = last
-        delta = changes(last, new)
-        if delta or now - written_at >= HEARTBEAT_EVERY:
-            write(delta)
-            written_at = now
-        last = new
+    written_at = clock()
+    key, seen = streams.watch(subscription, last, events)
+    try:
+        while True:
+            seen, new = streams.next(key, seen, max(0.0, HEARTBEAT_EVERY - (clock() - written_at)))
+            if not alive():
+                return
+            delta = changes(last, new)
+            if delta or clock() - written_at >= HEARTBEAT_EVERY:
+                write(delta)
+                written_at = clock()
+            last = new
+    finally:
+        streams.unwatch(key)
