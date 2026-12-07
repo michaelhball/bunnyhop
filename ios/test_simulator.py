@@ -6,7 +6,6 @@ import re
 import shutil
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 import subprocess
 import sys
 import tempfile
@@ -62,7 +61,6 @@ class SimulatorMac(StandIn):
         self.dictated_after_hop = False
         self.offline = self.stale_window = False
         deck = self.deck
-        deck.focus_observer = SimpleNamespace(call=self.front, close=lambda: None)
         deck.codex.snapshot = self.chat_states
         self.real_state, deck.state = deck.state, self.state
         deck.action.side_effect = self.action

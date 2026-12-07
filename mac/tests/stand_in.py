@@ -148,6 +148,7 @@ class StandIn:
         self.tabs = []           # iTerm tabs: dict(id, tty, name, title, windowId, tabIndex, location)
         self.apps = []           # open Mac apps: dict(id, name, running), with "windows" and "tabs" lists for pickers
         self.focus_routes = []   # routes the Mac app in front shows
+        self.front_terminal = None  # the terminal of the iTerm tab in front, while iTerm is in front
         self.window_status = {}  # tmux window ID -> Claude Code's status in it
         self.programs = {}       # terminal -> program in front
         self.chats = {}          # Codex chat ID -> status
@@ -161,8 +162,7 @@ class StandIn:
         deck.tab_reader = SimpleNamespace(call=lambda request, timeout=None: {"tabs": [dict(t) for t in self.tabs]},
                                           close=lambda: None)
         deck.mac_apps = SimpleNamespace(call=self.mac_app, try_call=self.mac_app, close=lambda: None)
-        deck.focus_observer = SimpleNamespace(call=lambda request, timeout=None: {"routes": list(self.focus_routes)},
-                                              close=lambda: None)
+        deck.focus_observer = SimpleNamespace(call=self.front, close=lambda: None)
         deck.claude.snapshot = lambda terminals: {
             identity: self.window_status[window.window] for tty, identity in terminals.items()
             for window in self.tmux.windows if window.tty == tty and window.window in self.window_status}
@@ -197,6 +197,14 @@ class StandIn:
             raise ValueError(f"The stand-in Mac does not run {binary}.")
         with self.lock:
             return self.tmux(*args)
+
+    def front(self, request, timeout=None):
+        """What the Mac shows in front: the routes of the front app's view, and iTerm's front terminal."""
+        with self.lock:
+            focus = {"routes": list(self.focus_routes)}
+            if self.front_terminal:
+                focus["tty"] = self.front_terminal
+            return focus
 
     def select_tab(self, source, tab):
         tab = next((t for t in self.tabs if t["id"] == source), None)
