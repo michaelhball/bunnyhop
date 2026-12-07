@@ -209,8 +209,6 @@ private struct MacAppTargets: View {
     let edit: (DraftPin) -> Void
     @State private var problem = ""
     @State private var readingLink = false
-    @State private var chatSearch = ""
-    @State private var sessionSearch = ""
     @State private var tabSearch = ""
     private var route: String { "/apps/" + app.id }
     private var chatKind: String? {
@@ -268,80 +266,21 @@ private struct MacAppTargets: View {
             }
             if app.id == "ai.opencode.desktop" {
                 NavigationLink {
-                    RemoteList(title: "OpenCode sessions",
-                               empty: sessionSearch.isEmpty ? "No OpenCode sessions found." : "No matching sessions.",
-                               filter: { (rows: [MacEntry]) in rows.filter { session in
-                                   sessionSearch.isEmpty || session.name.localizedCaseInsensitiveContains(sessionSearch)
-                                       || (session.project ?? "").localizedCaseInsensitiveContains(sessionSearch)
-                               } }, load: {
-                        try await store.entries("/chats/opencode").filter { DeckPin.isOpenCodeSession($0.id) }
-                    }, item: { session in
-                        Button {
-                            add(DeckPin(name: session.name, kind: "OpenCode session", route: "/chat/opencode/" + session.id))
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(session.name).foregroundColor(.primary)
-                                if let project = session.project, !project.isEmpty {
-                                    Text(project).font(HopFont.text(.footnote)).foregroundColor(.secondary)
-                                }
-                            }
-                        }
-                    }, extra: { EmptyView() })
-                    .searchable(text: $sessionSearch, prompt: "Session or folder")
+                    ChatList(store: store, title: "OpenCode sessions", path: "/chats/opencode", noun: "sessions",
+                             hint: "Session or folder", kind: "OpenCode session", valid: DeckPin.isOpenCodeSession, add: add)
                 } label: { Text("Choose an OpenCode session") }
             }
-            if let kind = chatKind {
-                if kind == "codex" {
-                    NavigationLink {
-                        RemoteList(title: "Codex chats", empty: chatSearch.isEmpty ? "No Codex chats found." : "No matching chats.",
-                                   filter: { (rows: [MacEntry]) in rows.filter { chat in
-                                       chatSearch.isEmpty || chat.name.localizedCaseInsensitiveContains(chatSearch)
-                                           || (chat.project ?? "").localizedCaseInsensitiveContains(chatSearch)
-                                   } }, load: {
-                            try await store.entries("/chats/codex").filter { UUID(uuidString: $0.id) != nil }
-                        }, item: { chat in
-                            Button { add(DeckPin(name: chat.name, kind: "Codex chat", route: "/chat/codex/" + chat.id)) } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    if chat.pinnedProjectID != nil, let project = chat.project {
-                                        Label(project, systemImage: "folder").font(HopFont.text(.caption)).foregroundColor(.secondary)
-                                    }
-                                    HStack {
-                                        if chat.pinned == true { Image(systemName: "pin.fill").accessibilityLabel("Pinned") }
-                                        Text(chat.name).foregroundColor(.primary)
-                                    }
-                                    if chat.pinnedProjectID == nil, let project = chat.project, !project.isEmpty {
-                                        Text(project).font(HopFont.text(.footnote)).foregroundColor(.secondary)
-                                    }
-                                }
-                            }
-                        }, extra: { EmptyView() })
-                        .searchable(text: $chatSearch, prompt: "Chat or project")
-                    } label: { Text("Choose a Codex chat") }
-                } else {
-                    NavigationLink {
-                        RemoteList(title: "Claude Code sessions",
-                                   empty: sessionSearch.isEmpty ? "No Claude Code sessions found." : "No matching sessions.",
-                                   filter: { (rows: [MacEntry]) in rows.filter { session in
-                                       sessionSearch.isEmpty || session.name.localizedCaseInsensitiveContains(sessionSearch)
-                                           || (session.project ?? "").localizedCaseInsensitiveContains(sessionSearch)
-                                   } }, load: {
-                            try await store.entries("/chats/claude-code").filter { UUID(uuidString: $0.id) != nil }
-                        }, item: { session in
-                            Button {
-                                add(DeckPin(name: session.name, kind: "Claude Code session", route: "/chat/claude-code/" + session.id))
-                            } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(session.name).foregroundColor(.primary)
-                                    if let project = session.project, !project.isEmpty {
-                                        Text(project).font(HopFont.text(.footnote)).foregroundColor(.secondary)
-                                    }
-                                }
-                            }
-                        }, extra: { EmptyView() })
-                        .searchable(text: $sessionSearch, prompt: "Session or folder")
-                    } label: { Text("Choose a Claude Code session") }
-                    clipboard(kind)
-                }
+            if chatKind == "codex" {
+                NavigationLink {
+                    ChatList(store: store, title: "Codex chats", path: "/chats/codex", noun: "chats", hint: "Chat or project",
+                             kind: "Codex chat", valid: { UUID(uuidString: $0) != nil }, add: add)
+                } label: { Text("Choose a Codex chat") }
+            } else if let kind = chatKind {
+                NavigationLink {
+                    ChatList(store: store, title: "Claude Code sessions", path: "/chats/claude-code", noun: "sessions",
+                             hint: "Session or folder", kind: "Claude Code session", valid: { UUID(uuidString: $0) != nil }, add: add)
+                } label: { Text("Choose a Claude Code session") }
+                clipboard(kind)
             }
         }
         .navigationTitle(app.name).navigationBarTitleDisplayMode(.inline)
@@ -376,6 +315,45 @@ private struct MacAppTargets: View {
             }.disabled(readingLink)
             if !problem.isEmpty { Text(problem).foregroundColor(.orange) }
         } footer: { Text("Copy a conversation link in " + app.name + " on your Mac first.") }
+    }
+}
+
+/// A searchable list of Codex chats or Claude Code or OpenCode sessions, under their pinned projects. A chat or
+/// session the person chooses becomes a button whose route is the list's path with chat in place of chats.
+private struct ChatList: View {
+    @ObservedObject var store: DeckStore
+    let title: String
+    let path: String
+    let noun: String
+    let hint: String
+    let kind: String
+    let valid: (String) -> Bool
+    let add: (DeckPin) -> Void
+    @State private var search = ""
+    var body: some View {
+        RemoteList(title: title, empty: search.isEmpty ? "No \(title) found." : "No matching \(noun).",
+                   filter: { (rows: [MacEntry]) in rows.filter { chat in
+                       search.isEmpty || chat.name.localizedCaseInsensitiveContains(search)
+                           || (chat.project ?? "").localizedCaseInsensitiveContains(search)
+                   } }, load: {
+            try await store.entries(path).filter { valid($0.id) }
+        }, item: { chat in
+            Button { add(DeckPin(name: chat.name, kind: kind, route: path.replacingOccurrences(of: "/chats/", with: "/chat/") + "/" + chat.id)) } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    if chat.pinnedProjectID != nil, let project = chat.project {
+                        Label(project, systemImage: "folder").font(HopFont.text(.caption)).foregroundColor(.secondary)
+                    }
+                    HStack {
+                        if chat.pinned == true { Image(systemName: "pin.fill").accessibilityLabel("Pinned") }
+                        Text(chat.name).foregroundColor(.primary)
+                    }
+                    if chat.pinnedProjectID == nil, let project = chat.project, !project.isEmpty {
+                        Text(project).font(HopFont.text(.footnote)).foregroundColor(.secondary)
+                    }
+                }
+            }
+        }, extra: { EmptyView() })
+        .searchable(text: $search, prompt: hint)
     }
 }
 
