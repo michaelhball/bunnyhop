@@ -36,6 +36,8 @@
 		BDB99251E619C0469BA4EB00 /* DeckLayoutEdits.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91474E5B06D2FCB960DA1D2 /* DeckLayoutEdits.swift */; };
 		CE45EF0B4E414B830C0E95ED /* MacConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9B3EF18E6EBF1EB002E4D74 /* MacConnection.swift */; };
 		DEA1739E42F255ED6A51DDE1 /* BunnyHopApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DC6853CEAF0CCE23ABFED6C /* BunnyHopApp.swift */; };
+		DFC57A5677BCCDB479FE1BB9 /* Reordering.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CA2CE1FC5B1A394C85209D4 /* Reordering.swift */; };
+		E2F0028D765300F3218D0E1B /* DeckTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01BF9ABFA2AE8055949621DC /* DeckTiles.swift */; };
 		FC64D1F0981AC4A655DD188C /* DeckUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB7884330D9CF8F866EA259 /* DeckUITests.swift */; };
 /* End PBXBuildFile section */
 
@@ -57,8 +59,10 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		01BF9ABFA2AE8055949621DC /* DeckTiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckTiles.swift; sourceTree = "<group>"; };
 		0DA84E4D04045BC01F261C5A /* HopFontTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HopFontTests.swift; sourceTree = "<group>"; };
 		1DB9695EF7EA0F8828F6CF4A /* DMSans-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DMSans-Regular.ttf"; sourceTree = "<group>"; };
+		2CA2CE1FC5B1A394C85209D4 /* Reordering.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reordering.swift; sourceTree = "<group>"; };
 		43FDB2BC135410399C99AF4D /* DeckStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckStore.swift; sourceTree = "<group>"; };
 		49D50421E5D336A46744D612 /* BunnyHopUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BunnyHopUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4EA271A3C00AA468475DCB8D /* MacIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacIcons.swift; sourceTree = "<group>"; };
@@ -116,11 +120,13 @@
 				7DFF179AFE20C5A8265F0830 /* DeckModels.swift */,
 				7A1EA7DED5DF121066DA8CFD /* DeckPickers.swift */,
 				43FDB2BC135410399C99AF4D /* DeckStore.swift */,
+				01BF9ABFA2AE8055949621DC /* DeckTiles.swift */,
 				B4518F26958F8E6CED6E76D6 /* DeckView.swift */,
 				74773B1AFE03C3DFEAA56E3C /* Editors.swift */,
 				6A8F65769D625AA3E5F8CC14 /* FirstHopView.swift */,
 				5981DEAD00424310BFB49A90 /* HopFont.swift */,
 				4EA271A3C00AA468475DCB8D /* MacIcons.swift */,
+				2CA2CE1FC5B1A394C85209D4 /* Reordering.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -322,6 +328,7 @@
 				42165BB863F1C7E9A757CEC7 /* DeckModels.swift in Sources */,
 				2117D93A320833128A17E1EE /* DeckPickers.swift in Sources */,
 				A64B910BCC7C977E471E7586 /* DeckStore.swift in Sources */,
+				E2F0028D765300F3218D0E1B /* DeckTiles.swift in Sources */,
 				707DA0B14D0713E3B9E23E28 /* DeckView.swift in Sources */,
 				4EE9F076DA826D91B16BD2C7 /* Editors.swift in Sources */,
 				3FBD2639A7EA4271D2DBA477 /* FirstHopView.swift in Sources */,
@@ -332,6 +339,7 @@
 				76ACA90D8766ED3DB2828323 /* PairQRScanner.swift in Sources */,
 				278D3EFC56927070BE967087 /* PairingInvite.swift in Sources */,
 				B38E5B5882B468FFE745ACF2 /* PinnedTransport.swift in Sources */,
+				DFC57A5677BCCDB479FE1BB9 /* Reordering.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
