@@ -66,6 +66,25 @@ function axObject(node, key) {
     return value ? ObjC.castRefToObject(value) : null;
 }
 
+// Message bodies, text fields, and lists are never needed to find a control or a page, so searches skip them.
+const contentRoles = new Set(["AXTextArea", "AXTextField", "AXSecureTextField", "AXStaticText", "AXList",
+    "AXTable", "AXRow", "AXCell", "AXOutline"]);
+
+// The first element below root, breadth first, that has one of the roles and matches. The search reads at most
+// 1400 elements.
+function findElement(root, roles, matches) {
+    if (!root) return null;
+    const queue = [root];
+    for (let i = 0; i < queue.length && i < 1400; i++) {
+        const node = queue[i], role = text(axObject(node, "AXRole"));
+        if (contentRoles.has(role)) continue;
+        if (roles.includes(role) && matches(node)) return node;
+        const children = axObject(node, "AXChildren");
+        if (children) for (let j = 0; j < children.count && queue.length < 1800; j++) queue.push(children.objectAtIndex(j));
+    }
+    return null;
+}
+
 // An app's accessibility element. Each request to it gives up after timeout seconds.
 function axApp(pid, timeout) {
     const app = $.AXUIElementCreateApplication(pid);

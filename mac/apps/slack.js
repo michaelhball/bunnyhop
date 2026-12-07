@@ -2,23 +2,7 @@
 // Slack workspace and channel IDs in its web client's addresses.
 const SLACK_TEAM = "T[A-Z0-9]{2,31}", SLACK_CHANNEL = "[CG][A-Z0-9]{2,31}";
 
-// Slack's message bodies and lists are never needed to resolve a navigation control.
-const slackContent = new Set(["AXTextArea", "AXTextField", "AXSecureTextField", "AXStaticText", "AXList",
-    "AXTable", "AXRow", "AXCell", "AXOutline"]);
 const slackTabRoles = ["AXRadioButton", "AXTab"];
-
-function findSlackElement(root, roles, matches) {
-    if (!root) return null;
-    const queue = [root];
-    for (let i = 0; i < queue.length && i < 1400; i++) {
-        const node = queue[i], role = text(axObject(node, "AXRole"));
-        if (slackContent.has(role)) continue;
-        if (roles.includes(role) && matches(node)) return node;
-        const children = axObject(node, "AXChildren");
-        if (children) for (let j = 0; j < children.count && queue.length < 1800; j++) queue.push(children.objectAtIndex(j));
-    }
-    return null;
-}
 
 function slackLabel(node) {
     const title = text(axObject(node, "AXTitle")) || text(axObject(node, "AXDescription"));
@@ -63,7 +47,7 @@ function slackUnread(owner, app, threads) {
         }, error);
     }
 
-    const named = (root, roles, label) => findSlackElement(root, roles, node => slackLabel(node) === label);
+    const named = (root, roles, label) => findElement(root, roles, node => slackLabel(node) === label);
     select(() => named(window, slackTabRoles, "Activity"), "Show Activity in Slack’s sidebar, then try again.");
     const view = threads ? "Threads" : "All";
     select(() => named(named(window, ["AXTabGroup"], "Activity"), slackTabRoles, view),
@@ -85,7 +69,7 @@ function slackView(window) {
     const queue = [[window, false, []]];
     for (let i = 0; i < queue.length && i < 1400; i++) {
         const [node, inGroup, toolbars] = queue[i], role = text(axObject(node, "AXRole"));
-        if (slackContent.has(role)) continue;
+        if (contentRoles.has(role)) continue;
         let group = inGroup, within = toolbars;
         const note = key => { if (!(key in first)) first[key] = node; return first[key] === node; };
         if (slackTabRoles.includes(role)) {
@@ -130,7 +114,7 @@ function slackNavigation(owner, target) {
     if (!window) throw Error("Open a Slack workspace window first.");
     if (target === "location") {
         let address;
-        const web = findSlackElement(window, ["AXWebArea"], node => {
+        const web = findElement(window, ["AXWebArea"], node => {
             const url = axObject(node, "AXURL");
             address = url && text(url.absoluteString);
             return address && new RegExp("^https://app\\.slack\\.com/client/" + SLACK_TEAM + "(?:/|$)").test(address);
@@ -143,7 +127,7 @@ function slackNavigation(owner, target) {
             name: match[2] && title ? title[1] : "Slack channel"};
     }
     if (target === "todos") {
-        const todos = findSlackElement(window, [...slackTabRoles, "AXButton"], node => /^to[-‑ ]?dos$/i.test(slackLabel(node)));
+        const todos = findElement(window, [...slackTabRoles, "AXButton"], node => /^to[-‑ ]?dos$/i.test(slackLabel(node)));
         if (!todos) throw Error("Show To-dos in Slack’s navigation bar, then tap again.");
         activate(owner);
         if (Number($.AXUIElementPerformAction(todos, $("AXPress"))) !== 0) throw Error("Slack couldn’t open To-dos.");

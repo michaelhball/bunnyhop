@@ -43,7 +43,7 @@ function currentFocus(owner, details) {
                     const doc = axObject(w, "AXDocument");
                     const address = value => value && (typeof ObjC.unwrap(value) === "string" ? text(value) : text(value.absoluteString));
                     let url = address(doc);
-                    if (!url && !result.codexTitle) findSlackElement(w, ["AXWebArea"], node => {
+                    if (!url && !result.codexTitle) findElement(w, ["AXWebArea"], node => {
                         url = address(axObject(node, "AXURL"));
                         return true;
                     });
