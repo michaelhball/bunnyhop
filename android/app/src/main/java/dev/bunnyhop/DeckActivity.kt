@@ -2,15 +2,12 @@ package dev.bunnyhop
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.net.ConnectivityManager
@@ -18,9 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.KeyEvent
 import android.view.ViewConfiguration
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -33,14 +28,11 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import com.google.zxing.client.android.Intents
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.ArrayDeque
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private const val claudeCodeChoice = "Choose a Claude Code session…"
 
 class DeckActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("DeckActivity", MODE_PRIVATE) }
@@ -227,13 +219,11 @@ class DeckActivity : Activity() {
     }
 
     private fun newPage() {
-        menu("Add a page", listOf("Blank page", "Live tmux windows")) { choice ->
-            val live = choice == 1
-            input("Name this page", if (live) "tmux" else "") {
-                deck.add(it, live); showPage(deck.count - 1)
-                if (live && connected) choosePageSource(page, acceptSole = true)
-            }
+        fun create(live: Boolean) = input(surface, "Name this page", if (live) "tmux" else "") {
+            deck.add(it, live); showPage(deck.count - 1)
+            if (live && connected) choosePageSource(page, acceptSole = true)
         }
+        menu("Add a page", listOf("Blank page" to { create(false) }, "Live tmux windows" to { create(true) }))
     }
     private fun showPage(index: Int, reload: Boolean = false) {
         val oldPage = page
@@ -374,11 +364,9 @@ class DeckActivity : Activity() {
             }
             if (apps.size > short.size) choices.addView(button("More apps…") {
                 val offered = apps
-                menu("Open Mac apps", offered.map { it.name }) { i ->
-                    if (guideScreen == Guide.MAKE && offered === apps) {
-                        deck.firstAppID = offered[i].id; showChoices()
-                    }
-                }
+                menu("Open Mac apps", offered.map { app ->
+                    app.name to { if (guideScreen == Guide.MAKE && offered === apps) { deck.firstAppID = app.id; showChoices() } }
+                })
             })
             validate()
         }
@@ -601,139 +589,26 @@ class DeckActivity : Activity() {
     }
 
     private fun editPage(target: Int) {
-        val toggle = if (deck.live(target)) "Hide live tmux windows" else "Show live tmux windows"
-        val choices = mutableListOf("Rename page")
-        if (deck.live(target)) choices.add("Choose tmux session")
-        choices.addAll(listOf(toggle, "Delete page"))
-        menu(deck.title(target), choices) { index ->
-            when (choices[index]) {
-                "Rename page" -> input("Rename page", deck.title(target)) { deck.rename(target, it); showPage(page) }
-                "Choose tmux session" -> choosePageSource(target)
-                toggle -> {
-                    val live = !deck.live(target)
-                    deck.setLive(target, live)
-                    if (page == target) showPage(page, reload = true)
-                    if (live && connected && deck.source(target) == TmuxSource()) choosePageSource(target, acceptSole = true)
-                }
-                else -> AlertDialog.Builder(this).setTitle("Delete " + deck.title(target) + "?")
-                    .setMessage("This removes the page and its buttons.").setNegativeButton("Cancel", null)
-                    .setPositiveButton("Delete") { _, _ ->
-                        deck.delete(target); showPage(if (page >= target) page - 1 else page, reload = page == target)
-                    }.show()
-            }
-        }
-    }
-
-    private fun menu(title: String, choices: List<String>, choose: (Int) -> Unit) {
-        AlertDialog.Builder(this).setTitle(title).setItems(choices.toTypedArray()) { _, i -> choose(i) }
-            .setNegativeButton("Cancel", null).show()
-    }
-    private fun message(title: String, value: String) {
-        AlertDialog.Builder(this).setTitle(title).setMessage(value).setPositiveButton("OK", null).show()
-    }
-    private fun input(title: String, value: String = "", hint: String = "Name", accept: (String) -> Unit) {
-        editor(title, value, hint) { text, finish -> finish(null); accept(text) }
-    }
-
-    private fun editor(title: String, initial: String, hint: String, saveValue: (String, (String?) -> Unit) -> Unit) {
-        val dialog = Dialog(this).apply { requestWindowFeature(Window.FEATURE_NO_TITLE); setTitle(title) }
-        val panel = column().apply { background = background(Color.rgb(38, 32, 43), 22) }
-        val heading = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val titleView = label(title, 23).apply { setTypeface(typeface, Typeface.BOLD) }
-        heading.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
-        panel.addView(heading)
-        val field = EditText(this).apply {
-            setSingleLine()
-            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            this.hint = hint
-            textSize = 19f; setTextColor(Color.WHITE); setHintTextColor(muted)
-            setPadding(dp(14), dp(12), dp(14), dp(12)); minimumHeight = dp(54)
-            fun outline(focused: Boolean) = background(paper).apply {
-                setStroke(dp(if (focused) 2 else 1), if (focused) cream else muted)
-            }
-            background = outline(false)
-            setOnFocusChangeListener { _, focused -> background = outline(focused) }
-            setText(initial)
-        }
-        panel.addView(field, params())
-        val feedback = label("", 14, Color.rgb(255, 178, 169)).apply {
-            visibility = View.GONE; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        panel.addView(feedback, params().apply { topMargin = dp(8) })
-        field.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { feedback.visibility = View.GONE }
-            override fun afterTextChanged(s: Editable?) {}
+        val choices = mutableListOf<Pair<String, () -> Unit>>("Rename page" to {
+            input(surface, "Rename page", deck.title(target)) { deck.rename(target, it); showPage(page) }
         })
-        val actions = LinearLayout(this).apply { gravity = Gravity.END }
-        val cancel = button("Cancel") { dialog.dismiss() }
-        val save = button("Save", wine) {}
-        for (control in listOf(cancel, save)) {
-            control.minHeight = dp(48)
-            actions.addView(control, params(-2, -2).apply { marginStart = dp(8) })
-        }
-        dialog.setContentView(ScrollView(this).apply { addView(panel); isVerticalScrollBarEnabled = false })
-        val window = requireNotNull(dialog.window)
-        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        fun error(message: String) {
-            feedback.text = message; feedback.visibility = View.VISIBLE
-            field.requestFocus()
-        }
-        fun busy(saving: Boolean) {
-            save.isEnabled = !saving; cancel.isEnabled = !saving
-            dialog.setCancelable(!saving)
-            save.text = if (saving) "Saving…" else "Save"
-        }
-        fun submit() {
-            if (!dialog.isShowing || !save.isEnabled) return
-            val text = field.text.toString().trim()
-            if (text.isEmpty()) { error("Enter a value to save."); return }
-            busy(true)
-            saveValue(text) { failure ->
-                if (dialog.isShowing && !isDestroyed) {
-                    if (failure == null && field.text.toString().trim() == text) dialog.dismiss()
-                    else { busy(false); if (failure != null) error(failure) }
-                }
-            }
-        }
-        save.setOnClickListener { submit() }
-        field.setOnEditorActionListener { _, action, event ->
-            val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER || event?.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-            if (action == EditorInfo.IME_ACTION_DONE || enter) {
-                if (event == null || (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)) submit()
-                true
-            } else false
-        }
-        var compactLayout: Boolean? = null
-        fun fit(width: Int) {
-            // The deck surface already excludes system bars, cutouts and outer margins.
-            val editorWidth = minOf(dp(440), width)
-            if (editorWidth > 0 && window.attributes.width != editorWidth) {
-                window.setLayout(editorWidth, WindowManager.LayoutParams.WRAP_CONTENT)
-            }
-            val compact = surface.rootView.height in 1 until dp(480) && width >= dp(300)
-            if (compact == compactLayout) return
-            compactLayout = compact
-            (actions.parent as? LinearLayout)?.removeView(actions)
-            val side = dp(if (compact) 14 else 22)
-            panel.setPadding(side, dp(if (compact) 8 else 22), side, dp(if (compact) 10 else 18))
-            titleView.textSize = if (compact) 20f else 23f
-            field.layoutParams = params().apply { topMargin = dp(if (compact) 6 else 18) }
-            if (compact) heading.addView(actions, params(-2, -2))
-            else panel.addView(actions, params().apply { topMargin = dp(18) })
-        }
-        val resizeEditor = View.OnLayoutChangeListener { _, left, _, right, _, _, _, _, _ -> fit(right - left) }
-        surface.addOnLayoutChangeListener(resizeEditor)
-        dialog.setOnDismissListener { surface.removeOnLayoutChangeListener(resizeEditor) }
-        field.requestFocus()
-        dialog.show()
-        fit(surface.width)
-        field.selectAll()
+        if (deck.live(target)) choices.add("Choose tmux session" to { choosePageSource(target) })
+        choices.add((if (deck.live(target)) "Hide live tmux windows" else "Show live tmux windows") to {
+            val live = !deck.live(target)
+            deck.setLive(target, live)
+            if (page == target) showPage(page, reload = true)
+            if (live && connected && deck.source(target) == TmuxSource()) choosePageSource(target, acceptSole = true)
+        })
+        choices.add("Delete page" to {
+            AlertDialog.Builder(this).setTitle("Delete " + deck.title(target) + "?")
+                .setMessage("This removes the page and its buttons.").setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete") { _, _ ->
+                    deck.delete(target); showPage(if (page >= target) page - 1 else page, reload = page == target)
+                }.show()
+        })
+        menu(deck.title(target), choices)
     }
+
     private fun updateClientPrompt() {
         val unboundOffline = !connected && source == TmuxSource()
         clientPrompt.visibility = if (deck.live(page) && (needsClient || unboundOffline)) View.VISIBLE else View.GONE
@@ -898,7 +773,7 @@ class DeckActivity : Activity() {
             .setMessage("Mac address: ${connection.host}\n${connection.cipherSuite ?: "Waiting for a secure connection"}")
             .setPositiveButton("Done", null)
             .setNeutralButton("Change address…") { _, _ ->
-                editor("Mac address", connection.host, "Address from bunnyhop Settings on Mac") { address, finish ->
+                editor(surface, "Mac address", connection.host, "Address from bunnyhop Settings on Mac") { address, finish ->
                     checkAddresses(connection, listOf(address), finish)
                 }
             }.show()
@@ -911,22 +786,16 @@ class DeckActivity : Activity() {
         chooseKind(page, "Add to " + deck.title(page))
     }
     private fun chooseKind(target: Int, title: String) {
-        val choices = listOf("Mac app or window", "iTerm tab", "tmux window")
-        menu(title, choices) { choice ->
-            when (choice) {
-                0 -> chooseApp(target)
-                1 -> chooseItermTab(target)
-                2 -> chooseSource(deck.source(target), acceptSole = true) { selected ->
-                    chooseTmuxWindow(target, selected)
-                }
-            }
-        }
+        menu(title, listOf(
+            "Mac app or window" to { chooseApp(target) },
+            "iTerm tab" to { chooseItermTab(target) },
+            "tmux window" to { chooseSource(deck.source(target), acceptSole = true) { chooseTmuxWindow(target, it) } }))
     }
     private fun chooseItermTab(target: Int) = load("/tabs") { data ->
         val tabs = data.getJSONArray("tabs").objects()
-        menu("Choose iTerm tab", tabs.map(::tabLabel)) { i ->
-            add(target, tabs[i].string("name"), "iTerm tab", "/tab/" + tabs[i].string("id"))
-        }
+        menu("Choose iTerm tab", tabs.map { tab ->
+            tabLabel(tab) to { add(target, tab.string("name"), "iTerm tab", "/tab/" + tab.string("id")) }
+        })
     }
 
     /** Choose a new target for a button, from the same list it was pinned from. The button keeps its place. */
@@ -960,7 +829,7 @@ class DeckActivity : Activity() {
     /** Ask for a new button's name. A button picked again keeps its own name. */
     private fun nameButton(title: String, suggested: String, done: (String) -> Unit) {
         val replacement = replacing
-        if (replacement != null) done(replacement.label) else input(title, suggested, accept = done)
+        if (replacement != null) done(replacement.label) else input(surface, title, suggested, accept = done)
     }
 
     private fun chooseTmuxWindow(target: Int, selected: TmuxSource) {
@@ -970,11 +839,11 @@ class DeckActivity : Activity() {
                 message("tmux windows", data.string("notice").ifEmpty { "No tmux windows are available." })
                 return@load
             }
-            val labels = windows.map { it.string("name") + " · " + it.string("detail") }
-            menu("Choose tmux window", labels) { index ->
-                val window = windows[index]
-                add(target, window.string("name"), "tmux window", window.string("pinRoute"), selected.tabId)
-            }
+            menu("Choose tmux window", windows.map { window ->
+                (window.string("name") + " · " + window.string("detail")) to {
+                    add(target, window.string("name"), "tmux window", window.string("pinRoute"), selected.tabId)
+                }
+            })
         }
     }
 
@@ -1018,35 +887,31 @@ class DeckActivity : Activity() {
         val id = app.id
         val name = app.name
         val route = "/apps/$id"
-        val choices = mutableListOf("Pin whole app", "Choose a window…")
-        if (app.browserTabs) choices.add("Choose a tab…")
-        val slackViews = listOf("To-dos" to "todos", "unread activity" to "unread-activity",
-                                "unread threads" to "unread-threads")
+        val choices = mutableListOf<Pair<String, () -> Unit>>(
+            "Pin whole app" to { add(target, name, "Mac app", route) },
+            "Choose a window…" to { chooseWindow(target, id, name) })
+        if (app.browserTabs) choices.add("Choose a tab…" to { chooseBrowserTab(target, id, name) })
         if (id == "com.tinyspeck.slackmacgap") {
-            choices.addAll(slackViews.map { "Pin " + it.first })
-            choices.addAll(listOf("Pin current channel…", "Use a copied channel link…"))
-        }
-        if (id == "com.openai.codex") choices.add("Choose a Codex chat…")
-        if (id == claudeApp) choices.addAll(listOf(claudeCodeChoice, "Choose a chat…"))
-        if (id == openCodeApp) choices.add("Choose an OpenCode session…")
-        menu(name, choices) { i -> when (i) {
-            0 -> add(target, name, "Mac app", route)
-            1 -> chooseWindow(target, id, name)
-            else -> when {
-                app.browserTabs && i == 2 -> chooseBrowserTab(target, id, name)
-                id == "com.openai.codex" -> codexChats(target)
-                choices[i] == claudeCodeChoice -> claudeCodeSessions(target)
-                id == openCodeApp -> openCodeSessions(target)
-                id == "com.tinyspeck.slackmacgap" -> {
-                    val view = slackViews.getOrNull(i - 2)
-                    if (view != null) add(target, view.first.replaceFirstChar(Char::uppercase), "Slack", "/slack/" + view.second)
-                    else load(if (i == choices.lastIndex) "/slack/clipboard" else "/slack/current") { data ->
+            for ((title, view) in listOf("To-dos" to "todos", "unread activity" to "unread-activity",
+                                         "unread threads" to "unread-threads")) {
+                choices.add("Pin $title" to { add(target, title.replaceFirstChar(Char::uppercase), "Slack", "/slack/$view") })
+            }
+            for ((title, path) in listOf("Pin current channel…" to "/slack/current",
+                                         "Use a copied channel link…" to "/slack/clipboard")) {
+                choices.add(title to {
+                    load(path) { data ->
                         nameButton("Name this button", data.string("name")) { label -> add(target, label, "Slack channel", data.string("route")) }
                     }
-                }
-                else -> copiedChat(target, "claude", name)
+                })
             }
-        } }
+        }
+        if (id == "com.openai.codex") choices.add("Choose a Codex chat…" to { codexChats(target) })
+        if (id == claudeApp) {
+            choices.add("Choose a Claude Code session…" to { claudeCodeSessions(target) })
+            choices.add("Choose a chat…" to { copiedChat(target, "claude", name) })
+        }
+        if (id == openCodeApp) choices.add("Choose an OpenCode session…" to { openCodeSessions(target) })
+        menu(name, choices)
     }
 
     private fun chooseWindow(target: Int, id: String, name: String) {
@@ -1056,11 +921,10 @@ class DeckActivity : Activity() {
             if (wins.isEmpty()) message(name, "No open windows available.")
             // A browser window's detail gives its tab count and the name it was given, to tell windows apart.
             else menu("Windows in $name", wins.mapIndexed { n, w ->
-                "${n + 1}. ${w.string("name")}" + w.string("detail").let { if (it.isEmpty()) "" else "\n$it" }
-            }) { n ->
-                val w = wins[n]
-                nameButton("Name this window", w.string("name")) { add(target, it, "$name window", "$route/" + w.string("id")) }
-            }
+                ("${n + 1}. ${w.string("name")}" + w.string("detail").let { if (it.isEmpty()) "" else "\n$it" }) to {
+                    nameButton("Name this window", w.string("name")) { add(target, it, "$name window", "$route/" + w.string("id")) }
+                }
+            })
         }
     }
     private fun chooseBrowserTab(target: Int, id: String, name: String) {
@@ -1159,7 +1023,7 @@ class DeckActivity : Activity() {
             .setNegativeButton("Cancel", null).setPositiveButton("Use copied link") { _, _ ->
                 load("/chats/clipboard") { data ->
                     if (data.string("app") != app) message("$name chat", "Copy a $name conversation link on your Mac.")
-                    else input("Name this button", "$name chat") { add(target, it, "$name chat", "/chat/$app/" + data.string("id")) }
+                    else input(surface, "Name this button", "$name chat") { add(target, it, "$name chat", "/chat/$app/" + data.string("id")) }
                 }
             }.show()
     }
@@ -1182,7 +1046,7 @@ class DeckActivity : Activity() {
     private fun renameWindow(route: String, name: String, targetSource: TmuxSource = source) {
         val connection = mac
         val originalPage = page
-        editor("Rename tmux window", name, "Window name") { value, finish ->
+        editor(surface, "Rename tmux window", name, "Window name") { value, finish ->
             when {
                 connection !== mac || originalPage != page -> finish("The tmux connection changed. Open the window again.")
                 value.codePointCount(0, value.length) > 128 -> finish("Use 128 characters or fewer.")
@@ -1195,13 +1059,10 @@ class DeckActivity : Activity() {
         val entry = entries.getJSONObject(index)
         val route = entry.string("route")
         val tmux = route.startsWith("/tmux/")
-        menu(entry.string("label"), listOf(if (tmux) "Rename tmux window" else "Rename", "Pick again…", "Remove button")) { i ->
-            if (i == 0 && tmux) renameWindow(route, entry.string("label"), pinSource(entry))
-            else if (i == 0) input("Button name", entry.string("label")) {
-                entry.put("label", it); deck.save(); renderPins()
-            } else if (i == 1) pickAgain(index)
-            else { deck.removePin(page, index); renderPins(); updateGuide() }
-        }
+        val rename = if (tmux) "Rename tmux window" to { renameWindow(route, entry.string("label"), pinSource(entry)) }
+            else "Rename" to { input(surface, "Button name", entry.string("label")) { entry.put("label", it); deck.save(); renderPins() } }
+        menu(entry.string("label"), listOf(rename, "Pick again…" to { pickAgain(index) },
+            "Remove button" to { deck.removePin(page, index); renderPins(); updateGuide() }))
     }
     private fun load(path: String, tmuxSource: TmuxSource = TmuxSource(), ready: (JSONObject) -> Unit) {
         val connection = mac ?: return
@@ -1219,15 +1080,10 @@ class DeckActivity : Activity() {
     }
 
     private fun pairingMenu() {
-        menu("Pair Mac", listOf("Scan Mac QR code", "Paste pairing link", "Privacy policy")) { i ->
-            when (i) {
-                0 -> scanMac()
-                1 -> pastePairingLink()
-                2 -> openPrivacyPolicy()
-            }
-        }
+        menu("Pair Mac", listOf("Scan Mac QR code" to { scanMac() }, "Paste pairing link" to { pastePairingLink() },
+                                "Privacy policy" to { openPrivacyPolicy() }))
     }
-    private fun pastePairingLink() = input("Paste Mac pairing link", hint = "bunnyhop://pair?…") { confirmPair(it) }
+    private fun pastePairingLink() = input(surface, "Paste Mac pairing link", hint = "bunnyhop://pair?…") { confirmPair(it) }
     private fun scanMac() = startActivityForResult(Intent(this, PairScannerActivity::class.java).apply {
         action = "com.google.zxing.client.android.SCAN"
         putExtra(Intents.Scan.ORIENTATION_LOCKED, false)
