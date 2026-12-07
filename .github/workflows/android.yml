@@ -7,10 +7,11 @@ on:
   pull_request:
     paths: ['android/**', 'fastlane/**', 'Gemfile', 'Gemfile.lock', 'mac/*.py', 'mac/tests/stand_in.py', 'mac/tests/fixtures/**', '.github/workflows/android.yml']
   workflow_dispatch:
-# A newer push to the same branch supersedes a running check. Each release tag has its own group and is never cancelled.
+# On main a running check finishes, and only the newest push waiting behind it runs next. On other branches a newer
+# push cancels the running check. Each release tag has its own group and is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
 jobs:
