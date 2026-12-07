@@ -13,12 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
 
 if __package__:
-    from . import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
+    from . import claude_activity, codex_activity, commands, conversations, opencode, slack_targets, terminal_activity
     from .dictation import Dictation
     from .iterm_focus import ItermFocus, MissingTarget, ScriptWorker, SessionStatus
     from .target_names import TargetNames
 else:
-    import claude_activity, codex_activity, conversations, opencode, slack_targets, terminal_activity
+    import claude_activity, codex_activity, commands, conversations, opencode, slack_targets, terminal_activity
     from dictation import Dictation
     from iterm_focus import ItermFocus, MissingTarget, ScriptWorker, SessionStatus
     from target_names import TargetNames
@@ -55,19 +55,9 @@ def companion_version():
 MAC_VERSION = companion_version()
 
 
-def run(*args):
-    try:
-        proc = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=4)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ValueError(str(exc)) from exc
-    if proc.returncode:
-        raise ValueError(proc.stderr.strip() or "Command failed")
-    return proc.stdout.rstrip("\n")
-
-
 def superwhisper_record(verb):
     url = "superwhisper://record/" + verb
-    run("/usr/bin/open", "-g", "-b", "com.superduper.superwhisper", url)
+    commands.run("/usr/bin/open", "-g", "-b", "com.superduper.superwhisper", url)
 
 
 def window_name(value):
@@ -186,7 +176,7 @@ class Deck:
             args = ["display-message", "-p", TMUX_SERVER, ";", *args]
         # tmux separates records with LF. Other Unicode line separators may be
         # part of a name and must not break its association with the client tty.
-        rows = run("tmux", *args).split("\n")
+        rows = commands.run("tmux", *args).split("\n")
         if expected_server and (not rows or rows.pop(0) != expected_server):
             raise MissingTarget("tmux restarted, so this button’s window is gone.")
         if target and (not rows or rows.pop(0) != target):
@@ -209,7 +199,7 @@ class Deck:
             return self.live_windows
         fields = (TMUX_SERVER, "#{session_id}:#{window_id}", "#{window_index}", "#{session_name}", "#{window_name}")
         try:
-            rows = run("tmux", "list-windows", "-a", "-F", "\t".join(fields)).split("\n")
+            rows = commands.run("tmux", "list-windows", "-a", "-F", "\t".join(fields)).split("\n")
         except ValueError:
             rows = []
         return self.remember_windows([LiveWindow(*parts) for row in rows if len(parts := row.split("\t", 4)) == 5])
@@ -444,7 +434,7 @@ class Deck:
         live = []
         try:
             # tmux executes both queries with a single connection to its server.
-            rows = run("tmux", "list-clients", "-F", "client\t" + CLIENT_FORMAT, ";",
+            rows = commands.run("tmux", "list-clients", "-F", "client\t" + CLIENT_FORMAT, ";",
                        "list-windows", "-a", "-F", "\t".join(("window", WINDOW_FORMAT, TMUX_SERVER,
                                                                 ACTIVE_TERMINAL, "#{pane_title}"))).split("\n")
             window_rows = WindowRow.parse(rows)
@@ -673,7 +663,7 @@ class Deck:
             encoded = "".join(f"\\{byte:03o}" for byte in name.encode())
             command = f'rename-window -t {dest} -- "{encoded}"'
         command += f" ; display-message -p -t {dest} 'ok:#{{window_name}}'"
-        result = run("tmux", "if-shell", "-F", "-t", target, condition, command)
+        result = commands.run("tmux", "if-shell", "-F", "-t", target, condition, command)
         if not result.startswith("ok:"):
             raise ValueError("The tmux client or session changed. Choose the client and try again.")
         return window_name(result[3:])
@@ -834,7 +824,7 @@ class Handler(BaseHTTPRequestHandler):
                     target = slack_targets.channel_link(location["url"], lambda: location["team"])
                     target["name"] = location["name"]
                 else:
-                    target = slack_targets.channel_link(run("pbpaste"), lambda: current()["team"])
+                    target = slack_targets.channel_link(commands.run("pbpaste"), lambda: current()["team"])
                 self.reply(200, target)
             elif self.path == "/chats/codex":
                 self.reply(200, {"items": conversations.recent_codex()})
@@ -843,7 +833,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/chats/opencode":
                 self.reply(200, {"items": opencode.recent()})
             elif self.path == "/chats/clipboard":
-                self.reply(200, conversations.chat_target(run("pbpaste")))
+                self.reply(200, conversations.chat_target(commands.run("pbpaste")))
             elif self.path == "/tabs":
                 self.reply(200, self.server.deck.discover_tabs())
             else:

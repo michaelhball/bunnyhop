@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mac import bunny_hop as bridge
+from mac import commands
 from mac import target_names
 from mac.target_names import TargetNames
 
@@ -97,7 +98,7 @@ class FollowRestartTest(unittest.TestCase):
         self.deck.tabs_read_at = time.monotonic()
         rows = ("client\t/dev/ttys011\t$4:@7\t1/1\t20-200\n"
                 "window\t$4:@7\twork\t0\teditor\tzsh\t20-200\t%1=/dev/ttys011\t")
-        with patch.object(bridge, "run", return_value=rows), patch.object(self.deck.claude, "snapshot", return_value={}):
+        with patch.object(commands, "run", return_value=rows), patch.object(self.deck.claude, "snapshot", return_value={}):
             state = self.deck.state(source=old_tab, session="10-100/$1")
         self.assertEqual((state["sessionKey"], state["sourceTab"]), ("20-200/$4", new_tab))
         self.assertEqual([window["name"] for window in state["windows"]], ["editor"])
@@ -113,10 +114,10 @@ class FollowRestartTest(unittest.TestCase):
                     {**old_tabs[0], "id": "BBBBBBBB-0000-0000-0000-000000000001", "tty": "/dev/ttys011"}]
         work = "/dev/ttys001\t$1:@1\t1/1\t10-100\twork"
         with patch.object(self.deck.tab_reader, "call", return_value={"tabs": old_tabs}), \
-             patch.object(bridge, "run", return_value=work):
+             patch.object(commands, "run", return_value=work):
             self.deck.discover_tabs()
         with patch.object(self.deck.tab_reader, "call", return_value={"tabs": new_tabs}), \
-             patch.object(bridge, "run", return_value=work.replace("ttys001", "ttys011")):
+             patch.object(commands, "run", return_value=work.replace("ttys001", "ttys011")):
             self.deck.discover_tabs()
         old, new = old_tabs[0]["id"], new_tabs[1]["id"]
         self.assertEqual(self.deck.current_tab(old), new)

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mac import bunny_hop as bridge
+from mac import commands
 
 
 class TmuxIntegrationTest(unittest.TestCase):
@@ -37,14 +38,14 @@ class TmuxIntegrationTest(unittest.TestCase):
                     time.sleep(.05)
                 self.assertIsNone(client.poll())
 
-                original_run = bridge.run
+                original_run = commands.run
 
                 def isolated_run(binary, *args):
                     self.assertEqual(binary, "tmux")
                     return original_run("tmux", "-S", socket, *args)
 
                 deck = bridge.Deck("Terminal")
-                with patch.object(bridge, "run", isolated_run), patch.object(deck.mac_apps, "call"), \
+                with patch.object(commands, "run", isolated_run), patch.object(deck.mac_apps, "call"), \
                         patch.object(deck.claude, "snapshot", return_value={}):
                     opened = deck.state()
                     self.assertEqual([w["target"] for w in opened["windows"]], [first, second])
@@ -118,7 +119,7 @@ class TmuxIntegrationTest(unittest.TestCase):
                     time.sleep(.05)
                 return master, slave, client
 
-            original_run = bridge.run
+            original_run = commands.run
 
             def isolated_run(binary, *args):
                 return original_run("tmux", "-S", socket, *args) if binary == "tmux" else original_run(binary, *args)
@@ -126,7 +127,7 @@ class TmuxIntegrationTest(unittest.TestCase):
             deck = bridge.Deck("Terminal")
             opened = []
             try:
-                with patch.object(bridge, "run", isolated_run), patch.object(deck.mac_apps, "call"), \
+                with patch.object(commands, "run", isolated_run), patch.object(deck.mac_apps, "call"), \
                         patch.object(deck.claude, "snapshot", return_value={}):
                     opened.append(start("editor", "logs"))
                     before = deck.state(session="auto")

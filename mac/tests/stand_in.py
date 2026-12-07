@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from mac import bunny_hop
+from mac import bunny_hop, commands
 from mac.dictation import Dictation
 from mac.iterm_focus import MissingTarget
 
@@ -180,7 +180,7 @@ class StandIn:
         # Tests check the taps and renames that reach the Deck. Setting a side effect makes the next ones fail.
         deck.action = Mock(wraps=deck.action)
         deck.rename_window = Mock(wraps=deck.rename_window)
-        self.patches = [patch.object(bunny_hop, "run", self.run)]
+        self.patches = [patch.object(commands, "run", self.run)]
 
     def __enter__(self):
         for each in self.patches:

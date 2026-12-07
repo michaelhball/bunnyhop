@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from mac import bunny_hop as bridge
+from mac import commands
 from mac import companion
 
 
@@ -45,7 +46,7 @@ class BridgeTest(unittest.TestCase):
             state.assert_not_called()
             clients.assert_not_called()
 
-    @patch.object(bridge, "run")
+    @patch.object(commands, "run")
     def test_focus_uses_front_iterm_client_even_when_page_displays_another_session(self, run):
         deck = self.server.deck
         run.return_value = ("client\t/dev/a\t$1:@1\t11/1\t41-100\n"
@@ -55,7 +56,7 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(state["focusRoutes"], ["/tmux/41-100/$2:@6", "/tab/example"])
         self.assertNotIn("focusRoutes", deck.state(session="auto"))
 
-    @patch.object(bridge, "run")
+    @patch.object(commands, "run")
     def test_pairing_required_before_actions(self, run):
         self.assertEqual(self.send("POST", "/slack/todos", "wrong")[0], 401)
         self.assertEqual(self.send("POST", "/window/invalid")[0], 400)
@@ -148,7 +149,7 @@ class BridgeTest(unittest.TestCase):
                                             "url": "opencode://session/" + session})
             self.assertEqual(self.send("POST", "/chat/codex/" + session)[0], 400)
 
-    @patch.object(bridge, "run")
+    @patch.object(commands, "run")
     def test_opencode_terminals_report_the_session_their_title_names(self, run):
         run.return_value = ("client\t/dev/a\t$1:@1\t11/1\t41-100\n"
                             "window\t$1:@1\tWork\t0\tapi\topencode\t41-100\t%1=/dev/p1\tOC | Fix login\n"
@@ -217,10 +218,10 @@ class BridgeTest(unittest.TestCase):
                 thread.join()
 
     def test_multiple_clients_require_a_selection(self):
-        with patch.object(bridge, "run", return_value="client\t/dev/a\t$1:@1\t1/1\nclient\t/dev/b\t$2:@2\t2/2"):
+        with patch.object(commands, "run", return_value="client\t/dev/a\t$1:@1\t1/1\nclient\t/dev/b\t$2:@2\t2/2"):
             self.assertTrue(self.server.deck.state()["needsTmuxClient"])
 
-    @patch.object(bridge, "run")
+    @patch.object(commands, "run")
     def test_tab_picker_matches_session_names_by_tty_and_keeps_iterm_titles(self, run):
         names = ["R&D 🐇 #1; café", "資料\u2028Q \\ #{literal} | \"two\""]
         rows = [
@@ -256,7 +257,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_rename_checks_the_name_and_session_before_changing_a_window(self):
         deck = self.server.deck
-        with patch.object(bridge, "run") as run:
+        with patch.object(commands, "run") as run:
             for name in (None, "", " ", "line\nbreak", "a" * 129):
                 with self.assertRaises(ValueError):
                     deck.rename_window("$1:@2", name, None, "41-100", "41-100/$1")
@@ -264,7 +265,7 @@ class BridgeTest(unittest.TestCase):
                 deck.rename_window("$2:@2", "Other session", None, "41-100", "41-100/$1")
             run.assert_not_called()
 
-    @patch.object(bridge, "run")
+    @patch.object(commands, "run")
     def test_a_page_shows_only_its_own_sessions_windows(self, run):
         deck = self.server.deck
         deck.tabs = {"chosen": {"tty": "/dev/test", "client": "42/7"}}
@@ -278,7 +279,7 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual((windows[0]["agentStatus"], windows[0]["agent"]), ("idle", "claude"))
         snapshot.assert_called_once_with({"/dev/tty1": ("41-100", "%1")})
 
-    @patch.object(bridge, "run")
+    @patch.object(commands, "run")
     def test_codex_windows_report_the_state_in_their_title(self, run):
         run.return_value = ("client\t/dev/a\t$1:@1\t11/1\t41-100\n"
                             "window\t$1:@1\tWork\t0\tapi\tcodex\t41-100\t%1=/dev/p1\t\u280b Fix login | api\n"
@@ -344,14 +345,14 @@ class BridgeTest(unittest.TestCase):
             self.send("GET", "/state", headers={"X-Bunny-Hop-Tabs": new_tab})
             reader.assert_called_once_with(target=deck.read_tabs, daemon=True)
 
-    @patch.object(bridge, "run")
+    @patch.object(commands, "run")
     def test_pinned_tmux_window_rejects_recycled_ids_after_restart(self, run):
         run.return_value = "42-101\n/dev/test\t$1:@1\t57/9"
         with self.assertRaisesRegex(ValueError, "tmux restarted"):
             self.server.deck.action("/tmux/41-100/$1:@1", None, "41-100/$1")
         self.assertEqual(run.call_count, 1)
 
-    @patch.object(bridge, "run")
+    @patch.object(commands, "run")
     def test_scoped_pages_share_one_attached_pin_snapshot(self, run):
         run.return_value = ("client\t/dev/a\t$1:@1\t11/1\t41-100\nclient\t/dev/b\t$2:@2\t22/2\t41-100\n"
                             "window\t$1:@1\tWork\t0\tSame\tsh\t41-100\t%1=/dev/p1\n"
@@ -378,14 +379,14 @@ class BridgeTest(unittest.TestCase):
         for source in (None, "closed"):
             with self.assertRaises(bridge.ChooseTmuxClient):
                 deck.session_client(clients, "41-100/$1", source)
-        with patch.object(bridge,"run") as run:
+        with patch.object(commands, "run") as run:
             for key in ["41-100/$2","42-100/$1","auto"]:
                 with self.assertRaisesRegex(ValueError,"requested tmux session"):
                     deck.action("/tmux/41-100/$1:@1", session=key)
             self.assertEqual(self.send("GET","/state",headers={"X-Bunny-Hop-Session":"not a key"})[0],400)
             run.assert_not_called()
 
-    @patch.object(bridge, "run")
+    @patch.object(commands, "run")
     def test_single_iterm_client_finds_host_tab_without_setup(self, run):
         deck = bridge.Deck("iTerm")
         deck.tabs = {"asession": {"id": "asession", "tty": "/dev/test", "client": "42/7"}}
