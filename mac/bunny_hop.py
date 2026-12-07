@@ -95,22 +95,25 @@ class Deck:
     def claude_code_activity(self, wanted):
         return conversations.claude_code_activity(wanted, self.claude.by_session())
 
-    def focus_routes(self, details):
+    def focus_routes(self, details, clients=None, former=None):
+        """Return the routes of what is in front on the Mac, each followed by the routes of buttons pinned before a
+        restart that lead to it now. clients and former are the attached tmux clients and {old route: live route} for
+        tmux buttons, when the caller has read them already."""
         routes, tty, aliases = self.foreground(details)
-        if tty and "tmux" in details:
+        if tty and clients is None and "tmux" in details:
             try:
-                self.add_focused_tmux(routes, tmux.clients().get(tty))
+                clients, _ = self.restarts.read()
             except ValueError:
                 pass  # iTerm may be in front without an attached tmux server.
-        if any(route.startswith("/tmux/") for route in routes) and self.names.keys("/tmux/"):
-            aliases |= self.restarts.former_routes(self.restarts.windows(fresh_for=5))
-        return self.with_former_routes(routes, aliases)
+        if tty and clients:
+            self.add_focused_tmux(routes, clients.get(tty))
+        if former is None and any(route.startswith("/tmux/") for route in routes):
+            former = self.restarts.former_routes(self.restarts.windows(fresh_for=5))
+        return self.with_former_routes(routes, aliases | (former or {}))
 
     def state(self, source=None, session="auto", focus=None):
         response = {"windows": [], "pinWindows": [], "notice": ""}
-        tty_in_focus, aliases = None, {}
-        if focus is not None:
-            response["focusRoutes"], tty_in_focus, aliases = self.foreground(focus)
+        clients, former = {}, {}
         try:
             clients, windows = tmux.read()
             live = self.restarts.remember(windows)
@@ -119,8 +122,6 @@ class Deck:
             session, source = self.restarts.live_session(session, live), self.iterm.current(source)
             if source and source != requested:
                 response["sourceTab"] = source
-            if tty_in_focus:
-                self.add_focused_tmux(response["focusRoutes"], clients.get(tty_in_focus))
             selected = None
             try:
                 selected = clients[self.session_client(clients, session, source)]
@@ -132,7 +133,6 @@ class Deck:
                                       for w in windows if "pinRoute" in w]
             # Buttons pinned before a tmux restart show the window that has their names now.
             former = self.restarts.former_routes(live)
-            aliases |= former
             pins = {pin["pinRoute"]: pin for pin in response["pinWindows"]}
             response["pinWindows"] += [{**pins[now], "pinRoute": route} for route, now in former.items() if now in pins]
             if selected:
@@ -140,8 +140,8 @@ class Deck:
                 response["windows"] = [w for w in windows if w["target"].partition(":")[0] == selected.session_id]
         except ValueError as exc:
             response.update(notice=str(exc), needsTmuxClient=True)
-        if "focusRoutes" in response:
-            response["focusRoutes"] = self.with_former_routes(response["focusRoutes"], aliases)
+        if focus is not None:
+            response["focusRoutes"] = self.focus_routes(focus, clients, former)
         return response
 
     def with_former_routes(self, routes, aliases):

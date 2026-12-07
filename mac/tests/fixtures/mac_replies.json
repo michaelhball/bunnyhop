@@ -118,10 +118,10 @@
     }
    ],
    "notice": "",
+   "sessionKey": "42-100/$0",
    "focusRoutes": [
     "/tmux/42-100/$0:@1"
    ],
-   "sessionKey": "42-100/$0",
    "macVersion": "1.0.0",
    "codexActivity": {
     "cccccccc-1111-4111-8111-0123456789ab": "busy"
