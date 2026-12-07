@@ -178,7 +178,7 @@ class StandIn:
         # Superwhisper's record steps and its keyboard shortcuts both land in recordings, in order.
         deck.dictation = Dictation(self.recordings.append, self.recordings.append)
         # Tests check the taps and renames that reach the Deck. Setting a side effect makes the next ones fail.
-        deck.action = Mock(wraps=deck.action)
+        deck.tap = Mock(wraps=deck.tap)
         deck.rename_window = Mock(wraps=deck.rename_window)
         self.patches = [patch.object(commands, "run", self.run)]
 

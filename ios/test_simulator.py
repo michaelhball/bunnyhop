@@ -65,7 +65,7 @@ class SimulatorMac(StandIn):
         deck = self.deck
         deck.codex.snapshot = self.chat_states
         self.real_state, deck.state = deck.state, self.state
-        deck.action.side_effect = self.action
+        deck.tap.side_effect = self.action
         self.real_rename = deck.rename_window._mock_wraps
         deck.rename_window.side_effect = self.rename
 
@@ -121,7 +121,7 @@ class SimulatorMac(StandIn):
                 self.actions.append((path, source, session))
                 if self.actions != [(TARGET, *PERSONAL[:2])][:len(self.actions)]:
                     raise ValueError("Unexpected action order or source headers in the simulator fixture.")
-        return self.deck.action._mock_wraps(path, source, session)
+        return self.deck.tap._mock_wraps(path, source, session)
 
 
 class LocalHandler(companion.LANHandler):

@@ -5,15 +5,15 @@ import unicodedata
 from threading import Lock
 
 if __package__:
-    from . import (claude_activity, codex_activity, commands, conversations, opencode, slack_targets,
-                   terminal_activity, tmux)
+    from . import (claude_activity, codex_activity, commands, conversations, opencode, targets, terminal_activity,
+                   tmux)
     from .dictation import Dictation
     from .iterm_focus import APP_SCRIPTS, ScriptWorker
     from .iterm_tabs import ItermTabs
     from .tmux_restarts import TmuxRestarts
     from .target_names import TargetNames
 else:
-    import claude_activity, codex_activity, commands, conversations, opencode, slack_targets, terminal_activity, tmux
+    import claude_activity, codex_activity, commands, conversations, opencode, targets, terminal_activity, tmux
     from dictation import Dictation
     from iterm_focus import APP_SCRIPTS, ScriptWorker
     from iterm_tabs import ItermTabs
@@ -22,9 +22,6 @@ else:
 
 # A browser tab or window button: its kind, the browser process it was pinned in, and the tab or window.
 BROWSER_ITEM = re.compile(r"(tab|browser)_([0-9]+_[0-9.]+)_([0-9A-Za-z.-]+)")
-SESSION_ID = re.compile(conversations.UUID)
-# A Mac app's bundle ID, or a process key for an app without one.
-APP_ID = re.compile(r"[a-zA-Z0-9._-]{1,255}")
 SLACK = "com.tinyspeck.slackmacgap"
 
 
@@ -51,11 +48,6 @@ class Deck:
             superwhisper_record,
             lambda op: self.mac_apps.call({"op": op}),
         )
-
-    def follow_restart(self, path, source, session):
-        """Replace tmux and iTerm IDs from before a restart with the IDs of the same-named live targets."""
-        path, session = self.restarts.follow(path, session)
-        return path, self.iterm.current(source), session
 
     def session_client(self, clients, session, source):
         attached = {tty: client for tty, client in clients.items() if tmux.SESSION_KEY.fullmatch(client.session_key)
@@ -88,7 +80,7 @@ class Deck:
             chat = ("opencode", self.opencode.shown_in_app(focus["openCodeTitle"]))
         if chat and chat[0] == "opencode" and chat[1] and opencode.SESSION_ID.fullmatch(chat[1]):
             routes.insert(0, f"/chat/opencode/{chat[1]}")
-        elif chat and chat[0] in conversations.ROUTES and chat[1] and SESSION_ID.fullmatch(chat[1]):
+        elif chat and chat[0] in conversations.ROUTES and chat[1] and targets.UUID.fullmatch(chat[1]):
             routes.insert(0, f"/chat/{chat[0]}/{chat[1].lower()}")
         return routes, focus.get("tty")
 
@@ -223,23 +215,24 @@ class Deck:
                 activity[key] = {"status": "busy", "agent": "program", "program": program}
         return {requested: activity[key] for requested, (key, _) in shown.items() if key in activity}
 
-    def mac_target(self, path, listing=False):
-        parts = path.split("/")
-        if parts == ["", "apps"] and listing:
+    def list_apps(self, path):
+        """List the open Mac apps for /apps, an app's windows for /apps/<app>, or a browser's tabs for
+        /apps/<app>/tabs."""
+        if path == "/apps":
             return self.mac_apps.call({"op": "apps"})
-        if len(parts) not in (3, 4) or parts[:2] != ["", "apps"]:
-            raise ValueError("Invalid app destination")
-        if not all(APP_ID.fullmatch(key) for key in parts[2:]):
-            raise ValueError("Invalid app destination")
-        if listing and parts[3:] == ["tabs"]:
-            return self.remember_browser(parts[2], self.mac_apps.call({"op": "browserTabs", "app": parts[2]}, timeout=45))
-        if listing and len(parts) != 3:
+        app = targets.parse(path)
+        if not isinstance(app, targets.MacApp) or app.item not in (None, "tabs"):
             raise ValueError("Invalid window list")
-        if listing:
-            return self.remember_browser(parts[2], self.mac_apps.call({"op": "windows", "app": parts[2], "window": None},
-                                                                      timeout=45))
-        request = {"op": "focus", "app": parts[2], "window": parts[3] if len(parts) == 4 else None}
-        if len(parts) == 4 and (remembered := self.remembered_browser(parts[2], parts[3])):
+        if app.item == "tabs":
+            return self.remember_browser(app.app, self.mac_apps.call({"op": "browserTabs", "app": app.app}, timeout=45))
+        return self.remember_browser(app.app, self.mac_apps.call({"op": "windows", "app": app.app, "window": None},
+                                                                 timeout=45))
+
+    def focus_app(self, app):
+        """Bring a Mac app, or one of its windows or tabs, forward. A window or tab from before the app restarted
+        leads to the one with its remembered title, given name, or address."""
+        request = {"op": "focus", "app": app.app, "window": app.item}
+        if app.item and (remembered := self.remembered_browser(app.app, app.item)):
             request["remembered"] = remembered
         return self.mac_apps.call(request, timeout=4)
 
@@ -316,35 +309,48 @@ class Deck:
             raise ValueError("tmux did not keep that name. Try again.")
         return actual
 
-    def action(self, path, source=None, session=None):
-        if pinned := tmux.PINNED_WINDOW.fullmatch(path):
-            self.select_window(pinned[2], source, session, pinned[1])
-        elif path.startswith("/mic/"):
-            parts = path.split("/")
-            if len(parts) != 4 or not SESSION_ID.fullmatch(parts[2]) or parts[3] not in {"start", "start-send", "keep", "finish", "stop"}:
-                raise ValueError("Invalid dictation request")
-            self.dictation.command(parts[2].lower(), parts[3])
-        elif path in ("/slack/todos", "/slack/unread-activity", "/slack/unread-threads"):
-            self.mac_apps.call({"op": "slackView", "app": SLACK, "view": path.rsplit("/", 1)[1]})
-        elif path.startswith("/slack/channel/"):
-            match = re.fullmatch(r"/slack/channel/(" + slack_targets.TEAM + ")/(" + slack_targets.CHANNEL + ")", path)
-            if not match:
-                raise ValueError("Invalid Slack channel")
-            self.mac_apps.call({"op": "chat", "app": SLACK,
-                                "url": f"slack://channel?team={match[1]}&id={match[2]}"})
-        elif path.startswith("/chat/"):
-            parts = path.split("/")
-            ids = opencode.SESSION_ID if parts[2:3] == ["opencode"] else SESSION_ID
-            if len(parts) != 4 or parts[2] not in conversations.ROUTES or not ids.fullmatch(parts[3]):
-                raise ValueError("Invalid conversation")
-            bundle, prefix = conversations.ROUTES[parts[2]]
-            self.mac_apps.call({"op": "chat", "app": bundle, "url": prefix + parts[3]})
-        elif path.startswith("/tab/"):
-            self.iterm.select(path[5:])
-        elif path.startswith("/apps/"):
-            self.mac_target(path)
-        else:
+    def follow(self, target, source, session):
+        """Replace a tmux window, tmux session, or iTerm tab from before a restart with the live one that has the same
+        names."""
+        target, session = self.restarts.follow(target, session)
+        return target, self.iterm.current(source), session
+
+    def tap(self, route, source=None, session=None):
+        """Open a button's target on the Mac. source and session are the iTerm tab and tmux session of the button's
+        page."""
+        target = targets.parse(route)
+        if isinstance(target, targets.Rename):
+            raise ValueError("Expected a window name")
+        self.open_target(*self.follow(target, source, session))
+
+    def rename(self, route, name, source=None, session=None):
+        """Rename the tmux window of a button's rename route, and return the name tmux kept."""
+        target = targets.parse(route)
+        if not isinstance(target, targets.Rename):
             raise ValueError("Unknown action")
+        window, source, session = self.follow(target.window, source, session)
+        return self.rename_window(window.window, name, source, window.server, session)
+
+    def open_target(self, target, source=None, session=None):
+        """Bring a target forward on the Mac, or take a dictation step. source and session are the iTerm tab and tmux
+        session of the page a tmux window's button is on."""
+        match target:
+            case targets.TmuxWindow():
+                self.select_window(target.window, source, session, target.server)
+            case targets.Recording():
+                self.dictation.command(target.token, target.verb)
+            case targets.SlackView():
+                self.mac_apps.call({"op": "slackView", "app": SLACK, "view": target.view})
+            case targets.SlackChannel():
+                self.mac_apps.call({"op": "chat", "app": SLACK,
+                                    "url": f"slack://channel?team={target.team}&id={target.channel}"})
+            case targets.Chat():
+                bundle, prefix = conversations.ROUTES[target.kind]
+                self.mac_apps.call({"op": "chat", "app": bundle, "url": prefix + target.id})
+            case targets.ItermTab():
+                self.iterm.select(target.id)
+            case targets.MacApp():
+                self.focus_app(target)
 
     def select_window(self, target, source, session, server):
         """Show a tmux window in the terminal tab of the client that shows its session."""

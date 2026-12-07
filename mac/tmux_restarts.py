@@ -3,10 +3,10 @@ before a tmux restart leads to."""
 import time
 
 if __package__:
-    from . import tmux
+    from . import targets, tmux
     from .iterm_focus import MissingTarget
 else:
-    import tmux
+    import targets, tmux
     from iterm_focus import MissingTarget
 
 
@@ -73,18 +73,17 @@ class TmuxRestarts:
                     former[route] = live
         return former
 
-    def follow(self, path, session):
-        """Replace the window in a tmux button's path and the page's session key with the live ones that have the
-        remembered names. Raise MissingTarget when no window has the button's names."""
-        pinned = tmux.PINNED_WINDOW.fullmatch(path) or tmux.PINNED_RENAME.fullmatch(path)
+    def follow(self, target, session):
+        """Return the target and page session key with a tmux window and session from before a restart replaced by the
+        live ones that have the remembered names. Raise MissingTarget when no window has the button's names."""
+        pinned = isinstance(target, targets.TmuxWindow)
         if pinned or session not in (None, "auto"):
             windows = self.windows()
             if pinned:
-                route = f"/tmux/{pinned[1]}/{pinned[2]}"
-                live = self.live_route(route, windows)
-                if live and live != route:
-                    path = live + path[len(route):]
-                elif not live and (name := self.names.name("window:" + route[len("/tmux/"):])):
+                live = self.live_route(target.route, windows)
+                if live and live != target.route:
+                    target = targets.parse(live)
+                elif not live and (name := self.names.name("window:" + target.route[len("/tmux/"):])):
                     raise MissingTarget(f"No tmux window called “{name[1]}” is open in the session “{name[0]}”.")
             session = self.live_session(session, windows)
-        return path, session
+        return target, session

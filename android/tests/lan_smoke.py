@@ -361,16 +361,16 @@ def run():
             wait_for_text("Try your first hop")
             assert wait_for_text("Launch").get("selected") == "true"
             screenshot("first-hop-try")
-            deck.action.side_effect = ValueError("Open Brave Browser and try again.")
+            deck.tap.side_effect = ValueError("Open Brave Browser and try again.")
             tap("Brave Browser, Mac app")
             wait_for_text("Open Brave Browser and try again.")
             wait_for_text("Try your first hop")
-            deck.action.side_effect = None
+            deck.tap.side_effect = None
             tap("Brave Browser, Mac app")
             wait_for_text("First hop complete. Use + to add another button.")
-            assert deck.action.call_count == 2
-            deck.action.assert_called_with("/apps/com.brave.Browser", None, None)
-            deck.action.reset_mock()
+            assert deck.tap.call_count == 2
+            deck.tap.assert_called_with("/apps/com.brave.Browser", None, None)
+            deck.tap.reset_mock()
             relaunch()
             wait_for_text("Brave Browser, Mac app")
             assert all(n.get("text") != "Try your first hop" for n in current_tree().iter("node"))
@@ -409,12 +409,12 @@ def run():
             tap(mic, hold=True)
             wait_for_text(mic)
             for _ in range(20):
-                commands = [c.args[0] for c in deck.action.call_args_list if c.args[0].startswith("/mic/")]
+                commands = [c.args[0] for c in deck.tap.call_args_list if c.args[0].startswith("/mic/")]
                 if len(commands) >= 2: break
                 time.sleep(.1)
             assert [s.rsplit("/", 1)[-1] for s in commands] == ["start-send", "finish"], commands
             assert commands[0].rsplit("/", 1)[0] == commands[1].rsplit("/", 1)[0]
-            deck.action.reset_mock()
+            deck.tap.reset_mock()
             tap("Settings")
             tap("Tap to start and finish")
             tap("Press Return after dictation")
@@ -474,7 +474,7 @@ def run():
             wait_for_text("Research, QA work · window 1 · zsh")
             assert deck.rename_window.call_count == 2
             deck.rename_window.assert_called_with("$0:@1", "Research", work_tab["id"], "42-100", work_key)
-            deck.action.assert_not_called()
+            deck.tap.assert_not_called()
 
             tap("Add a button")
             tap("Mac app or window")
@@ -493,14 +493,14 @@ def run():
             notes_xy, research_xy = centers("Notes, Mac app", "Research, QA work · window 1 · zsh")
             assert (research_xy[1], research_xy[0]) < (notes_xy[1], notes_xy[0])
             closed = "This app is closed. Open it on your Mac to use this button."
-            deck.action.side_effect = ValueError(closed)
+            deck.tap.side_effect = ValueError(closed)
             tap("Notes, Mac app")
             wait_for_text(closed)
             # The shortcut remains available and another action can follow.
-            deck.action.side_effect = None
+            deck.tap.side_effect = None
             tap("First, QA work · window 0 · zsh")
             wait_for_text("Notes, Mac app")
-            assert any(call.args[0] == "/apps/org.example.notes" for call in deck.action.call_args_list)
+            assert any(call.args[0] == "/apps/org.example.notes" for call in deck.tap.call_args_list)
 
             tap("Add a page")
             tap("Blank page")
@@ -523,23 +523,23 @@ def run():
             del mac.window_status["@1"]
             # A button whose window is gone offers to pick its window again from the same list.
             gone = "No tmux window called “Analysis” is open in the session “work”."
-            deck.action.side_effect = MissingTarget(gone)
+            deck.tap.side_effect = MissingTarget(gone)
             place = centers("Analysis, tmux window")[0]
             tap("Analysis, tmux window")
             wait_for_text(gone)
-            deck.action.side_effect = None
+            deck.tap.side_effect = None
             tap("Pick again")
             tap("First · QA work · window 0 · zsh")
             # A tmux button shows its window's name, so the button now reads First. It keeps its place.
             assert centers("First, tmux window")[0] == place, ("moved", place)
             tap("First, tmux window")
-            wait_for_action(deck.action, f"/tmux/{work_key}:@0", work_tab["id"], work_key)
+            wait_for_action(deck.tap, f"/tmux/{work_key}:@0", work_tab["id"], work_key)
             # Pick again from the button's menu returns it to its window for the steps below.
             tap("First, tmux window", hold=True)
             tap("Pick again…")
             tap("Analysis · QA work · window 1 · zsh")
             tap("Analysis, tmux window")
-            wait_for_action(deck.action, f"/tmux/{work_key}:@1", work_tab["id"], work_key)
+            wait_for_action(deck.tap, f"/tmux/{work_key}:@1", work_tab["id"], work_key)
             tap("Work", hold=True)
             tap("Rename page")
             wait_for_text("Work", editable=True)
@@ -592,7 +592,7 @@ def run():
             tap("Review, tmux window")
             mac.window_status["@2"] = "busy"
             wait_for_text("Review, tmux window, Claude Working")
-            deck.action.assert_any_call(play_window, play_tab["id"], play_key)
+            deck.tap.assert_any_call(play_window, play_tab["id"], play_key)
             del mac.window_status["@2"]
             tap("Review, tmux window", hold=True)
             tap("Rename tmux window")
@@ -611,12 +611,12 @@ def run():
                 assert wait_for_text(previous_tab).get("selected") == "true", previous_tab
             pin_tmux_window("Shipped · QA play · window 0 · zsh", "QA play · Window 2 · Tab 3")
             verify_grid_add("Analysis, tmux window", "Shipped, tmux window")
-            deck.action.reset_mock()
+            deck.tap.reset_mock()
             tap("Analysis, tmux window")
             tap("Shipped, tmux window")
             tap("Add a button")
-            deck.action.assert_any_call(work_window, work_tab["id"], work_key)
-            deck.action.assert_any_call(play_window, play_tab["id"], play_key)
+            deck.tap.assert_any_call(work_window, work_tab["id"], work_key)
+            deck.tap.assert_any_call(play_window, play_tab["id"], play_key)
             tap("iTerm tab")
             tap("tmux attach · Window 2 · Tab 3")
             wait_for_text("tmux attach, iTerm tab")
@@ -657,7 +657,7 @@ def run():
             tap("Retry")
             server.unavailable = False
             wait_for_text("Connected to Mac")
-            assert any(call.args[0] == "/tmux/42-100/$0:@1" for call in deck.action.call_args_list)
+            assert any(call.args[0] == "/tmux/42-100/$0:@1" for call in deck.tap.call_args_list)
             tap("Add a page")
             tap("Blank page")
             save_text("", "Tiny")
@@ -686,7 +686,7 @@ def run():
                 tap("Pin " + title.lower())
                 tap(title + ", Slack")
                 wait_for_text("Connected to Mac")
-                assert any(call.args[0] == route for call in deck.action.call_args_list)
+                assert any(call.args[0] == route for call in deck.tap.call_args_list)
             apps[:] = [{"id": "com.openai.codex", "name": "Codex", "running": True}]
             tap("Add a button")
             tap("Mac app or window")
@@ -700,7 +700,7 @@ def run():
             chat_states[chat["id"]] = "idle"
             tap(label + ", Codex Ready")
             wait_for_text("Connected to Mac")
-            deck.action.assert_any_call("/chat/codex/" + chat["id"], None, None)
+            deck.tap.assert_any_call("/chat/codex/" + chat["id"], None, None)
             apps[:] = [{"id": "com.anthropic.claudefordesktop", "name": "Claude", "running": True}]
             tap("Add a button")
             tap("Mac app or window")
@@ -712,7 +712,7 @@ def run():
             session_states[session["id"]] = "waiting"
             tap(session_label + ", Claude Needs input")
             wait_for_text("Connected to Mac")
-            deck.action.assert_any_call("/chat/claude-code/" + session["id"], None, None)
+            deck.tap.assert_any_call("/chat/claude-code/" + session["id"], None, None)
             apps[:] = [{"id": "ai.opencode.desktop", "name": "OpenCode", "running": True}]
             tap("Add a button")
             tap("Mac app or window")
@@ -724,13 +724,13 @@ def run():
             opencode_states[opencode_session["id"]] = "busy"
             tap(opencode_label + ", OpenCode Working")
             wait_for_text("Connected to Mac")
-            deck.action.assert_any_call("/chat/opencode/" + opencode_session["id"], None, None)
+            deck.tap.assert_any_call("/chat/opencode/" + opencode_session["id"], None, None)
             apps[:] = [{"id": "com.openai.codex", "name": "Codex", "running": True}]
             chat_states.clear()
             wait_for_text(label)
             chat_states[chat["id"]] = "busy"
             wait_for_text(label + ", Codex Working")
-            actions_before = deck.action.call_count
+            actions_before = deck.tap.call_count
             # Break both paths to the fixture even if the emulator falls back to cellular.
             # Changing the emulator's real Wi-Fi link must produce a notice of its own.
             server.unavailable = True
@@ -740,16 +740,16 @@ def run():
                 wait_for_text("Retry")
                 tap(label)
                 wait_for_notice("Tap your button again once connected.")
-                assert deck.action.call_count == actions_before
+                assert deck.tap.call_count == actions_before
             finally:
                 adb("shell", "svc", "wifi", "enable")
                 server.unavailable = False
             wait_for_text(label + ", Codex Working")
             wait_for_text("Reconnected. Tap your button again.")
-            assert deck.action.call_count == actions_before, "A disconnected tap was replayed"
+            assert deck.tap.call_count == actions_before, "A disconnected tap was replayed"
             tap(label + ", Codex Working")
             wait_for_text("Connected to Mac")
-            assert deck.action.call_count == actions_before + 1
+            assert deck.tap.call_count == actions_before + 1
             devices.revoke()
             wait_for_text("Disconnected by Mac. Pair again to reconnect.")
             wait_for_text("Pair Mac")
@@ -794,7 +794,7 @@ def run():
             button = "Sprint board, Brave Browser tab"
             tap(button)
             wait_for_text("Connected to Mac")
-            deck.action.assert_any_call(route, None, None)
+            deck.tap.assert_any_call(route, None, None)
             # Change foreground independently of the most recently tapped tile.
             for focused in (route, "/apps/com.openai.codex", "/apps/org.example.Elsewhere"):
                 foreground[:] = [focused]

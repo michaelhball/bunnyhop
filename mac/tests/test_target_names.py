@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mac import bunny_hop as bridge
-from mac import commands, tmux
+from mac import commands, targets, tmux
 from mac import target_names
 from mac.target_names import TargetNames
 
@@ -85,8 +85,8 @@ class FollowRestartTest(unittest.TestCase):
         renamed = [after[0], after[1], tmux.LiveWindow("20-200", "$4:@7", "0", "work", "notes")]
         self.assertIsNone(self.deck.restarts.live_route(before[0].route, renamed))
         with patch.object(self.deck.restarts, "windows", return_value=after):
-            path, source, session = self.deck.follow_restart(before[1].route + "/rename", None, "10-100/$1")
-        self.assertEqual((path, session), ("/tmux/20-200/$4:@8/rename", "20-200/$4"))
+            moved = self.deck.restarts.follow(targets.parse(before[1].route), "10-100/$1")
+        self.assertEqual(moved, (targets.TmuxWindow("20-200", "$4:@8"), "20-200/$4"))
         focused = self.deck.with_former_routes(["/tmux/20-200/$4:@7", "/apps/com.googlecode.iterm2"], after)
         self.assertEqual(focused, ["/tmux/20-200/$4:@7", before[0].route, "/apps/com.googlecode.iterm2"])
 
@@ -140,12 +140,12 @@ class FollowRestartTest(unittest.TestCase):
                              "position": 2}]}
         windows = {"items": [{"id": window, "name": "Docs", "given": "Research", "addresses": ["0a0b0c0d", "1"]}]}
         with patch.object(self.deck.mac_apps, "call", side_effect=[listed, windows, {}, {}]) as call:
-            self.assertEqual(self.deck.mac_target(f"/apps/{brave}/tabs", listing=True)["items"],
+            self.assertEqual(self.deck.list_apps(f"/apps/{brave}/tabs")["items"],
                              [{"id": tab, "name": "Docs", "location": "Window 1 · Tab 2"}])
-            self.assertEqual(self.deck.mac_target(f"/apps/{brave}", listing=True)["items"],
+            self.assertEqual(self.deck.list_apps(f"/apps/{brave}")["items"],
                              [{"id": window, "name": "Docs"}])
-            self.deck.mac_target(f"/apps/{brave}/{tab}")
-            self.deck.mac_target(f"/apps/{brave}/{window}")
+            self.deck.tap(f"/apps/{brave}/{tab}")
+            self.deck.tap(f"/apps/{brave}/{window}")
         self.assertEqual(call.call_args_list[2].args[0]["remembered"],
                          {"kind": "tab", "address": "0a0b0c0d", "position": 2})
         self.assertEqual(call.call_args_list[3].args[0]["remembered"],
@@ -160,7 +160,7 @@ class FollowRestartTest(unittest.TestCase):
         self.assertEqual(self.deck.remembered_browser(brave, tab)["address"], "99999999")
         # Another app's window is found by its title after the app or the bridge restarts.
         with patch.object(self.deck.mac_apps, "call", return_value={"items": [{"id": "ax_1", "name": "Drafts"}]}):
-            self.assertEqual(self.deck.mac_target("/apps/org.example.notes", listing=True)["items"],
+            self.assertEqual(self.deck.list_apps("/apps/org.example.notes")["items"],
                              [{"id": "ax_1", "name": "Drafts"}])
         self.assertEqual(self.deck.remembered_browser("org.example.notes", "ax_1"), {"kind": "titled", "title": "Drafts"})
 

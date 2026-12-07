@@ -7,11 +7,13 @@ from pathlib import Path
 
 if __package__:
     from . import commands, conversations, opencode, slack_targets, tmux
-    from .bunny_hop import APP_ID, SESSION_ID, SLACK
+    from .bunny_hop import SLACK
+    from .targets import APP_ID, UUID as SESSION_ID
     from .iterm_focus import MissingTarget
 else:
     import commands, conversations, opencode, slack_targets, tmux
-    from bunny_hop import APP_ID, SESSION_ID, SLACK
+    from bunny_hop import SLACK
+    from targets import APP_ID, UUID as SESSION_ID
     from iterm_focus import MissingTarget
 
 
@@ -95,17 +97,16 @@ class Handler(BaseHTTPRequestHandler):
             if len(keys) > 1 or (session is not None and session != "auto" and not tmux.SESSION_KEY.fullmatch(session)):
                 raise ValueError("Invalid tmux session")
             if post:
-                response = {}
                 with self.server.deck.action_lock:
                     # A queued or partially read request can outlive a Mac-side disconnect.
                     if not self.authorized():
                         self.close_connection = True
                         return self.reply(401, {"error": "The Mac disconnected this phone."})
-                    path, source, session = self.server.deck.follow_restart(self.path, source, session)
-                    if rename := tmux.PINNED_RENAME.fullmatch(path) if rename else None:
-                        response["name"] = self.server.deck.rename_window(rename[2], data["name"], source, rename[1], session)
+                    if rename:
+                        response = {"name": self.server.deck.rename(self.path, data["name"], source, session)}
                     else:
-                        self.server.deck.action(path, source, session)
+                        self.server.deck.tap(self.path, source, session)
+                        response = {}
                 self.reply(200, response)
             elif self.path in ("/state", "/focus"):
                 details = self.headers.get("X-Bunny-Hop-Focus", "")
@@ -133,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
                     state["openCodeActivity"] = self.server.deck.opencode.by_session(openers)
                 self.reply(200, state)
             elif self.path == "/apps" or self.path.startswith("/apps/"):
-                self.reply(200, self.server.deck.mac_target(self.path, listing=True))
+                self.reply(200, self.server.deck.list_apps(self.path))
             elif (icon := re.fullmatch(r"/icons/(" + APP_ID.pattern + ")", self.path)):
                 self.reply(200, self.server.deck.mac_apps.call({"op": "icon", "app": icon[1]}))
             elif self.path in ("/slack/current", "/slack/clipboard"):

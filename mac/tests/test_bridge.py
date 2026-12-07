@@ -12,7 +12,7 @@ from pathlib import Path
 
 from mac import api
 from mac import bunny_hop as bridge
-from mac import commands, iterm_tabs, tmux
+from mac import commands, iterm_tabs, targets, tmux
 from mac.iterm_focus import MissingTarget
 from mac import companion
 
@@ -84,21 +84,21 @@ class BridgeTest(unittest.TestCase):
 
     def test_a_button_whose_target_is_gone_gets_410_so_the_phone_offers_to_pick_again(self):
         tab = "/tab/AAAAAAAA-0000-0000-0000-000000000001"
-        with patch.object(self.server.deck, "action", side_effect=MissingTarget("That iTerm tab has closed.")):
+        with patch.object(self.server.deck, "tap", side_effect=MissingTarget("That iTerm tab has closed.")):
             self.assertEqual(self.send("POST", tab), (410, {"error": "That iTerm tab has closed.", "missing": True}))
-        with patch.object(self.server.deck, "action", side_effect=ValueError("Open iTerm and try again.")):
+        with patch.object(self.server.deck, "tap", side_effect=ValueError("Open iTerm and try again.")):
             self.assertEqual(self.send("POST", tab), (400, {"error": "Open iTerm and try again."}))
 
     def test_button_headers_are_bounded_and_lowercase_ids_unless_case_sensitive(self):
         chat, other = "abcdefab-0123-4567-89ab-cdef12345678", "12345678-0123-4567-89ab-cdef12345678"
-        self.assertEqual(api.watch_ids([], bridge.SESSION_ID), frozenset())
-        self.assertIsNone(api.watch_ids(["all"], bridge.SESSION_ID))
-        self.assertEqual(api.watch_ids([chat.upper() + "," + other], bridge.SESSION_ID), {chat, other})
+        self.assertEqual(api.watch_ids([], targets.UUID), frozenset())
+        self.assertIsNone(api.watch_ids(["all"], targets.UUID))
+        self.assertEqual(api.watch_ids([chat.upper() + "," + other], targets.UUID), {chat, other})
         session = "ses_" + "Ab3" * 8 + "Cd"
         self.assertEqual(api.watch_ids([session], bridge.opencode.SESSION_ID, lower=False), {session})
         for headers in ([chat, other], ["../file"], [""], [",".join([chat] * 97)]):
             with self.assertRaises(ValueError):
-                api.watch_ids(headers, bridge.SESSION_ID)
+                api.watch_ids(headers, targets.UUID)
 
     def test_codex_status_requires_authentication_and_explicit_page_interest(self):
         chat = "abcdefab-0123-4567-89ab-cdef12345678"
@@ -198,7 +198,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_action_rechecks_pairing_when_it_reaches_the_front_of_the_queue(self):
         with patch.object(companion.LANHandler, "authorized", side_effect=[True, False]), \
-             patch.object(self.server.deck, "action") as action:
+             patch.object(self.server.deck, "tap") as action:
             self.assertEqual(self.send("POST", "/slack/todos")[0], 401)
             action.assert_not_called()
 
@@ -353,7 +353,7 @@ class BridgeTest(unittest.TestCase):
     def test_pinned_tmux_window_rejects_recycled_ids_after_restart(self, run):
         run.return_value = "42-101\n/dev/test\t$1:@1\t57/9"
         with self.assertRaisesRegex(ValueError, "tmux restarted"):
-            self.server.deck.action("/tmux/41-100/$1:@1", None, "41-100/$1")
+            self.server.deck.open_target(targets.TmuxWindow("41-100", "$1:@1"), None, "41-100/$1")
         self.assertEqual(run.call_count, 1)
 
     @patch.object(commands, "run")
@@ -386,7 +386,7 @@ class BridgeTest(unittest.TestCase):
         with patch.object(commands, "run") as run:
             for key in ["41-100/$2","42-100/$1","auto"]:
                 with self.assertRaisesRegex(ValueError,"requested tmux session"):
-                    deck.action("/tmux/41-100/$1:@1", session=key)
+                    deck.open_target(targets.TmuxWindow("41-100", "$1:@1"), session=key)
             self.assertEqual(self.send("GET","/state",headers={"X-Bunny-Hop-Session":"not a key"})[0],400)
             run.assert_not_called()
 
@@ -396,6 +396,6 @@ class BridgeTest(unittest.TestCase):
         deck.iterm.tabs = {"asession": {"id": "asession", "tty": "/dev/test", "client": "42/7"}}
         run.side_effect = ["41-100\n$1:@2\n/dev/test\t$1:@1\t42/7\t41-100", "ok:Two"]
         with patch.object(deck.iterm, "select", return_value="/dev/test") as focus:
-            deck.action("/tmux/41-100/$1:@2", None, "41-100/$1")
+            deck.open_target(targets.TmuxWindow("41-100", "$1:@2"), None, "41-100/$1")
         focus.assert_called_once_with("asession")
         self.assertEqual(run.call_args.args[:3], ("tmux", "if-shell", "-F"))
