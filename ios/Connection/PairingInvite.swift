@@ -11,6 +11,14 @@ struct MacHTTPError: LocalizedError {
     let errorDescription: String?
 }
 
+extension MacHTTPError {
+    /// The Mac's refusal, with the reason its reply gives.
+    init(_ reply: PinnedTransport.Reply) {
+        let object = (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any]
+        self.init(status: reply.status, errorDescription: object?["error"] as? String ?? "The Mac returned HTTP \(reply.status).")
+    }
+}
+
 struct PairingInvite {
     let host: String
     let port: Int

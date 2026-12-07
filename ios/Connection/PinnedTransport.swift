@@ -35,15 +35,7 @@ final class PinnedTransport: @unchecked Sendable {
     /// URLError when the Mac cannot be reached, its certificate does not match, or no full reply arrives in time.
     func send(_ method: String, _ path: String, headers: [(String, String)], body: Data?,
               timeout: TimeInterval) async throws -> Reply {
-        var head = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\n"
-        var fields = headers
-        if method == "POST" { fields.append(("Content-Length", String(body?.count ?? 0))) }
-        for (name, value) in fields {
-            guard value.utf8.allSatisfy({ (32...126).contains($0) }) else { throw ConnectionError("Invalid Mac action.") }
-            head += "\(name): \(value)\r\n"
-        }
-        var request = Data((head + "\r\n").utf8)
-        if let body { request.append(body) }
+        let request = try message(method, path, headers: headers, body: body)
         let attempt = Attempt()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Reply, Error>) in
@@ -64,6 +56,21 @@ final class PinnedTransport: @unchecked Sendable {
                 attempt.channel?.connection.cancel()
                 attempt.finish(.failure(CancellationError()))
             }
+        }
+    }
+
+    /// Send a POST request whose reply is a stream of lines, and return each line as it arrives, without its line end.
+    /// The stream has a connection of its own. It fails with a URLError when the Mac cannot be reached or sends nothing
+    /// for `silence` seconds, and with a MacHTTPError when the Mac answers with another status than 200. Ending the
+    /// iteration closes the connection.
+    func lines(_ path: String, headers: [(String, String)], body: Data, silence: TimeInterval) -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { continuation in
+            let request: Data
+            do { request = try message("POST", path, headers: headers, body: body) }
+            catch { return continuation.finish(throwing: error) }
+            let listener = Listener(continuation)
+            continuation.onTermination = { _ in self.queue.async { listener.finish(nil) } }
+            queue.async { self.listen(listener, request, silence: silence) }
         }
     }
 
@@ -99,6 +106,26 @@ final class PinnedTransport: @unchecked Sendable {
             timer = nil
             continuation?.resume(with: result)
             continuation = nil
+        }
+    }
+
+    /// One stream on its way: its connection, the caller reading its lines, and the timer that fails a silent Mac.
+    /// Only the queue reads or writes its fields.
+    private final class Listener: @unchecked Sendable {
+        let continuation: AsyncThrowingStream<Data, Error>.Continuation
+        var channel: Channel?
+        var timer: DispatchWorkItem?
+        var done = false
+
+        init(_ continuation: AsyncThrowingStream<Data, Error>.Continuation) { self.continuation = continuation }
+
+        func finish(_ error: Error?) {
+            guard !done else { return }
+            done = true
+            timer?.cancel()
+            timer = nil
+            channel?.connection.cancel()
+            continuation.finish(throwing: error)
         }
     }
 
@@ -165,6 +192,65 @@ final class PinnedTransport: @unchecked Sendable {
             }
         }
         if reused != nil { start() } else { channel.connection.start(queue: queue) }
+    }
+
+    /// The bytes of one HTTP/1.1 request. Header values must be printable ASCII.
+    private func message(_ method: String, _ path: String, headers: [(String, String)], body: Data?) throws -> Data {
+        var head = "\(method) \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\n"
+        var fields = headers
+        if method == "POST" { fields.append(("Content-Length", String(body?.count ?? 0))) }
+        for (name, value) in fields {
+            guard value.utf8.allSatisfy({ (32...126).contains($0) }) else { throw ConnectionError("Invalid Mac action.") }
+            head += "\(name): \(value)\r\n"
+        }
+        var request = Data((head + "\r\n").utf8)
+        if let body { request.append(body) }
+        return request
+    }
+
+    private func listen(_ listener: Listener, _ request: Data, silence: TimeInterval) {
+        guard !listener.done, !closed else { return listener.finish(CancellationError()) }
+        let channel = open()
+        listener.channel = channel
+        var reader = StreamReader(maxLine: maxReply)
+        // Each arrival restarts the timer, which also limits how long connecting and the first line take.
+        func wait() {
+            listener.timer?.cancel()
+            let timer = DispatchWorkItem { listener.finish(URLError(.timedOut)) }
+            listener.timer = timer
+            queue.asyncAfter(deadline: .now() + silence, execute: timer)
+        }
+        func receive() {
+            channel.connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, ended, error in
+                guard !listener.done else { return }
+                do {
+                    if let data, !data.isEmpty {
+                        wait()
+                        for line in try reader.read(data) { listener.continuation.yield(line) }
+                    }
+                    if ended { return listener.finish(reader.end()) }
+                    if let error { return listener.finish(self.failure(error, channel)) }
+                    receive()
+                } catch {
+                    listener.finish(error)
+                }
+            }
+        }
+        channel.connection.stateUpdateHandler = { state in
+            guard !listener.done else { return }
+            switch state {
+            case .ready:
+                channel.connection.send(content: request, completion: .contentProcessed { error in
+                    if let error, !listener.done { listener.finish(self.failure(error, channel)) }
+                })
+                receive()
+            case .waiting(let error), .failed(let error): listener.finish(self.failure(error, channel))
+            case .cancelled: listener.finish(URLError(.networkConnectionLost))
+            default: break
+            }
+        }
+        wait()
+        channel.connection.start(queue: queue)
     }
 
     private func open() -> Channel {
@@ -240,9 +326,9 @@ final class PinnedTransport: @unchecked Sendable {
 struct ReplyReader {
     let maxReply: Int
     private var buffer = Data()
-    private var status = 0
+    private(set) var status = 0
     private var length: Int?
-    private var headRead = false
+    private(set) var headRead = false
     /// Whether the connection can carry another request after this reply.
     private(set) var keepAlive = false
 
@@ -270,6 +356,9 @@ struct ReplyReader {
         headRead && length == nil ? PinnedTransport.Reply(status: status, body: buffer) : nil
     }
 
+    /// The body bytes that arrived after the head.
+    var bodySoFar: Data { headRead ? buffer : Data() }
+
     private mutating func readHead(_ head: String) throws {
         let invalid = ConnectionError("The Mac returned an invalid response.")
         var lines = head.components(separatedBy: "\r\n")
@@ -294,6 +383,49 @@ struct ReplyReader {
             }
         }
         if length == nil { keepAlive = false }
+    }
+}
+
+/// Reads a streamed HTTP/1.1 reply from the bytes the Mac sends: the status line and headers, then one line at a time.
+/// A reply other than 200 is read whole and thrown as a MacHTTPError.
+struct StreamReader {
+    let maxLine: Int
+    private var head: ReplyReader
+    private var rest = Data()
+    private var streaming = false
+
+    init(maxLine: Int) {
+        self.maxLine = maxLine
+        head = ReplyReader(maxReply: maxLine)
+    }
+
+    /// Add bytes as they arrive. Return the lines they complete, without their line ends.
+    mutating func read(_ data: Data) throws -> [Data] {
+        if streaming {
+            rest.append(data)
+        } else {
+            let reply = try head.read(data)
+            guard head.headRead else { return [] }
+            guard head.status == 200 else {
+                if let reply { throw MacHTTPError(reply) }
+                return []
+            }
+            streaming = true
+            rest = head.bodySoFar
+        }
+        var lines: [Data] = []
+        while let end = rest.firstIndex(of: UInt8(ascii: "\n")) {
+            lines.append(Data(rest[rest.startIndex..<end]))
+            rest = Data(rest[rest.index(after: end)...])
+        }
+        if rest.count > maxLine { throw ConnectionError("The Mac response is too large.") }
+        return lines
+    }
+
+    /// The error that ends the stream when the Mac closes the connection.
+    func end() -> Error {
+        if !streaming, let reply = head.end() { return MacHTTPError(reply) }
+        return URLError(.networkConnectionLost)
     }
 }
 

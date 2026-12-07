@@ -111,18 +111,11 @@ struct LiveWindow: Decodable, Equatable, Identifiable {
     var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus, program: program) }
 }
 
-struct PinWindow: Decodable, Equatable {
-    let pinRoute: String
-    let name: String
-    let agentStatus: String?
-    let agent: String?
-    let program: String?
-    var activity: AgentActivity? { AgentActivity(agent: agent, status: agentStatus, program: program) }
-}
-
-/// An iTerm tab's status: Claude Code's, or busy while another program runs in front.
-struct TabActivity: Decodable, Equatable {
-    let status: String
+/// What the Mac reports for one of a page's buttons: a pinned tmux window's name, the agent or program working in a
+/// window or iTerm tab, or a chat's or session's status.
+struct ButtonState: Decodable, Equatable {
+    let name: String?
+    let status: String?
     let agent: String?
     let program: String?
     var activity: AgentActivity? { AgentActivity(agent: agent, status: status, program: program) }
@@ -145,21 +138,52 @@ struct AgentActivity: Equatable {
     }
 }
 
-struct DeckSnapshot: Decodable, Equatable {
+/// What a live page shows: the windows of its tmux session, or why it shows none.
+struct PageState: Decodable, Equatable {
     var windows: [LiveWindow] = []
-    var pinWindows: [PinWindow]?
-    var codexActivity: [String: String]?
-    var claudeCodeActivity: [String: String]?
-    var tabActivity: [String: TabActivity]?
-    var openCodeActivity: [String: String]?
     var notice: String?
     var needsTmuxClient: Bool?
     var sessionKey: String?
     /// The iTerm tab that shows the page's tmux session now, when it differs from the one the page sent.
     var sourceTab: String?
+
+    init() {}
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        windows = try fields.decodeIfPresent([LiveWindow].self, forKey: .windows) ?? []
+        notice = try fields.decodeIfPresent(String.self, forKey: .notice)
+        needsTmuxClient = try fields.decodeIfPresent(Bool.self, forKey: .needsTmuxClient)
+        sessionKey = try fields.decodeIfPresent(String.self, forKey: .sessionKey)
+        sourceTab = try fields.decodeIfPresent(String.self, forKey: .sourceTab)
+    }
+    private enum CodingKeys: String, CodingKey { case windows, notice, needsTmuxClient, sessionKey, sourceTab }
+}
+
+/// The state the Mac's stream reports for the page on screen: the live page's windows, each button's status by
+/// route, and the routes of what is in front.
+struct DeckSnapshot: Decodable, Equatable {
+    var page = PageState()
+    var buttons: [String: ButtonState] = [:]
+    var focusRoutes: [String]?
     var macVersion: String?
 
-    var focusRoutes: [String]?
+    var windows: [LiveWindow] { page.windows }
+    var notice: String? { page.notice }
+    var sessionKey: String? { page.sessionKey }
+    var sourceTab: String? { page.sourceTab }
+    var chooseSource: Bool { page.needsTmuxClient == true }
+
+    init() {}
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        page = try fields.decodeIfPresent(PageState.self, forKey: .page) ?? PageState()
+        // A button whose status the Mac cannot read has no entry, or null in a change.
+        buttons = (try fields.decodeIfPresent([String: ButtonState?].self, forKey: .buttons) ?? [:]).compactMapValues { $0 }
+        focusRoutes = try fields.decodeIfPresent([String].self, forKey: .focus)
+        macVersion = try fields.decodeIfPresent(String.self, forKey: .macVersion)
+    }
+    private enum CodingKeys: String, CodingKey { case page, buttons, focus, macVersion }
+
     func focusedButton(on routes: [String]) -> String? {
         let visible = Dictionary(routes.map { (Self.focusKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         return focusRoutes?.lazy.compactMap { visible[Self.focusKey($0)] }.first
@@ -169,8 +193,19 @@ struct DeckSnapshot: Decodable, Equatable {
         route.hasPrefix("/chat/") ? route.lowercased() : route
     }
 
-    var chooseSource: Bool {
-        needsTmuxClient == true
+    /// Merge a line of the Mac's stream into the state so far. The first line is the full state. Later lines replace
+    /// the page and focus whole, and each changed button's status by route, where null means the button has none.
+    static func merge(_ state: [String: Any]?, _ change: [String: Any]) -> [String: Any] {
+        guard var state else { return change }
+        for (key, value) in change {
+            guard key == "buttons", let changed = value as? [String: Any] else { state[key] = value; continue }
+            var buttons = state["buttons"] as? [String: Any] ?? [:]
+            for (route, entry) in changed {
+                if entry is NSNull { buttons.removeValue(forKey: route) } else { buttons[route] = entry }
+            }
+            state["buttons"] = buttons
+        }
+        return state
     }
 }
 

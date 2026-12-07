@@ -5,7 +5,7 @@ import XCTest
 final class CompanionFlowTests: XCTestCase {
     func testFocusSelectsTheMostSpecificVisibleButton() throws {
         let routes = ["/apps/demo/tab_42", "/apps/demo/browser_8", "/apps/demo"]
-        let snapshot = try decodePayload(DeckSnapshot.self, ["windows": [], "focusRoutes": routes])
+        let snapshot = try decodePayload(DeckSnapshot.self, ["page": [:], "buttons": [:], "focus": routes])
         XCTAssertEqual(snapshot.focusedButton(on: routes.reversed()), routes[0])
         XCTAssertEqual(snapshot.focusedButton(on: [routes[2], routes[1]]), routes[1])
         XCTAssertEqual(snapshot.focusedButton(on: [routes[2]]), routes[2])

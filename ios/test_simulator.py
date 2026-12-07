@@ -5,12 +5,14 @@ import os
 import platform
 import re
 import shutil
+import socket
 import ssl
 from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from uuid import UUID
@@ -164,8 +166,14 @@ class LocalHandler(companion.LANHandler):
                 self.server.mac.stale_window = self.path.endswith("/stale")
             else:
                 self.server.mac.offline = self.path.endswith("/offline")
+                if self.server.mac.offline:
+                    self.end_streams()
             return self.reply(200, {})
-        if self.path not in {"/pair", TARGET, TARGET + "/rename", FIRST_APP, CHAT_ROUTE} and not MIC.fullmatch(self.path):
+        if self.path == "/stream" and self.server.mac.offline:
+            self.close_connection = True
+            return self.reply(503, {"error": "Test connection unavailable."})
+        if self.path not in {"/pair", "/stream", TARGET, TARGET + "/rename", FIRST_APP, CHAT_ROUTE} \
+                and not MIC.fullmatch(self.path):
             self.close_connection = True
             return self.reply(404, {"error": "Unsupported fixture route."})
         if self.path == "/pair":
@@ -174,6 +182,25 @@ class LocalHandler(companion.LANHandler):
                 and self.headers.get("X-Bunny-Hop-Device-Name") and self.model()
             ))
         return super().do_POST()
+
+
+    def serve_stream(self, subscription):
+        with self.server.streams_lock:
+            self.server.streams.add(self.connection)
+        try:
+            super().serve_stream(subscription)
+        finally:
+            with self.server.streams_lock:
+                self.server.streams.discard(self.connection)
+
+    def end_streams(self):
+        """Close the open streams, as a Mac that has become unreachable."""
+        with self.server.streams_lock:
+            for connection in list(self.server.streams):
+                try:
+                    connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
 
 def note(label, text):
@@ -208,6 +235,7 @@ class LocalServer(companion.LANServer):
         self.expected_model = expected_model
         self.RequestHandlerClass = LocalHandler
         self.pair_attempts = []
+        self.streams, self.streams_lock = set(), threading.Lock()   # the sockets of the open streams
         self.waiting_since = time.monotonic()
 
     def verify_request(self, request, address):

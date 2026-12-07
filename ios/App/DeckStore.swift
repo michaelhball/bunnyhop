@@ -68,10 +68,16 @@ final class DeckStore: ObservableObject {
     private var layoutKey = "dev.bunnyhop.deck.v1"
     private var mac: MacConnection?
     private var active = false
-    private var poll: Task<Void, Never>?
+    private var stream: Task<Void, Never>?
+    /// The page the open stream reports, and a state that arrived while a tap was on its way to the Mac.
+    private var streaming: Subscription?
+    private var held: DeckSnapshot?
     private var revision = 0
+    /// The button just tapped, whose outline waits until the Mac reports its target in front or the deadline passes.
     private var awaitingFocus: String?
     private var focusDeadline: TimeInterval = 0
+    private var observedFocus: [String]?
+    private var focusCheck: Task<Void, Never>?
     private var nextDiscovery = Date.distantPast
     private var sending = false
     private var commandEpoch = 0
@@ -125,7 +131,7 @@ final class DeckStore: ObservableObject {
         guard next != layout else { return }
         let anotherPage = next.showsAnotherPage(than: layout)
         layout = next; persist()
-        if anotherPage { changedPage() }
+        if anotherPage { changedPage() } else { followSubscription() }
     }
     func select(_ id: UUID?) { edit { $0.select(id) } }
     func addPage(_ name: String, live: Bool) { edit { $0.addPage(name, live: live) } }
@@ -160,7 +166,7 @@ final class DeckStore: ObservableObject {
     func removePin(_ pin: UUID, from page: UUID) { edit { $0.removePin(pin, from: page) } }
     private func changedPage() {
         awaitingFocus = nil
-        snapshot = DeckSnapshot(); actionNotice = ""; restartPoll()
+        snapshot = DeckSnapshot(); actionNotice = ""; restartStream()
     }
 
     func setActive(_ value: Bool) {
@@ -171,14 +177,14 @@ final class DeckStore: ObservableObject {
             connected = false; commandEpoch += 1
             clearQueue()
         }
-        restartPoll()
+        restartStream()
     }
-    func retry() { actionNotice = ""; nextDiscovery = .distantPast; restartPoll() }
+    func retry() { actionNotice = ""; nextDiscovery = .distantPast; restartStream() }
     func changeAddress(_ host: String) async throws {
         guard let connection = mac else { throw DeckFailure("Pair your Mac to change its address.") }
         let id = connectionID
-        changingAddress = true; restartPoll()
-        defer { changingAddress = false; restartPoll() }
+        changingAddress = true; restartStream()
+        defer { changingAddress = false; restartStream() }
         do {
             let moved = try await connection.relocate(to: host)
             guard id == connectionID else { throw DeckFailure("The Mac connection changed. Open Settings again.") }
@@ -192,8 +198,8 @@ final class DeckStore: ObservableObject {
         guard !pairing else { throw DeckFailure("Pairing is already in progress.") }
         // A 401 from the previous pairing must never revoke newly issued credentials.
         pairing = true; connected = false; connectionID += 1; commandEpoch += 1
-        clearQueue(); restartPoll()
-        defer { pairing = false; restartPoll() }
+        clearQueue(); restartStream()
+        defer { pairing = false; restartStream() }
         do {
             let established = try await MacConnection.pair(invite)
             replace(established)
@@ -213,37 +219,63 @@ final class DeckStore: ObservableObject {
         clearQueue()
         icons.reset(); snapshot = DeckSnapshot()
         connected = false; connectionNotice = ""; actionNotice = ""; macNotice = ""; nextDiscovery = .distantPast
-        restartPoll()
+        restartStream()
     }
     private func revoked() {
         do { try forget(); connectionNotice = "Disconnected by your Mac. Pair again to reconnect." }
         catch { replace(nil); connectionNotice = describe(error) }
     }
-    private func restartPoll() {
+    /// What the Mac's stream reports: the page's iTerm tab and tmux session, whether it is live, and its buttons.
+    private struct Subscription: Encodable, Equatable {
+        let source: String?
+        let session: String
+        let live: Bool
+        let routes: [String]
+    }
+    private var subscription: Subscription {
+        let routes = page?.pins.map(\.route) ?? []
+        var unique = Set<String>()
+        return Subscription(source: page?.source.tab, session: page?.source.wireSession ?? "auto", live: page?.live ?? false,
+                            routes: Array(routes.filter { unique.insert($0).inserted }.prefix(96)))
+    }
+    /// Open a new stream when the page's buttons or source no longer match the open stream's.
+    private func followSubscription() {
+        if streaming != nil, streaming != subscription { restartStream() }
+    }
+
+    /// Keep the Mac's stream open for the page on screen, ending the one before. The stream opens again a few seconds
+    /// after it fails. A state that arrives while a tap is on its way waits for the tap to finish.
+    private func restartStream() {
         revision += 1; let version = revision
-        poll?.cancel(); poll = nil
-        guard active, !sending, !changingAddress, !pairing, mac != nil else { return }
-        poll = Task { [weak self] in
-            var nextFullState: TimeInterval = 0
+        stream?.cancel(); stream = nil; streaming = nil; held = nil
+        guard active, !changingAddress, !pairing, mac != nil else { return }
+        streaming = subscription
+        stream = Task { [weak self] in
+            var failures = 0
             while !Task.isCancelled {
                 guard let self, self.revision == version, let connection = self.mac else { return }
-                let source = self.page?.source ?? TmuxSource()
                 do {
-                    if self.connected && ProcessInfo.processInfo.systemUptime < nextFullState {
-                        let response = try await connection.request("/focus", focusApps: self.focusApps)
+                    var state: [String: Any]?
+                    let subscription = self.subscription
+                    self.streaming = subscription
+                    for try await line in try await connection.stream(subscription) {
                         guard !Task.isCancelled, self.revision == version else { return }
-                        let routes = self.confirmedFocus(response["focusRoutes"] as? [String])
-                        if self.snapshot.focusRoutes != routes { self.snapshot.focusRoutes = routes }
-                    } else {
-                        let state = try await self.readState(connection, source)
-                        guard !Task.isCancelled, self.revision == version else { return }
-                        self.apply(state)
-                        nextFullState = ProcessInfo.processInfo.systemUptime + 1.5
+                        guard let change = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+                            throw ConnectionError("The Mac returned an unreadable response.")
+                        }
+                        // An empty line only says the Mac is still there.
+                        if state != nil && change.isEmpty { continue }
+                        let merged = DeckSnapshot.merge(state, change)
+                        state = merged
+                        let next = try decodePayload(DeckSnapshot.self, merged)
+                        failures = 0
+                        if self.sending { self.held = next } else { self.apply(next) }
                     }
+                    throw URLError(.networkConnectionLost)
                 } catch {
                     guard !Task.isCancelled, self.revision == version else { return }
                     if (error as? MacHTTPError)?.status == 401 { self.revoked(); return }
-                    self.awaitingFocus = nil
+                    self.awaitingFocus = nil; self.held = nil
                     self.abandonDictation(); self.connected = false
                     self.connectionNotice = describe(error)
                     if self.nextDiscovery <= Date(), !(error is MacHTTPError) {
@@ -259,27 +291,11 @@ final class DeckStore: ObservableObject {
                         }
                     }
                 }
-                let delay: UInt64
-                if !self.connected { delay = 3_000_000_000 }
-                else if self.awaitingFocus != nil { delay = 90_000_000 }
-                else if self.page.map({ $0.live || !$0.pins.isEmpty }) == true {
-                    delay = 350_000_000
-                } else { delay = 1_500_000_000 }
-                do { try await Task.sleep(nanoseconds: delay) }
+                failures += 1
+                do { try await Task.sleep(nanoseconds: failures == 1 ? 1_000_000_000 : 3_000_000_000) }
                 catch { return }
             }
         }
-    }
-    private var focusApps: [String] {
-        guard let page, page.live || !page.pins.isEmpty else { return [] }
-        var details = Set<String>()
-        for pin in page.pins {
-            if pin.isTmux { details.formUnion(["com.googlecode.iterm2", "tmux"]) }
-            else if pin.route.split(separator: "/").count >= 3 || pin.route.hasPrefix("/tab/"),
-                    let app = pin.appID { details.insert(app) }
-        }
-        if page.live { details.formUnion(["com.googlecode.iterm2", "tmux"]) }
-        return ["app"] + details.sorted()
     }
 
     private func confirmedFocus(_ observed: [String]?) -> [String]? {
@@ -291,25 +307,31 @@ final class DeckStore: ObservableObject {
         self.awaitingFocus = nil
         return observed
     }
-
-    private func readState(_ connection: MacConnection, _ source: TmuxSource) async throws -> DeckSnapshot {
-        let chats = page?.pins.compactMap(\.codexChatID) ?? []
-        let sessions = page?.pins.compactMap(\.claudeCodeSessionID) ?? []
-        let tabs = page?.pins.compactMap(\.itermTabID) ?? []
-        let openCode = page?.pins.compactMap(\.openCodeSessionID) ?? []
-        return try await connection.state(DeckSnapshot.self, source: source.tab, session: source.wireSession,
-                                          codexIDs: chats, claudeCodeIDs: sessions, tabIDs: tabs,
-                                          openCodeIDs: openCode, focusApps: focusApps)
+    /// Show what the Mac reports in front once the tapped button's deadline passes, even if nothing changes on the Mac.
+    private func checkFocusAtDeadline() {
+        focusCheck?.cancel()
+        focusCheck = Task { [weak self] in
+            while true {
+                guard let self, self.awaitingFocus != nil else { return }
+                let wait = self.focusDeadline - ProcessInfo.processInfo.systemUptime
+                if wait <= 0 { break }
+                do { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000) + 10_000_000) } catch { return }
+            }
+            guard let self, self.connected, self.awaitingFocus != nil else { return }
+            let routes = self.confirmedFocus(self.observedFocus)
+            if self.snapshot.focusRoutes != routes { self.snapshot.focusRoutes = routes }
+        }
     }
+
     private func apply(_ state: DeckSnapshot) {
         let update = MacVersion.isCurrent(state.macVersion) ? "" : "Update bunnyhop on your Mac to version \(MacVersion.required) or later."
         if macNotice != update { macNotice = update }
         if !connected { connected = true }
         if !connectionNotice.isEmpty { connectionNotice = "" }
-        let names = (state.pinWindows ?? []).map { ($0.pinRoute, $0.name) }
-        let byRoute = Dictionary(names, uniquingKeysWith: { first, _ in first })
+        let byRoute = state.buttons.compactMapValues { $0.name }.filter { TmuxSource.sessionKey(from: $0.key) != nil }
         var next = layout
         var display = state
+        observedFocus = state.focusRoutes
         display.focusRoutes = confirmedFocus(state.focusRoutes)
         if let i = next.pages.firstIndex(where: { $0.id == next.selected }), next.pages[i].live {
             // The Mac decides which tmux session a live page shows. After tmux or iTerm restarts it follows the page's
@@ -325,24 +347,15 @@ final class DeckStore: ObservableObject {
                 }
             }
         }
-        if next != layout { layout = next; persist() }
+        if next != layout { layout = next; persist(); followSubscription() }
     }
     func activity(for pin: DeckPin) -> AgentActivity? {
-        guard connected else { return nil }
-        if let id = pin.codexChatID {
-            return AgentActivity(agent: "codex", status: snapshot.codexActivity?[id.uuidString.lowercased()])
-        }
-        if let id = pin.claudeCodeSessionID {
-            return AgentActivity(agent: "claude", status: snapshot.claudeCodeActivity?[id.uuidString.lowercased()])
-        }
-        if let id = pin.openCodeSessionID {
-            return AgentActivity(agent: "opencode", status: snapshot.openCodeActivity?[id])
-        }
-        if let id = pin.itermTabID {
-            return snapshot.tabActivity?[id.uuidString.lowercased()]?.activity
-        }
-        guard pin.isTmux else { return nil }
-        return snapshot.pinWindows?.first { $0.pinRoute == pin.route }?.activity
+        guard connected, let state = snapshot.buttons[pin.route] else { return nil }
+        // The Mac reports a chat's or session's status alone. The route names its app.
+        if pin.codexChatID != nil { return AgentActivity(agent: "codex", status: state.status) }
+        if pin.claudeCodeSessionID != nil { return AgentActivity(agent: "claude", status: state.status) }
+        if pin.openCodeSessionID != nil { return AgentActivity(agent: "opencode", status: state.status) }
+        return pin.isTmux || pin.itermTabID != nil ? state.activity : nil
     }
     func request(_ path: String, source: TmuxSource? = nil) async throws -> [String: Any] {
         guard let connection = mac else { throw DeckFailure("Pair your Mac to continue.") }
@@ -361,8 +374,8 @@ final class DeckStore: ObservableObject {
         let result = try await request(path)
         return try decodePayload([MacEntry].self, result[key] ?? NSNull())
     }
-    func loadWindows(_ source: TmuxSource) async throws -> DeckSnapshot {
-        try decodePayload(DeckSnapshot.self, await request("/state", source: source))
+    func loadWindows(_ source: TmuxSource) async throws -> PageState {
+        try decodePayload(PageState.self, await request("/state", source: source))
     }
     func tap(_ route: String, source: TmuxSource? = nil, pinID: UUID? = nil) {
         // Enqueue synchronously on tap so an immediate Dictate follows the window hop.
@@ -385,6 +398,7 @@ final class DeckStore: ObservableObject {
             awaitingFocus = DeckSnapshot.focusKey(route)
             focusDeadline = ProcessInfo.processInfo.systemUptime + 1.2
             snapshot.focusRoutes = confirmedFocus(snapshot.focusRoutes)
+            checkFocusAtDeadline()
         }
         enqueue(route, source: source, name: nil) { [weak self] result in
             guard let self else { return }
@@ -426,7 +440,7 @@ final class DeckStore: ObservableObject {
         actionNotice = ""
         pending.append(QueuedCommand(route: route, source: source, name: name, finish: finish))
         if !sending {
-            sending = true; restartPoll()
+            sending = true
             Task { await drain() }
         }
     }
@@ -436,7 +450,10 @@ final class DeckStore: ObservableObject {
         discarded.forEach { $0.finish(.failure(DeckFailure("The request was interrupted. Try again."))) }
     }
     private func drain() async {
-        defer { sending = false; restartPoll() }
+        defer {
+            sending = false
+            if let held { self.held = nil; apply(held) }
+        }
         while active, let connection = mac, !pending.isEmpty {
             let command = pending.removeFirst(), epoch = commandEpoch
             do {

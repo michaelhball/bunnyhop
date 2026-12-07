@@ -123,35 +123,29 @@ final class MacConnection {
     }
 
     func request(_ path: String, post: Bool = false, source: String? = nil, session: String? = nil,
-                 body: [String: String]? = nil, codexIDs: [UUID] = [], claudeCodeIDs: [UUID] = [],
-                 tabIDs: [UUID] = [], openCodeIDs: [String] = [], focusApps: [String] = []) async throws -> [String: Any] {
+                 body: [String: String]? = nil) async throws -> [String: Any] {
         guard path != "/pair" else { throw ConnectionError("Open the pairing screen to pair with a Mac.") }
-        let reply = try await send(path, post: post, source: source, session: session, body: body, pairing: false, codexIDs: codexIDs,
-                                   claudeCodeIDs: claudeCodeIDs, tabIDs: tabIDs, openCodeIDs: openCodeIDs, focusApps: focusApps)
+        let reply = try await send(path, post: post, source: source, session: session, body: body, pairing: false)
         guard let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else {
             throw ConnectionError("The Mac returned an unreadable response.")
         }
         return object
     }
 
-    /// The Mac's state for a page, decoded from the reply's bytes as the given type.
-    func state<State: Decodable>(_ type: State.Type, source: String? = nil, session: String? = nil, codexIDs: [UUID] = [],
-                                 claudeCodeIDs: [UUID] = [], tabIDs: [UUID] = [], openCodeIDs: [String] = [],
-                                 focusApps: [String] = []) async throws -> State {
-        let reply = try await send("/state", post: false, source: source, session: session, body: nil, pairing: false,
-                                   codexIDs: codexIDs, claudeCodeIDs: claudeCodeIDs, tabIDs: tabIDs, openCodeIDs: openCodeIDs,
-                                   focusApps: focusApps)
-        do { return try JSONDecoder().decode(type, from: reply) }
-        catch { throw ConnectionError("The Mac returned an unexpected response. Check its bunnyhop version.") }
+    /// Open the Mac's stream for the page a subscription names: the page's iTerm tab and tmux session, whether it is
+    /// live, and its buttons' routes. Each line is a JSON object: the page's full state first, then each change. The
+    /// Mac sends a line at least every 5 seconds, so 12 silent seconds fail the stream.
+    func stream<Subscription: Encodable>(_ subscription: Subscription) async throws -> AsyncThrowingStream<Data, Error> {
+        try checkContact()
+        let body = try JSONEncoder().encode(subscription)
+        let headers = [("Authorization", "Bearer " + record.token), ("Content-Type", "application/json")] + (await device())
+        return transport.lines("/stream", headers: headers, body: body, silence: 12)
     }
 
     private func send(_ path: String, post: Bool, source: String?, session: String?, body: [String: String]?,
-                      pairing: Bool, codexIDs: [UUID] = [], claudeCodeIDs: [UUID] = [], tabIDs: [UUID] = [],
-                      openCodeIDs: [String] = [], focusApps: [String] = []) async throws -> Data {
+                      pairing: Bool) async throws -> Data {
         let routes = CharacterSet(charactersIn: "/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.@$_:")
-        guard PairingInvite.canContactOnLAN(record.host) else {
-            throw ConnectionError("Connect this device to your Mac’s local network and try again.")
-        }
+        try checkContact()
         guard path.hasPrefix("/"), !path.contains("//"), !path.contains(".."), path.utf8.count <= 1024,
               path.unicodeScalars.allSatisfy(routes.contains), post || body == nil else {
             throw ConnectionError("Invalid Mac action.")
@@ -165,30 +159,7 @@ final class MacConnection {
                 headers.append((field, value))
             }
         }
-        if (path == "/state" || path == "/focus"), !focusApps.isEmpty {
-            let ids = focusApps.filter { $0.range(of: #"^[a-zA-Z0-9._-]{1,255}$"#, options: .regularExpression) != nil }
-            let value = ids.joined(separator: ",")
-            headers.append(("X-Bunny-Hop-Focus", value.utf8.count <= 4096 ? value : "app"))
-        }
-        for (field, ids) in [("X-Bunny-Hop-Codex", codexIDs), ("X-Bunny-Hop-Claude-Code", claudeCodeIDs)]
-        where path == "/state" && !ids.isEmpty {
-            headers.append((field, ids.count > 96 ? "all" : ids.map { $0.uuidString.lowercased() }.joined(separator: ",")))
-        }
-        if path == "/state", !openCodeIDs.isEmpty {
-            headers.append(("X-Bunny-Hop-OpenCode", openCodeIDs.count > 96 ? "all" : openCodeIDs.joined(separator: ",")))
-        }
-        // The Mac reports iTerm tabs only by ID, so a page with more tabs reports its first 96.
-        if path == "/state", !tabIDs.isEmpty {
-            headers.append(("X-Bunny-Hop-Tabs", tabIDs.prefix(96).map { $0.uuidString.lowercased() }.joined(separator: ",")))
-        }
-        if path == "/pair" || path == "/state" {
-            let (name, model) = await MainActor.run { (UIDevice.current.name, UIDevice.current.model) }
-            let clean = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(64))
-            let encoded = Data((clean.isEmpty ? model : clean).utf8).base64EncodedString()
-                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-            headers.append(("X-Bunny-Hop-Model", model))
-            headers.append(("X-Bunny-Hop-Device-Name", encoded))
-        }
+        if pairing { headers += await device() }
         var data: Data?
         if let body {
             data = try JSONSerialization.data(withJSONObject: body)
@@ -196,11 +167,23 @@ final class MacConnection {
         }
         let reply = try await transport.send(post ? "POST" : "GET", path, headers: headers, body: data,
                                              timeout: !post && path.hasPrefix("/apps/") ? 50 : 8)
-        guard reply.status == 200 else {
-            let object = (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any]
-            throw MacHTTPError(status: reply.status, errorDescription: object?["error"] as? String ?? "The Mac returned HTTP \(reply.status).")
-        }
+        guard reply.status == 200 else { throw MacHTTPError(reply) }
         return reply.body
+    }
+
+    private func checkContact() throws {
+        guard PairingInvite.canContactOnLAN(record.host) else {
+            throw ConnectionError("Connect this device to your Mac’s local network and try again.")
+        }
+    }
+
+    /// The headers that name this device. The Mac lists each paired phone under this name.
+    private func device() async -> [(String, String)] {
+        let (name, model) = await MainActor.run { (UIDevice.current.name, UIDevice.current.model) }
+        let clean = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(64))
+        let encoded = Data((clean.isEmpty ? model : clean).utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return [("X-Bunny-Hop-Model", model), ("X-Bunny-Hop-Device-Name", encoded)]
     }
 
     func relocate() async throws -> MacConnection {
