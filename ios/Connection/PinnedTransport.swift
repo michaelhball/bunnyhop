@@ -104,26 +104,23 @@ final class PinnedTransport: NSObject, URLSessionDataDelegate {
     }
 
     func accepts(trust: SecTrust, now: Date = Date()) -> Bool {
-        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else { return false }
+        // The session delivers every reply on one queue, and this check runs on it, so the check never asks trustd.
+        // SecTrustCopyCertificateChain and SecTrustEvaluateWithError both make a synchronous trustd call, which
+        // holds every reply of the session while trustd is slow. SecTrustGetCertificateAtIndex(_, 0) reads the
+        // certificate the Mac sent without one.
+        guard let leaf = SecTrustGetCertificateAtIndex(trust, 0) else { return false }
         let der = SecCertificateCopyData(leaf) as Data
         let digest = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
-        // The pinned fingerprint identifies the Mac, so only expiry counts. A phone whose clock runs behind the Mac's
-        // must not reject a certificate the Mac made moments ago, so the chain is checked as of the certificate's
-        // start when the phone's clock is earlier.
-        guard digest == fingerprint, let validity = Self.validity(der), now <= validity.end,
-              SecTrustSetPolicies(trust, SecPolicyCreateBasicX509()) == errSecSuccess,
-              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
-              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
-              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
-              SecTrustSetVerifyDate(trust, max(now, validity.start) as CFDate) == errSecSuccess else { return false }
-        // The companion generates a self-signed identity. Its scanned leaf hash
-        // authenticates the peer even when its local network address changes.
-        return SecTrustEvaluateWithError(trust, nil)
+        // The pinned fingerprint identifies the Mac's exact certificate, and the TLS handshake has checked that the
+        // Mac holds its private key, so only expiry remains. A phone whose clock runs behind the Mac's must not
+        // reject a certificate the Mac made moments ago, so the start date is not checked.
+        guard digest == fingerprint, let validity = Self.validity(der) else { return false }
+        return now <= validity.end
     }
 
     // Security.framework exposes a certificate's dates directly starting in iOS
     // 18. Read only the RFC 5280 TBSCertificate validity field on all versions so
-    // even a matching, explicitly anchored leaf must not have expired.
+    // a matching leaf must not have expired.
     static func validity(_ der: Data) -> (start: Date, end: Date)? {
         var certificate = DER(Array(der)[...])
         guard var outer = certificate.take(0x30), var tbs = outer.take(0x30) else { return nil }
