@@ -1,0 +1,1 @@
+Buttons follow your Mac the moment something changes. The Mac now sends each change over one open connection, so the phone no longer asks several times a second, which saves battery on the phone and work on the Mac. The outline moves as soon as you switch apps on the Mac. After tmux restarts, the deck keeps showing the Mac's windows. Needs Mac companion 0.0.30 or later.

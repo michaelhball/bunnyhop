@@ -42,7 +42,7 @@ fun errorText(error: Throwable): String = when (error) {
 /** Compares the companion version a Mac reports with the oldest one this app's features need. */
 object MacVersion {
     // Raise this when a phone feature needs newer Mac companion behaviour. A Mac that reports no version is older.
-    const val REQUIRED = "0.0.27"
+    const val REQUIRED = "0.0.30"
 
     fun isCurrent(reported: String): Boolean {
         val have = parse(reported) ?: return false
