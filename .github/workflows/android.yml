@@ -31,7 +31,7 @@ jobs:
         working-directory: android
       - run: python3 -m unittest android.tests.test_emulator_guard android.tests.test_play_listing
       - if: github.ref_type == 'tag'
-        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '3.4'
           bundler-cache: true
@@ -94,7 +94,7 @@ jobs:
           persist-credentials: false
       - name: Check that the release is on main
         run: git merge-base --is-ancestor HEAD origin/main
-      - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: '3.4'
           bundler-cache: true
