@@ -115,7 +115,7 @@ jobs:
           jarsigner -keystore "$keyfile" -storetype PKCS12 -storepass:env ANDROID_UPLOAD_PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 -signedjar bundle/signed.aab bundle/app-release.aab upload
           jarsigner -verify -strict -keystore "$keyfile" -storetype PKCS12 -storepass:env ANDROID_UPLOAD_PASSWORD bundle/signed.aab upload
       - id: google
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/149908990359/locations/global/workloadIdentityPools/github/providers/main
           service_account: play-internal@bunnyhop-play-1481543996.iam.gserviceaccount.com
